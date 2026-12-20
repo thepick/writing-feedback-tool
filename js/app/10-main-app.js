@@ -215,7 +215,7 @@ function getPreferredStudentForManagement() {
     return students.length ? students[0] : "";
 }
 
-function chooseStudentToManage(defaultName) {
+function chooseStudentToManage(defaultName, assign) {
     return new Promise(function(resolve) {
         if (!document.body) {
             resolve("");
@@ -244,12 +244,12 @@ function chooseStudentToManage(defaultName) {
         var title = document.createElement('div');
         title.className = 'wft-confirm-header';
         title.id = 'wftManageStudentTitle';
-        title.textContent = 'Manage Student';
+        title.textContent = assign ? 'Copy writing to a student' : 'Manage Student';
 
         var body = document.createElement('div');
         body.className = 'wft-confirm-body';
         body.id = 'wftManageStudentBody';
-        body.textContent = 'Choose the student you want to rename. This keeps the student portfolio connected to the corrected name.';
+        body.textContent = assign ? 'Choose an empty student draft. Your unassigned writing stays here too. Review the copy before analyzing.' : 'Choose the student you want to rename. This keeps the student portfolio connected to the corrected name.';
 
         var fieldWrap = document.createElement('div');
         fieldWrap.className = 'wft-modal-field';
@@ -280,7 +280,7 @@ function chooseStudentToManage(defaultName) {
 
         fieldWrap.appendChild(label);
         fieldWrap.appendChild(studentSelect);
-        fieldWrap.appendChild(help);
+        if (!assign) fieldWrap.appendChild(help);
 
         var actions = document.createElement('div');
         actions.className = 'wft-confirm-actions';
@@ -293,7 +293,7 @@ function chooseStudentToManage(defaultName) {
         var renameBtn = document.createElement('button');
         renameBtn.type = 'button';
         renameBtn.className = 'wft-confirm-ok';
-        renameBtn.textContent = 'Rename Student';
+        renameBtn.textContent = assign ? 'Copy to student' : 'Rename Student';
 
         actions.appendChild(cancelBtn);
         actions.appendChild(renameBtn);
@@ -812,6 +812,7 @@ GRADE_PROFILES[11] = makeGradeProfile({grade:11,label:"Grade 11",gradeLabel:"Gra
 GRADE_PROFILES[12] = makeGradeProfile({grade:12,label:"Grade 12",gradeLabel:"Grade 12",audience:"12th-grade student",targetWordCountBase:700,targetWordCount:700,targetWordCountRange:[150,2500],sampleStatusMinWords:{limited:18,scorable:90},sampleStatusMinSentences:{scorable:6},wordRules:{insufficient:18,limited:18,scorable:90}});
 
 var wftStudentGradeLevelOverride = false;
+var wftGradeOwner = '';
 
 function getSelectedGradeLevel() {
     var el = document.getElementById("gradeLevelSelect");
@@ -898,7 +899,8 @@ function applyGradeDefaults() {
     if (typeof syncUiState === 'function') syncUiState();
     return saved;
 }
-function onGradeLevelChanged(source, required) {
+function onGradeLevelChanged(source, required, owner) {
+    if (source === 'student' || source === 'settings') wftGradeOwner = owner == null ? selectedStudent : owner;
     if (source === 'class') syncStudentGradeToClassIfNeeded();
     else if (source === 'student' || source === 'settings') wftStudentGradeLevelOverride = getSelectedGradeLevel() !== getClassGradeLevel();
     if (required) saveSettingsToLocalStorage();
@@ -1003,55 +1005,28 @@ function getEvidenceNote(category) {
 }
 
 function buildLowSampleAnalysis(text, statusData) {
-    var topicWords = String(text || "").trim().split(/\s+/).filter(function(word) {
-        return word;
-    });
-    var topic = topicWords.slice(0, 4).join(" ");
-    if (!topic) topic = "your topic";
-    var eligibility = getCategoryEligibility(statusData);
     var quickRubric = {};
     var detailedCategories = {};
     var categoryScores = {};
-    var coachingStart = statusData.status === "insufficient" ? "You started your idea." : "You have the start of a writing idea here.";
-
+    var coaching = getGoalPlan({ sampleStatus: statusData });
     var reasonMap = {
-        "Ideas & Details": statusData.status === "insufficient"
-            ? "I can tell your topic is " + topic + ". Add a complete sentence and one more detail so I can score your ideas fairly."
-            : "I can tell this writing is about " + topic + ". Add another sentence with a detail so your ideas are easier to score fairly.",
-        "Grammar": statusData.status === "insufficient"
-            ? "Turn your idea into a full sentence with a subject and an action."
-            : "Write complete sentences so the grammar can be judged more fairly.",
-        "Word Choice": statusData.status === "insufficient"
-            ? "Use the clearest word you can for what you want to say."
-            : "Keep your key topic words, then add one or two more precise words.",
-        "Organization": statusData.status === "insufficient"
-            ? "Write at least two connected sentences before this category is scored."
-            : "Add a second sentence so the order and structure can be judged fairly.",
-        "Flow": statusData.status === "insufficient"
-            ? "Write at least two connected sentences before this category is scored."
-            : "Add a second sentence so the sentence rhythm and flow can be judged fairly.",
-        "Spelling & Punctuation": statusData.status === "insufficient"
-            ? "Check the spelling of important words and end your sentence with punctuation."
-            : "Proofread for capitals, spelling, and ending punctuation."
+        "Ideas & Details": "Add a detail that helps your reader picture what you mean.",
+        "Grammar": "Read each sentence aloud. Check who or what it is about and what happens.",
+        "Word Choice": "Choose one precise word to describe a person, place, or thing.",
+        "Organization": "Put your ideas in an order your reader can follow.",
+        "Flow": "Read your sentences together. Check that one idea leads to the next.",
+        "Spelling & Punctuation": "Check the spelling of key words and the end mark on each sentence."
     };
 
     CATEGORY_KEYS.forEach(function(key) {
-        quickRubric[key] = {
-            score: eligibility[key] && statusData.status === "limited" && key !== "Organization" && key !== "Flow" ? RUBRIC_MIN : null,
-            reason: eligibility[key] && statusData.status === "limited" && key !== "Organization" && key !== "Flow"
-                ? reasonMap[key]
-                : getEvidenceNote(key)
-        };
-        if (eligibility[key] && statusData.status === "limited" && key !== "Organization" && key !== "Flow") {
-            categoryScores[key] = RUBRIC_MIN;
-        } else {
-            categoryScores[key] = null;
-        }
+        // Coaching does not supply evidence for a numeric grade.
+        quickRubric[key] = { score: null, reason: reasonMap[key] };
+        categoryScores[key] = null;
         detailedCategories[key] = {
             score: categoryScores[key],
-            evidence: key === "Ideas & Details" ? coachingStart + " I can tell it connects to " + topic + "." : "",
+            evidence: key === "Ideas & Details" ? "You put your idea into words. Help your reader picture it." : "",
             growthTip: reasonMap[key],
-            contentOrganization: key === "Organization" ? "Need at least two connected sentences before this category can be scored fairly." : "",
+            contentOrganization: key === "Organization" ? "More writing will help show how your ideas fit together." : "",
             sentenceVariety: key === "Flow" ? "Not enough evidence yet." : "",
             rawBody: ""
         };
@@ -1059,14 +1034,10 @@ function buildLowSampleAnalysis(text, statusData) {
 
     var detailed = {
         categories: detailedCategories,
-        strength: "You got started with an idea about " + topic + ".",
-        growGoal: statusData.status === "insufficient" ? "Turn my idea into a full sentence." : "Add another complete sentence with one more detail.",
-        nextTime: statusData.status === "insufficient"
-            ? "Write one full sentence that tells who, what, or where."
-            : "Add a second sentence that explains one more detail about " + topic + ".",
-        keepWriting: statusData.status === "insufficient"
-            ? "You have started your idea. Keep going by turning it into a full sentence."
-            : "You have a beginning here. Keep going by adding another sentence with one clear detail.",
+        strength: "You put your idea into words.",
+        growGoal: coaching.growGoal,
+        nextTime: coaching.nextTime,
+        keepWriting: "Keep going. What else would you like your reader to know?",
         titleSuggestion: getWritingTitle(text)
     };
 
@@ -1125,7 +1096,9 @@ function updateGradeLevelResultNote() {
     if (!el) return;
     var profile = latestAnalysisData && latestAnalysisData.assessmentPolicy
         ? latestAnalysisData.assessmentPolicy.gradeProfile : getGradeProfile(latestAnalysisData && latestAnalysisData.gradeLevel);
-    el.textContent = "Scored using " + (profile.gradeLabel || profile.label) + " expectations.";
+    el.textContent = latestAnalysisData && latestAnalysisData.overall == null
+        ? (profile.gradeLabel || profile.label) + " practice • More writing needed"
+        : "Scored using " + (profile.gradeLabel || profile.label) + " expectations.";
 }
 
 function updateScoreDisplay(data) {
@@ -3223,7 +3196,7 @@ function formatGrammarCalc(calc) {
             '<tr><td>Error density</td><td class="' + densityClass + '">' + calc.errorDensity.toFixed(2) + '</td></tr>' +
             '<tr><td>Grammar band</td><td>' + calc.errorDensity.toFixed(2) + ' per 100 words = ' + calc.grammarScore + '/' + RUBRIC_MAX + '</td></tr>' +
             '<tr><td>Final Grammar rubric score</td><td><strong>' + calc.grammarScore + '/' + RUBRIC_MAX + '</strong></td></tr>' +
-            '<tr><td>Overall score conversion check</td><td>10 = 100, 9 = 90, 8 = 80, 7 = 70, 6 = 60, 5 = 50, 4 = 40, then average only scored categories</td></tr>' +
+            '<tr><td>Overall score conversion check</td><td>' + escapeHtml(calc.weightedCalculation || 'Divide the sum of weighted scores by the sum of included weights.') + '</td></tr>' +
             '<tr><td>Target word count</td><td>' + calc.targetWords + '</td></tr>' +
             '<tr><td>Actual word count</td><td>' + calc.actualWords + '</td></tr>' +
             '<tr><td>Ideas shortfall ratio</td><td>' + (calc.shortfallRatio * 100).toFixed(1) + '%</td></tr>' +
@@ -3273,13 +3246,14 @@ function updateMeter() {
     if (wordCountCard) wordCountCard.style.display = "none";
 
     if (!targetEnabled) {
+        updateStatusBar(words, target, false, "0%", "#d0d7de", words ? "Target off" : "Start typing...");
         if (meterTarget) meterTarget.textContent = "Target: Off";
         if (meterFill) {
             meterFill.style.width = "0%";
             meterFill.style.background = "#d0d7de";
         }
         if (meterStatus) meterStatus.textContent = words === 0 ? "Paste student writing to begin." : "Word count target is turned off for this piece.";
-        return;
+        return words;
     }
 
     if (meterTarget) meterTarget.textContent = "Target: " + target;
@@ -3313,6 +3287,8 @@ function updateMeter() {
     }
 
     if (meterStatus) meterStatus.textContent = status;
+    updateStatusBar(words, target, true, fillWidth, fillBackground, badgeText);
+    return words;
 }
 
 var latestAnalysisData = null;
@@ -3527,7 +3503,7 @@ function detectNarrativeSubtype(value) {
     return "Story";
 }
 
-function detectWritingGenreInfo(text) {
+function detectWritingGenreInfo(text, knownWords) {
     var raw = String(text || "").trim();
     var value = raw.toLowerCase();
     if (!value) return makeWritingGenreInfo("Other / Unsure", "Writing", "piece of writing", "low", "auto");
@@ -3596,7 +3572,8 @@ function detectWritingGenreInfo(text) {
         return makeWritingGenreInfo("Informational / Explanatory", "Informational Writing", "explanation", "medium", "auto");
     }
 
-    if (looksLikeProseLine(raw) && countWords(raw) < 140) {
+    var proseWords = knownWords == null ? countWords(raw) : knownWords;
+    if (proseWords < 140 && looksLikeProseLine(raw, proseWords)) {
         return makeWritingGenreInfo("Academic Short Response", "Short Response", "response", "low", "auto");
     }
 
@@ -3609,11 +3586,11 @@ function getManualGenreInfo(value) {
     return makeWritingGenreInfo(choice.mainGenre, choice.defaultSubtype, choice.safeReference, "teacher-selected", "manual");
 }
 
-function getWritingGenreInfoFromUi(text) {
+function getWritingGenreInfoFromUi(text, knownWords) {
     var select = typeof document !== "undefined" ? document.getElementById("writingGenreSelect") : null;
     var selected = select ? select.value : manualGenreOverrideValue;
     if (selected && selected !== "__auto__") return getManualGenreInfo(selected) || detectWritingGenreInfo(text);
-    return detectWritingGenreInfo(text);
+    return detectWritingGenreInfo(text, knownWords);
 }
 
 function buildWritingGenrePromptText(genreInfo) {
@@ -3661,7 +3638,7 @@ function populateWritingGenreSelect() {
     select.setAttribute("data-populated", "true");
 }
 
-function updateGenreReviewBox() {
+function updateGenreReviewBox(knownWords) {
     var box = document.getElementById("genreReviewBox");
     var summary = document.getElementById("genreReviewSummary");
     var select = document.getElementById("writingGenreSelect");
@@ -3675,14 +3652,13 @@ function updateGenreReviewBox() {
         return;
     }
     box.classList.add("active");
-    var autoInfo = detectWritingGenreInfo(text);
-    var activeInfo = getWritingGenreInfoFromUi(text);
+    var activeInfo = getWritingGenreInfoFromUi(text, knownWords);
     currentWritingGenreInfo = activeInfo;
     var sourceText = select.value === "__auto__" ? "Auto-detected" : "Teacher-selected";
     setWftSanitizedInnerHtml(summary, sourceText + ": <strong>" + escapeHtml(activeInfo.mainGenre) + "</strong>"
         + (activeInfo.subtype ? " - " + escapeHtml(activeInfo.subtype) : "")
         + " | Feedback will call it: <strong>" + escapeHtml(activeInfo.safeReference) + "</strong>."
-        + (select.value === "__auto__" && autoInfo.confidence ? " Confidence: " + escapeHtml(autoInfo.confidence) + "." : ""));
+        + (select.value === "__auto__" && activeInfo.confidence ? " Confidence: " + escapeHtml(activeInfo.confidence) + "." : ""));
 }
 
 function isGenericKeepWriting(text) {
@@ -3833,9 +3809,7 @@ function compressChecklistItem(text) {
 function pickTeacherComment(data) {
     if (!data || !data.detailed || !data.detailed.categories) return "-";
     if (data.sampleStatus && data.sampleStatus.status !== "scorable") {
-        return data.sampleStatus.status === "insufficient"
-            ? "This is a beginning attempt. I can see the topic, and the next step is to turn it into one full sentence."
-            : "This piece has a clear start. The next step is to add another complete sentence with one more detail.";
+        return "Tell your reader one more detail. You could describe what happened, where it happened, or why it matters.";
     }
 
     var text = document.getElementById("studentWriting").value || "";
@@ -4036,15 +4010,9 @@ function textMentionsCategory(text, category) {
 function getGoalPlan(data) {
     if (data && data.sampleStatus && data.sampleStatus.status !== "scorable") {
         return {
-            growGoal: data.sampleStatus.status === "insufficient" ? "Turn my idea into a full sentence." : "Add another complete sentence with one more detail.",
-            nextTime: data.sampleStatus.status === "insufficient" ? "Write one full sentence that tells who, what, or where." : "Add a second sentence that explains one more detail.",
-            checklist: data.sampleStatus.status === "insufficient" ? [
-                "Write one complete sentence.",
-                "Add an ending mark when I finish."
-            ] : [
-                "Add a second complete sentence.",
-                "Tell one more detail about my topic."
-            ]
+            growGoal: "Add one detail about my idea.",
+            nextTime: "Tell your reader what happened, where it happened, or why it matters.",
+            checklist: ["Add a detail that helps the reader.", "Check that each sentence makes sense on its own."]
         };
     }
     var lowest = getLowestNotebookCategory(data ? data.categoryScores : null);
@@ -5506,7 +5474,7 @@ function scheduleWftPrintWindow(printWindow) {
 function buildNotebookPrintDocument(printContentHtml, studentName, writingTitle, previewContext) {
     previewContext = previewContext || {};
     var isSaved = previewContext.source === "saved";
-    var sourceLabel = isSaved ? "Saved portfolio entry" : previewContext.source === "current" ? "Current analysis" : "Notebook summary";
+    var sourceLabel = previewContext.source === "pending" ? "Pending report (not saved to portfolio)" : isSaved ? "Saved portfolio entry" : previewContext.source === "current" ? "Current analysis" : "Notebook summary";
     var returnLabel = isSaved ? "Return to portfolio" : previewContext.source === "current" ? "Return to editing" : "Close preview";
     var grade = parseGradeLevelValue(previewContext.gradeLevel);
     var gradeLabel = grade ? "Grade " + grade : "Grade not recorded";
@@ -5690,13 +5658,13 @@ function setActiveStudentForPortfolioReassessment(studentName) {
     }
 }
 
-function setGradeLevelForPortfolioReassessment(session) {
+function setGradeLevelForPortfolioReassessment(session, owner) {
     var grade = session && session.gradeLevel ? parseGradeLevelValue(session.gradeLevel) : null;
     var gradeSelect = document.getElementById("gradeLevelSelect");
     if (!grade || !gradeSelect) return;
     gradeSelect.value = String(grade);
     wftStudentGradeLevelOverride = grade !== getClassGradeLevel();
-    onGradeLevelChanged("student", true);
+    onGradeLevelChanged("student", true, owner);
 }
 
 function setNeatnessForPortfolioReassessment(enabled) {
@@ -5835,7 +5803,7 @@ async function reassessPortfolioSession(studentName, sessionId) {
         + "This will load the original writing back into the analysis tool. You will press Analyze Writing manually when you are ready.\n\n"
         + "The saved portfolio entry will not be changed unless you sync the new results to the portfolio.";
     if (pending) {
-        message += "\n\nNote: there is already an unsynced portfolio result. Reassessing will replace the current pending result.";
+        message += "\n\nThe pending report for " + pending.studentName + " will remain available until you save or replace it.";
     }
     if (!(await wftConfirm(message, {
         title: "Reassess Saved Writing",
@@ -5857,15 +5825,27 @@ async function reassessPortfolioSession(studentName, sessionId) {
         return;
     }
 
-    try { setGradeLevelForPortfolioReassessment(session); }
+    if (!wftSaveWritingDraft(true)) return;
+    var previousGrade = document.getElementById('gradeLevelSelect').value;
+    var previousOwner = wftGradeOwner, previousOverride = wftStudentGradeLevelOverride;
+    try { setGradeLevelForPortfolioReassessment(session, studentName); }
     catch (e) {
         alert('Reassessment could not load because its grade setting could not be saved. Your current writing was kept. Check browser storage and retry.');
         return;
     }
 
-    if (!wftSaveWritingDraft(true)) return;
+    try { setActiveStudentForPortfolioReassessment(studentName); }
+    catch (error) {
+        document.getElementById('gradeLevelSelect').value = previousGrade;
+        wftGradeOwner = previousOwner;
+        wftStudentGradeLevelOverride = previousOverride;
+        applyGradeWordCountRange();
+        refreshGradeProfileDescription();
+        saveWftPreferencesFromForm();
+        reportAnalysisIssue('The student draft could not be opened. Check your writing and grade before trying again.');
+        return;
+    }
     switchTab("tool");
-    setActiveStudentForPortfolioReassessment(studentName);
     if (!wftRememberWritingReplacement()) return;
 
     var writingEl = document.getElementById("studentWriting");
@@ -5880,7 +5860,7 @@ async function reassessPortfolioSession(studentName, sessionId) {
     var reassessmentDraft = wftWritingDraft, reassessmentUndo = wftWritingDraft.undo, reassessmentSnapshot = JSON.stringify(wftDraftSnapshot());
     correctedHtmlForDiff = "";
     latestAnalysisData = null;
-    clearPendingPortfolioSync();
+    clearAnalysisDiagnostics();
 
     setOcrStatus("Restoring saved writing for reassessment...", "");
     syncUiState();
@@ -5940,6 +5920,17 @@ function printPortfolioNotebookSummary(studentName, sessionId) {
         alert("Could not find that saved portfolio entry.");
         return;
     }
+    previewPortfolioReport(studentName, session, "saved");
+}
+
+function previewPendingReport() {
+    var pending = getPendingPortfolioSync();
+    try { assertPendingOwner(pending); }
+    catch (error) { reportAnalysisIssue(PENDING_CHANGED_NOTICE); return; }
+    if (pending) previewPortfolioReport(pending.studentName, pending.sessionData, "pending");
+}
+
+function previewPortfolioReport(studentName, session, source) {
     var printContentHtml = session.notebookPrintHtml || buildNotebookPrintHtmlFromPortfolioSession(studentName, session);
     printContentHtml = refreshNotebookPage2Guide(printContentHtml, studentName, session);
     var printWindow = window.open("", "_blank", "width=1200,height=900");
@@ -5948,7 +5939,7 @@ function printPortfolioNotebookSummary(studentName, sessionId) {
         return;
     }
     var printHtml = buildNotebookPrintDocument(printContentHtml, studentName, session.title || "Notebook Summary", {
-        source: "saved", date: session.date || (session.createdAt ? new Date(session.createdAt).toLocaleDateString("en-GB") : ""),
+        source: source, date: session.date || (session.createdAt ? new Date(session.createdAt).toLocaleDateString("en-GB") : ""),
         gradeLevel: session.assessmentPolicy && session.assessmentPolicy.gradeProfile
             ? session.assessmentPolicy.gradeProfile.grade : session.gradeLevel
     });
@@ -5999,11 +5990,48 @@ function selectNextWritingStudent() {
     document.getElementById('studentWriting').focus();
 }
 
+async function copyUnassignedWriting() {
+    if (selectedStudent || isAnalyzing || isPreparingImages || !wftWritingDraft || wftWritingDraft.blocked) return;
+    if (!students.length) return;
+    var input = captureCurrentWritingContext(), draft = wftDraftSnapshot();
+    var target = await chooseStudentToManage('', true);
+    if (!target || !isCurrentWritingContext(input) || students.indexOf(target) < 0 || isAnalyzing || isPreparingImages) return;
+    try {
+        var stored = wftReadDraft(target).record, journal = wftReadDraftJournal(target);
+        if ((stored && !stored.deleted && (stored.current.text || stored.unresolvedConflict || stored.current.source))
+            || (journal && (journal.current.text || journal.current.source))) {
+            reportAnalysisIssue(target + ' already has a draft. Both drafts were kept. Choose another student or review their draft first.');
+            return;
+        }
+        var photos = selectedImages.slice();
+        if (!wftSwitchWritingOwner(target)) return;
+        if (wftWritingDraft.blocked || wftWritingDraft.conflicted || document.getElementById('studentWriting').value) {
+            wftSwitchWritingOwner('');
+            reportAnalysisIssue('The student draft changed. No writing was replaced.');
+            return;
+        }
+        selectedImages = photos;
+        syncSelectedImageState();
+        updateSelectedImagePreview();
+        wftApplyDraft({ text: draft.text, genre: draft.genre, source: null }, false);
+        wftSaveWritingDraft(true);
+        updateSelectedStudent();
+        document.getElementById('studentWriting').focus();
+    } catch (e) {
+        reportAnalysisIssue('Could not copy the writing. Check browser storage before trying again.');
+    }
+}
+
 function refreshTeacherWorkflow() {
     var context = (selectedStudent || 'Unassigned writing') + ' · Grade ' + getActiveGradeLevel()
         + (wftStudentGradeLevelOverride ? ' assessment override' : ' class default')
         + ' · Grammar strictness ' + document.getElementById('grammarStrictness').value + '/5';
     document.getElementById('assessmentContext').textContent = context;
+    document.getElementById('writerGrade').textContent = 'Grade ' + getActiveGradeLevel() + (wftStudentGradeLevelOverride ? ' override' : ' class default');
+    document.getElementById('unassignedOptions').hidden = !!selectedStudent || !document.getElementById('studentWriting').value.trim();
+    document.getElementById('assignWriting').hidden = !students.length;
+    document.getElementById('assignWriting').disabled = isAnalyzing || isPreparingImages;
+    document.getElementById('setupReadiness').classList.toggle('ready', !!getApiKeyInputValue() && !!students.length);
     var pending = getPendingPortfolioSync();
     var result = latestAnalysisData || (pending && pending.sessionData);
     var policy = result && result.assessmentPolicy || {};
@@ -6015,9 +6043,31 @@ function refreshTeacherWorkflow() {
             + (policy.grammarStrictness != null ? ' · Grammar strictness ' + policy.grammarStrictness + '/5' : '')
         : '';
     document.getElementById('setupAiAction').hidden = !!getApiKeyInputValue();
+    if (!isAnalyzing) {
+        var analyze = document.getElementById('analyzeBtn');
+        var label = !selectedStudent && document.getElementById('studentWriting').value.trim()
+            ? 'Analyze without saving' : 'Analyze Writing';
+        if (analyze.textContent !== label) analyze.textContent = label;
+        analyze.setAttribute('data-default-label', label);
+    }
     document.getElementById('setupStudentAction').hidden = students.length > 0;
-    document.getElementById('reportEmptyState').hidden = !!latestAnalysisData;
+    document.getElementById('reportEmptyState').hidden = !!latestAnalysisData || !!pending;
+    var sameReport = !!(pending && latestAnalysisData && resultOwner === pending.studentName
+        && pending.signature && pending.signature === getCurrentPortfolioSessionSignature());
+    document.getElementById('pendingReview').hidden = !pending || sameReport;
+    document.getElementById('pendingOwner').textContent = pending
+        ? pending.studentName + ' has a report waiting to be saved. Review it before saving or starting another analysis.' : '';
     document.getElementById('reportContent').hidden = !latestAnalysisData;
+    var unassigned = latestAnalysisData && !resultOwner;
+    document.getElementById('reportWriter').textContent = latestAnalysisData
+        ? (resultOwner || 'Unassigned writing') + ' · Grade ' + grade + ' · '
+            + (unassigned ? 'No portfolio save' : sameReport ? 'Waiting to save' : wftSyncState.pendingPortfolioPush ? 'Drive sync pending'
+            : lastSyncedPortfolioSessionSignature && lastSyncedPortfolioSessionSignature === getCurrentPortfolioSessionSignature() ? 'Saved' : 'Check save status')
+        : '';
+    if (!latestAnalysisData) document.getElementById('analysisAnnouncement').textContent = '';
+    if (latestAnalysisData && pending && !sameReport) {
+        document.getElementById('resultAssessmentContext').textContent += ' · Save applies to ' + pending.studentName + ' only';
+    }
     document.getElementById('resultActions').hidden = !(latestAnalysisData || getPendingPortfolioSync() || wftSyncState.pendingPortfolioPush);
     document.getElementById('printNotebookBtnBottom').disabled = !latestAnalysisData;
     document.getElementById('nextStudentBtn').hidden = !(latestAnalysisData && !getPendingPortfolioSync()
@@ -6033,6 +6083,7 @@ function syncUiState() {
     if (!ta || !btn) return;
     if (latestAnalysisData && !isCurrentWritingContext(latestAnalysisData.inputContext)) {
         latestAnalysisData = null;
+        if (!isFinishingAnalysis) clearAnalysisDiagnostics();
         correctedHtmlForDiff = "";
         originalTextForDiff = "";
         updateScoreDisplay(null);
@@ -6044,24 +6095,31 @@ function syncUiState() {
     var hasText = ta.value.trim().length > 0;
     btn.disabled = isAnalyzing || !hasText;
     if (stopBtn) stopBtn.disabled = !isAnalyzing;
-    updateMeter();
+    var words = updateMeter();
     autoResizeStudentWriting();
     updateOcrControls();
     updateScriptQualityToggleVisibility();
-    updateGenreReviewBox();
+    updateGenreReviewBox(words);
     // Also update analyze button pulse animation
     updateAnalyzeBtnState();
     updateSyncPortfolioButtonState();
 }
 
 
-function showTeacherReview() {
-    var details = document.getElementById("teacherReviewDetails");
-    if (!details) return;
-    details.open = true;
-    setTimeout(function() {
-        if (!window.matchMedia('(max-width: 900px)').matches) { details.scrollIntoView({ behavior: "smooth", block: "start" }); }
-    }, 60);
+function clearAnalysisDiagnostics() {
+    document.getElementById('teacherReviewDetails').open = false;
+    ['step1Raw', 'step3Raw', 'grammarCalc', 'debugRaw', 'analysisError', 'diagnosticOwner'].forEach(function(id) {
+        document.getElementById(id).textContent = '';
+    });
+    document.getElementById('analysisIssue').hidden = true;
+}
+
+function reportAnalysisIssue(message, settings) {
+    document.getElementById('analysisIssue').hidden = false;
+    document.getElementById('analysisSettings').hidden = !settings;
+    var error = document.getElementById('analysisError');
+    error.textContent = message;
+    error.scrollIntoView({block: 'nearest'});
 }
 
 function setLoadingButtonState(button, isLoading, busyLabel) {
@@ -6209,7 +6267,12 @@ function reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibilit
     var grammarAudit = applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, actualWords, policy.targetWords, policy.gradeProfile);
     reconcileDetailedAnalysis(parsed1, detailed, text, flowData, eligibility);
     var categoryScores = buildAnalysisCategoryScores(parsed1, detailed, eligibility, grammarAudit.grammarScore);
-    var overall = computeOverallScore(categoryScores, policy.gradeProfile);
+    var terms = [];
+    var overall = computeOverallScore(categoryScores, policy.gradeProfile, terms);
+    grammarAudit.weightedCalculation = terms.total
+        ? 'Weighted score = (' + terms.join(' + ') + ') ÷ ' + terms.total
+            + ' (sum of included weights). Skip unscored categories. Round once to ' + overall + '%.'
+        : 'No weighted score. No scored categories.';
     var goalPlan = getGoalPlan({ categoryScores: categoryScores, detailed: detailed });
     detailed.growGoal = goalPlan.growGoal;
     detailed.nextTime = goalPlan.nextTime;
@@ -6253,7 +6316,16 @@ function buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampl
     return data;
 }
 
+function checkReportDestination(context) {
+    var guard = context.pendingGuard;
+    if (guard && (manualSyncInProgress || guard.pending !== getPendingPortfolioSync()
+            || guard.stored !== localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY))) {
+        throw new Error('Pending report changed during analysis.');
+    }
+}
+
 function presentAnalysisResult(data, text) {
+    document.getElementById('diagnosticOwner').textContent = data.inputContext.studentName || 'Unassigned writing';
     ensureNotebookGuide(data, text);
     updateScoreDisplay(data);
     setWftSanitizedInnerHtml("correctedStory", renderCorrected(text, data.correctedStory));
@@ -6295,6 +6367,7 @@ function renderScoredAnalysisDebug(data, parsed1, step1, step2, step3) {
     document.getElementById("step1Raw").textContent = step1 + "\n\n--- Step 2 (Quick Rubric) ---\n" + step2;
     document.getElementById("step3Raw").textContent = step3;
     document.getElementById("grammarCalc").innerHTML = formatGrammarCalc({
+        weightedCalculation: data.grammarAudit.weightedCalculation,
         grammarErrors: parsed1.errorCounts.grammar,
         punctuationErrors: parsed1.errorCounts.punctuation,
         spellingErrors: parsed1.errorCounts.spelling,
@@ -6329,17 +6402,19 @@ function renderScoredAnalysisDebug(data, parsed1, step1, step2, step3) {
         "Category eligibility:\n" + JSON.stringify(eligibility, null, 2) + "\n\n" +
         "Category scores used for overall score:\n" + JSON.stringify(categoryScores, null, 2) + "\n\n" +
         "Overall score formula check:\n" +
-        "10 = 100, 9 = 90, 8 = 80, 7 = 70, 6 = 60, 5 = 50, 4 = 40, then average only scored categories and round.\n\n" +
+        data.grammarAudit.weightedCalculation + "\n\n" +
         "Word count adjustment:\n" + JSON.stringify(adjustment, null, 2);
 }
 
 function beginWritingAnalysis(btn, stopBtn, policy) {
+    clearAnalysisDiagnostics();
     isAnalyzing = true;
     cancelAnalysis = false;
     analysisAbortController = new AbortController();
     syncSelectedImageState();
     var context = { input: captureCurrentWritingContext(), policy: policy, cancelled: false };
     activeAnalysisContext = context;
+    updateSyncPortfolioButtonState();
     btn.disabled = true;
     btn.classList.remove('pulse-ready');  // Stop pulse during analysis
     setLoadingButtonState(btn, true, "Analyzing...");
@@ -6381,24 +6456,28 @@ function buildPendingNeatnessDetail(neatnessResult) {
 }
 
 function showWritingAnalysisFailure(context, e) {
-    if (e.message === "Analysis cancelled by user.") {
-        document.getElementById("debugRaw").textContent = "Analysis stopped by user.";
-        showTeacherReview();
-    } else if (!isCurrentWritingContext(context.input)) {
-        document.getElementById("debugRaw").textContent = "Writing changed. Analyze the current writing again.";
-        alert("Writing changed. Analyze the current writing again.");
-        showTeacherReview();
-    } else if (JSON.stringify(context.policy) !== JSON.stringify(captureAssessmentPolicy())) {
-        document.getElementById("debugRaw").textContent = "Assessment settings changed. Analyze the current writing again.";
-        alert("Assessment settings changed. Analyze the current writing again.");
-        showTeacherReview();
-    } else {
-        document.getElementById("debugRaw").textContent = "Error:\n" + e.message;
-        alert("Analysis failed. See Debug for details.");
-        showTeacherReview();
-    }
+    clearAnalysisDiagnostics();
+    var message = String(e.message || ''), settings = false;
+    // Keep a diagnostic category, never the raw provider body or submitted writing.
+    var reason = message.match(/non-JSON|no choices|response shape|empty content|timed out|Failed to fetch|OpenRouter error \d+|No API key|could not be saved/i);
+    if (message === "Analysis cancelled by user.") message = "Analysis stopped by user.";
+    else if (!isCurrentWritingContext(context.input)) message = "Writing changed. Analyze the current writing again.";
+    else if (JSON.stringify(context.policy) !== JSON.stringify(captureAssessmentPolicy())) message = "Assessment settings changed. Analyze the current writing again.";
+    else if (/Pending report changed/.test(message)) message = "The pending report changed. Review it before analyzing again.";
+    else if (/could not be saved/i.test(message)) message = "Your key could not be saved. Keep this tab open and check browser storage.";
+    else if (/No API key found|OpenRouter error 401|Authentication failed/i.test(message)) {
+        settings = true;
+        message = /No API key found/i.test(message) ? "Add an OpenRouter API key in Settings to analyze this writing."
+            : "The AI service rejected your key. Check it in Settings.";
+    } else if (/OpenRouter error 402|enough credits/.test(message)) message = "Check your OpenRouter credit balance before analyzing again.";
+    else if (/429|rate.limit/i.test(message)) message = "The AI service is busy. Wait a moment, then try Analyze again.";
+    else if (/timed out|network|OpenRouter error 5/i.test(message)) message = "The AI service did not respond. Check your connection and try Analyze again.";
+    else message = "Analysis could not finish. Your writing is still here. Check Settings and try again.";
+    document.getElementById("debugRaw").textContent = (reason ? reason[0] + ': ' : '') + message;
+    reportAnalysisIssue(message, settings);
 }
 
+var isFinishingAnalysis = false;
 function finishWritingAnalysisUi(btn) {
     activeAnalysisContext = null;
     isAnalyzing = false;
@@ -6412,7 +6491,16 @@ function finishWritingAnalysisUi(btn) {
         setLoadingButtonState(stopBtnFinal, false);
         stopBtnFinal.disabled = true;
     }
-    syncUiState();
+    isFinishingAnalysis = true;
+    try { syncUiState(); } finally { isFinishingAnalysis = false; }
+    if (latestAnalysisData && document.getElementById('analysisIssue').hidden) {
+        document.getElementById('analysisAnnouncement').textContent = 'Report ready. ' + document.getElementById('reportWriter').textContent;
+        if (document.getElementById('toolShell').classList.contains('active')) {
+            var heading = document.getElementById('reviewHeading');
+            heading.focus({ preventScroll: true });
+            heading.scrollIntoView({block: 'start'});
+        }
+    }
 }
 
 function prepareAnalysisPortfolioSync(errorMessage) {
@@ -6455,7 +6543,38 @@ function acceptExtractedWritingText(context, text) {
     return true;
 }
 
-async function analyzeWriting() {
+// All interactive entry points, including the shortcut, use this guard.
+async function requestWritingAnalysis() {
+    if (isAnalyzing) return;
+    async function run(lock) {
+        if (!lock || manualSyncInProgress) {
+            reportAnalysisIssue('Another analysis or save is in progress. Wait for it to finish and try again.');
+            return;
+        }
+        var pending = getPendingPortfolioSync();
+        var stored = assertPendingOwner(pending);
+        var input = captureCurrentWritingContext();
+        if (pending && input.studentName) {
+            var choice = await wftConfirm('The report for ' + pending.studentName
+                + ' has not been saved. Save it first, or discard it if this analysis succeeds. Cancel keeps the report and your current writing.', {
+                title: 'Report waiting to be saved', alternativeText: 'Save report', confirmText: 'Discard on success', danger: true
+            });
+            if (!choice) return;
+            if (!isCurrentWritingContext(input) || pending !== getPendingPortfolioSync()
+                || stored !== localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY)) throw new Error('Pending report changed');
+            if (choice === 'alternative') { manualSaveToDrive(); return; }
+        }
+        await analyzeWriting({ pending: pending, stored: stored });
+    }
+    try {
+        if (navigator.locks) await navigator.locks.request('wft-report-analysis', { ifAvailable: true }, run);
+        else await run(true);
+    } catch (e) {
+        reportAnalysisIssue(PENDING_CHANGED_NOTICE);
+    }
+}
+
+async function analyzeWriting(guard) {
     if (isAnalyzing) return;
     var text = document.getElementById("studentWriting").value.trim();
     var policy = captureAssessmentPolicy();
@@ -6467,6 +6586,7 @@ async function analyzeWriting() {
 
     var btn = document.getElementById("analyzeBtn"), stopBtn = document.getElementById("stopAnalysisBtn");
     var context = beginWritingAnalysis(btn, stopBtn, policy);
+    context.pendingGuard = guard;
 
     try {
         if (!text) {
@@ -6483,6 +6603,7 @@ async function analyzeWriting() {
 
         if (sampleStatus.status !== "scorable") {
             var lowSample = buildLowSampleAnalysis(text, sampleStatus);
+            checkReportDestination(context);
             latestAnalysisData = buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampleStatus, lowSample);
             presentAnalysisResult(latestAnalysisData, text);
             renderLowSampleAnalysisDebug(latestAnalysisData, lowSample);
@@ -6523,6 +6644,7 @@ async function analyzeWriting() {
         var assessment = reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibility, actualWords, policy);
 
         assertCurrentAnalysisContext(context);
+        checkReportDestination(context);
         latestAnalysisData = buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampleStatus, assessment);
         presentAnalysisResult(latestAnalysisData, text);
         prepareAnalysisPortfolioSync('Could not prepare portfolio sync:');
@@ -6576,9 +6698,9 @@ var targetWordCountInput = document.getElementById("targetWordCount");
 var useWordCountTargetInput = document.getElementById("useWordCountTarget");
 var modelSelect = document.getElementById("modelSelect");
 modelSelect.value = DEFAULT_MODEL;
-loadSettingsFromLocalStorage();
-refreshApiKeyRuntimeValue();    // restore all saved settings including strictness
 loadStudents();
+loadSettingsFromLocalStorage();
+refreshApiKeyRuntimeValue();
 renderStudentList();
 populateStudentDropdown();
 // Grade initialization reads the active student, so restore the roster first.
@@ -6677,7 +6799,7 @@ document.getElementById("extractTextBtn").addEventListener("click", function() {
         setOcrStatus(e && e.message ? e.message : "Text extraction failed.", "error");
     });
 });
-document.getElementById("analyzeBtn").addEventListener("click", analyzeWriting);
+document.getElementById("analyzeBtn").addEventListener("click", requestWritingAnalysis);
 document.getElementById("stopAnalysisBtn").addEventListener("click", requestStopAnalysis);
 var printNotebookBtnTopEl = document.getElementById("printNotebookBtnTop");
 if (printNotebookBtnTopEl) printNotebookBtnTopEl.addEventListener("click", printNotebookSummary);
@@ -6717,21 +6839,9 @@ window.addEventListener("load", function() {
     }
 
     // Start redirect completion after session restoration so startup cannot cancel it.
-    var fromOAuth = checkHashForOAuthTokens();
-
-    // If we just came back from OAuth, trigger a sync
-    var pendingAction;
-    try { pendingAction = localStorage.getItem("wft_oauth_pending_action"); } catch (e) { }
-    if (pendingAction === "sync" && !fromOAuth) {
-        try { localStorage.removeItem("wft_oauth_pending_action"); } catch (e) { }
-        var operation = captureWftGoogleAuthOperation();
-        // Small delay to let the token restore finish
-        setTimeout(function() {
-            if (driveAccessToken && isCurrentWftGoogleAuthOperation(operation)) {
-                manualSaveToDrive();
-            }
-        }, 1500);
-    }
+    checkHashForOAuthTokens();
+    // An older tab's abandoned sign-in is never permission to save a new report.
+    try { localStorage.removeItem("wft_oauth_pending_action"); } catch (e) { }
 });
 
 syncUiState();
@@ -6785,45 +6895,6 @@ document.addEventListener('visibilitychange', function() {
 /* =============================================
    Function overrides — applied after main JS block
 ============================================= */
-
-/* --- updateMeter ---
-   Wraps original to also update the status bar.
-*/
-var _originalUpdateMeter = updateMeter;
-updateMeter = function() {
-    _originalUpdateMeter();
-    // Now sync the new status bar
-    var ta   = document.getElementById("studentWriting");
-    var text = ta ? ta.value : "";
-    var words = countWords(text);
-    var targetEnabled = isWordCountTargetEnabled();
-    var target = getTargetWordCountValue();
-    var ratio = targetEnabled && target > 0 ? words / target : 0;
-    var percent = Math.max(0, Math.min(150, ratio * 100));
-    var fillWidth = Math.min(percent, 100) + "%";
-    var fillBackground = targetEnabled && words >= target
-        ? "#3fb950"
-        : "linear-gradient(90deg, #d29922, #3fb950)";
-
-    var badgeText = "Start typing...";
-    if (!targetEnabled) {
-        badgeText = words === 0 ? "Start typing..." : "Target off";
-    } else if (words === 0) {
-        badgeText = "Start typing...";
-    } else if (words < target * 0.75) {
-        badgeText = "Need more detail";
-    } else if (words < target * 0.95) {
-        badgeText = "Getting close";
-    } else if (words <= target * 1.05) {
-        badgeText = "Near target";
-    } else {
-        badgeText = "Above target";
-    }
-    if (targetEnabled && words === target) badgeText = "On target";
-
-    updateStatusBar(words, target, targetEnabled, fillWidth, fillBackground, badgeText);
-    updateAnalyzeBtnState();
-};
 
 /* --- Intercept correctedStory mutations: store original + corrected HTML, show diff controls, trigger slide-in. ---
 */

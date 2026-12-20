@@ -3338,6 +3338,26 @@
         .settings-drawer, .settings-drawer-overlay, .meter-fill, #statusBarMeterFill { transition:none !important; }
     }
     @media (max-width:400px) { #cropBounds { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    #stopAnalysisBtn:disabled:not([aria-busy="true"]), .setup-readiness.ready > p,
+    .setup-readiness.ready > .control-actions { display:none; }
+    #pendingReview, #analysisIssue, #unassignedOptions { margin:12px 0; line-height:1.5; }
+    #analysisIssue { padding:10px 14px; border-left:3px solid var(--error-color); background:#fff5f5; }
+    #analysisError { margin:0 0 6px; }
+    #reviewHeading { margin-top:10px; }
+    #reviewHeading, #resultActions { scroll-margin-top:48px; }
+    #reviewHeading:focus, #resultActions:focus { outline:3px solid var(--primary-color); outline-offset:4px; }
+    #reportWriter, #writerGrade { font-size:14px; line-height:1.5; margin:6px 0; overflow-wrap:anywhere; }
+    #reportTools { margin-bottom:18px; }
+    #reportTools a, .chart-fallback a { color:#1849aa; text-decoration:underline; }
+    #reportTools a { display:inline-flex; min-height:40px; align-items:center; }
+    .chart-fallback { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:14px 0; }
+    .setup-readiness.ready { padding:0; margin-bottom:10px; }
+    @media (max-width:640px) {
+        #analysisShortcutHint, #analysisShortcutHint + .small-note, #setupReadiness > p { display:none; }
+        #setupReadiness { margin-bottom:10px; padding:0; }
+        #setupReadiness .control-actions { display:flex; gap:8px; flex-wrap:wrap; }
+        #setupReadiness .control-actions button { width:auto; flex:1 1 120px; padding:8px; }
+    }
 </style></head>
 <body>
 
@@ -3381,8 +3401,8 @@
             <button id="setupAiAction" type="button" class="secondary-btn" onclick="openAiSetup()">Set up AI access</button>
             <button id="setupStudentAction" type="button" class="secondary-btn" onclick="openRosterCreation()">Add first student</button>
         </div>
-        <p>AI access is required for analysis and photo extraction. Select a student to attribute saved work. Drive is optional for analysis. Portfolio saving requires a Drive connection. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p>
-        <details><summary>Help and privacy</summary><p>Type or paste writing, or upload a photo and check the extracted text. Analyze, review the strength and goal, then preview or save. Writing and photos are sent to OpenRouter and the selected AI service only when you request analysis or extraction. Text drafts remain in this browser; reattach photos after reload.</p></details>
+        <p>Full scoring and photo extraction require AI access. Short samples get practice feedback without a key. Select a student to attribute saved work. Drive is optional for analysis. Portfolio saving requires a Drive connection. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p>
+        <details><summary>Help and privacy</summary><p>Short samples receive practice feedback without a key. Full scoring and photo extraction require AI access. Portfolio saving requires Drive. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p><p>Type or paste writing, or upload a photo and check the extracted text. Analyze, review the strength and goal, then preview or save. Writing and photos are sent to OpenRouter and the selected AI service only when you request analysis or extraction. Text drafts remain in this browser; reattach photos after reload.</p></details>
     </aside>
 
     <!-- ADMIN PANEL -->
@@ -3473,6 +3493,7 @@
                         <!-- STUDENT SELECTOR -->
                         <div class="student-selector">
                             <label for="studentSelect">Select Student</label>
+                            <p id="writerGrade"></p>
                             <select id="studentSelect" onchange="updateSelectedStudent()">
                                 <option value="" selected="selected">-- Choose a student --</option>
                             </select>
@@ -3508,6 +3529,10 @@
                             <button type="button" class="textarea-overlay-btn" id="expandTextBtn" onclick="toggleZenMode()" title="Expand / Collapse">Expand</button>
                         </div>
 
+                        <aside id="unassignedOptions" hidden>
+                            <p class="small-note">This writing has no student. You can analyze it without a portfolio save. Switching students opens a different draft.</p>
+                            <button type="button" class="secondary-btn" id="assignWriting" onclick="copyUnassignedWriting()">Assign this writing</button>
+                        </aside>
                         <div class="small-note" id="writingDraftStatus" role="status" aria-live="polite">Text drafts stay in this browser. Photos need reattaching after reload or student changes.</div>
                         <div class="control-actions">
                             <button type="button" id="undoWritingBtn" class="secondary-btn" onclick="undoWritingReplacement()" hidden>Undo replacement</button>
@@ -3542,6 +3567,11 @@
                             </div>
                             <!-- Removed duplicate right-side analyzing indicator; the button spinner already shows analysis state. -->
                         </div>
+                        <div role="status" id="analysisAnnouncement" class="visually-hidden"></div>
+                        <div id="analysisIssue" hidden>
+                            <p role="alert" id="analysisError" class="field-error"></p>
+                            <button type="button" class="secondary-btn" id="analysisSettings" onclick="openAiSetup()">Open settings</button>
+                        </div>
                         <p id="analysisShortcutHint" class="small-note">Shortcut: Ctrl+Enter (Windows) or Cmd+Enter (Mac) to analyze.</p>
                         <div class="small-note">Use Settings to add or change your OpenRouter API key on this browser.</div>
                     </div>
@@ -3556,13 +3586,21 @@
                         <div class="step-header">
                             <div>
                                 <div class="step-kicker">Step 2</div>
-                                <h2 class="step-title">Review the report</h2>
+                                <h2 class="step-title" id="reviewHeading" tabindex="-1">Review the report</h2>
                             </div>
                             <p class="step-help">After analysis, review, print, or make changes.</p>
                         </div>
 
                         <p id="reportEmptyState" class="report-empty">Your report appears here after analysis. Review a strength and one revision goal, then preview or save the writing.</p>
+                        <div id="pendingReview" hidden>
+                            <p id="pendingOwner"></p>
+                            <button type="button" class="secondary-btn" onclick="previewPendingReport()">Review pending report</button>
+                        </div>
                         <div id="reportContent" hidden>
+                            <div id="reportTools">
+                                <p id="reportWriter"></p>
+                                <a href="#resultActions">Jump to save or print</a>
+                            </div>
                         <div class="section-title">Strength and revision goal</div>
                         <div id="growGoalBox" class="goal-box">No grow goal yet.</div>
                         <!-- TOP SCORE -->
@@ -3607,7 +3645,7 @@
                         </div><!-- /reportContent -->
 
                         <!-- RESULT ACTIONS -->
-                        <div class="result-actions-wrap" id="resultActions" hidden>
+                        <div class="result-actions-wrap" id="resultActions" tabindex="-1" hidden>
                             <div class="step-kicker">Step 3</div>
                             <h3 class="step-title" style="font-size:17px;margin:4px 0 10px;">Choose your next action</h3>
                             <p id="resultAssessmentContext" class="assessment-context"></p>
@@ -3681,6 +3719,7 @@
                     <!-- DEBUG PANEL -->
                     <details id="teacherReviewDetails" class="teacher-review-toggle">
                         <summary></summary>
+                        <p id="diagnosticOwner"></p>
                         <p class="step-help">Optional technical details, raw model output, and debugging information.</p>
                         <div id="teacherPanel" class="details-panel">
                             <div class="teacher-grid">
@@ -3845,16 +3884,16 @@
 <script src="js/app/dialogs.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/storage-recovery.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=ui-ux-20261101-53d09d7"></script>
+<script src="js/app/00-storage-sync-patches.js?v=workflow-20261220-1"></script>
 <script src="js/app/portfolio-export.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="js/app/20-text-metrics.js?v=decompose-20261016"></script>
+<script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=gemini-flash-only-20261031"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
-<script src="js/app/25-writing-titles.js?v=title-extract-20261017"></script>
-<script src="js/app/writing-drafts.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="js/app/10-main-app.js?v=ui-ux-20261101-53d09d7"></script>
+<script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
+<script src="js/app/writing-drafts.js?v=workflow-20261220-1"></script>
+<script src="js/app/10-main-app.js?v=workflow-20261220-1"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

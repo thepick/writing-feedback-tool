@@ -114,10 +114,10 @@ async function seed(page) {
                 setupWftPortfolioCharts(canvases[0].id, canvases[1].id, ['October 1'], [75], [{ label: 'Grammar', data: [7] }]);
             });
             await release('chart', null);
-            await page.waitForFunction(() => document.querySelectorAll('.portfolio-chart-wrap .portfolio-empty').length === 2);
-            assert.match(await page.locator('.portfolio-chart-wrap').first().innerText(), /unavailable/i);
+            await page.waitForFunction(() => document.querySelectorAll('.chart-fallback').length === 1);
+            assert.match(await page.locator('.chart-fallback').innerText(), /unavailable/i);
             assert.equal(await page.locator('.portfolio-chart-data tbody tr').count(), 1);
-            await page.evaluate(() => renderStudentPortfolio()); await release('chart');
+            await page.locator('.chart-fallback button').click(); await release('chart');
             await page.waitForFunction(() => chartRenders.length === 2);
             await page.evaluate(() => {
                 const canvases = document.querySelectorAll('.portfolio-chart-canvas');

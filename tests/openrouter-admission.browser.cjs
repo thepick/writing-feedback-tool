@@ -108,7 +108,7 @@ async function runAdmissionScenario({kind,mode}) {
         const admission=['missing','whitespace','read-fault','key-recovery','settings-recovery','reader-throw'].includes(mode);
         if(admission){check('zero transport',fetches===0);check('zero backoff',waits.length===0);check('one actual reader admission',reads===1);check('no provider timeout',timerStarts===0);}
         if(admission&&['text','image'].includes(kind))check('useful thrown admission error',/No API key|could not be saved|Synthetic required reader failure/.test(error));
-        if(admission&&['analysis','reassessment'].includes(kind))check('visible analysis error',/No API key|could not be saved/.test(el('debugRaw').textContent)&&alerts.length>0);
+        if(admission&&['analysis','reassessment'].includes(kind))check('visible analysis error',/No API key|could not be saved/.test(el('debugRaw').textContent)&&!el('analysisIssue').hidden&&!!el('analysisError').textContent);
         if(admission&&kind==='ocr')check('visible OCR admission error',el('ocrStatus').classList.contains('error')&&/API key/.test(el('ocrStatus').textContent));
         if(admission&&kind==='neatness')check('unscored neatness failure',value===null);
         if(['read-fault','key-recovery','settings-recovery','recovery-delay'].includes(mode))check('original required storage alert',alerts.some(v=>/could not be saved/.test(v)));

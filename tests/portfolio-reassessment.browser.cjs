@@ -124,7 +124,7 @@ const cases = [];
                     await page.waitForFunction(() => !isAnalyzing && !!pendingPortfolioSync);
                     result.analysisCalls = await page.evaluate(() => fixtureCalls);
                     check('Started analysis finishes and persists Bob result behind the actual dialog', () => assert.equal(result.analysisCalls, 3));
-                    check('Dialog did not warn about replacing a result that arrived later', () => assert.equal(/unsynced portfolio result/.test(result.dialog), false));
+                    check('Dialog did not warn about replacing a result that arrived later', () => assert.equal(/pending report for .*will remain available/.test(result.dialog), false));
                 }
                 if (name === 'source-save-confirm') await page.evaluate(() => {
                     const portfolio = getLocalPortfolioSnapshot(), saved = portfolio.Alice.sessions.find(s => s.id === 'saved-alice');
@@ -211,13 +211,13 @@ const cases = [];
                     if (name === 'grade-save-failure') check('Failed grade save tells teacher that current writing was kept', () => assert.ok(result.alerts.some(t => /current writing was kept/.test(t))));
                     if (name !== 'grade-save-failure' && !name.endsWith('-cancel')) check('Failed evidence read/parse tells teacher to retry without losing work', () => assert.ok(result.alerts.some(t => /could not be checked.*kept.*try again/.test(t))));
                 } else if (name === 'ordinary-confirm' || name === 'ordinary-no-dates-confirm' || name === 'legacy-timestamp-confirm') {
-                    check('Ordinary confirm loads original text, owner, source, grade and photo; intentionally clears pre-existing pending result', () => {
+                    check('Ordinary confirm loads original text, owner, source, grade and photo; preserves pre-existing pending result', () => {
                         assert.equal(result.after.writing, 'Alice saved an older story about a mountain.');
                         assert.equal(result.after.selectedStudent, 'Alice'); assert.equal(result.after.studentSelect, 'Alice');
                         assert.equal(result.after.grade, '6'); assert.equal(result.after.images[0].imageId, 'saved-photo');
-                        assert.equal(result.after.source.sourceSessionId, name === 'legacy-timestamp-confirm' ? '2026-10-01T00:00:00.000Z' : 'saved-alice'); assert.equal(result.after.pending, null);
-                        assert.equal(result.after.bytes.wft_pending_portfolio_sync_v1, null, 'ordinary success clears stored pending');
-                        assert.equal(/unsynced portfolio result/.test(result.dialog), name !== 'ordinary-no-dates-confirm');
+                        assert.equal(result.after.source.sourceSessionId, name === 'legacy-timestamp-confirm' ? '2026-10-01T00:00:00.000Z' : 'saved-alice'); assert.deepEqual(result.after.pending, result.before.pending);
+                        assert.equal(result.after.bytes.wft_pending_portfolio_sync_v1, result.before.bytes.wft_pending_portfolio_sync_v1, 'loading work preserves stored pending');
+                        assert.equal(/pending report for .*will remain available/.test(result.dialog), name !== 'ordinary-no-dates-confirm');
                     });
                 } else if (name === 'source-delete-confirm') {
                     check('Stale source gives teacher an explicit review/retry notice', () => assert.ok(result.alerts.some(t => /changed.*dialog.*review.*try again/.test(t))));

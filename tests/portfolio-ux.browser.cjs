@@ -106,7 +106,7 @@ async function render(page, scenario) {
             rows: table ? [...table.querySelectorAll('tbody tr')].map(row => [...row.children].map(cell => cell.textContent)) : [],
             rowHeaders: table ? [...table.querySelectorAll('tbody tr')].every(row => row.querySelector('th[scope="row"]')) : false,
             unsafeElements: content.querySelectorAll('.portfolio-chart-data img, .portfolio-chart-summary img').length,
-            unavailable: [...content.querySelectorAll('.portfolio-chart-wrap .portfolio-empty')].map(node => node.textContent),
+            unavailable: [...content.querySelectorAll('.chart-fallback')].map(node => node.textContent),
             cards: [...content.querySelectorAll('.session-card')].map(node => ({ title: node.querySelector('.session-title').textContent,
                 nextGoal: node.querySelector('.session-next-goal')?.textContent || '',
                 student: node.querySelector('.btn-reassess').dataset.student, session: node.querySelector('.btn-reassess').dataset.session })),
@@ -216,7 +216,7 @@ async function render(page, scenario) {
                     assert.equal(actual.rows[0][0], '<img src="/injected" onerror="window.chartInjected=true">');
                     assert.ok(actual.headers.some(header => header.text.includes('<img src=')));
                 }
-                if (scenario === 'no-library') { assert.equal(actual.canvases.length, 0); assert.equal(actual.unavailable.length, 2); }
+                if (scenario === 'no-library') { assert.equal(actual.canvases.length, 0); assert.equal(actual.unavailable.length, 1); assert.match(actual.unavailable[0], /View score history.*Retry charts/); }
                 if (scenario === 'compact') {
                     const entries = page.locator('.session-card');
                     assert.deepEqual(actual.cards.map(card => card.session), ['third', 'second', 'first']);
@@ -276,7 +276,12 @@ async function render(page, scenario) {
                     assert.doesNotMatch(actual.summary, /assessment context changed|scoring settings.*unknown|not directly comparable/i);
                     assert.match(actual.summary, /task difficulty may differ/i);
                 }
-                if (scenario === 'no-library' || scenario === 'no-api') {
+                if (scenario === 'no-library') {
+                    assert.equal(await page.locator('.portfolio-chart-legend input').count(), 0);
+                    assert.equal(await page.locator('.chart-fallback a').getAttribute('href'), '#portfolioHistory');
+                    assert.equal(await page.locator('#portfolioHistory table').count(), 1);
+                }
+                if (scenario === 'no-api') {
                     const controls = page.locator('.portfolio-chart-legend input');
                     assert.ok(await controls.count() > 0);
                     assert.ok(await controls.evaluateAll(inputs => inputs.every(input => input.disabled)), 'Unavailable chart API must not advertise working filters');

@@ -60,6 +60,8 @@ async function exercise(page, scenario) {
         // Finding 09 adds chart alternatives; compare the original surface separately from its focused UX assertions.
         function originalPortfolioHtml() {
             const original = content.cloneNode(true);
+            // Check the changed outage UI separately and compare all other markup to the frozen renderer.
+            if (scenario === 'missing-chart') original.querySelectorAll('.chart-fallback, .portfolio-charts-row').forEach(node=>node.remove());
             original.querySelectorAll('.portfolio-chart-summary, .portfolio-chart-table-hint, .portfolio-chart-data, .portfolio-chart-legend, .portfolio-chart-loading').forEach(node => node.remove());
             original.querySelectorAll('canvas').forEach(canvas => ['role', 'aria-label', 'aria-describedby'].forEach(attribute => canvas.removeAttribute(attribute)));
             // Finding 14 wraps the original saved work in a disclosure and moves removal below its expanded content.
@@ -132,7 +134,7 @@ async function exercise(page, scenario) {
         }
         await new Promise(resolve => originalTimeout(resolve, 20));
         const html = originalPortfolioHtml();
-        return { html, immediate, created, destroyed, queued, error, loads, requests, logs, dialogs,
+        return { fallback: content.querySelector('.chart-fallback')?.innerText, html, immediate, created, destroyed, queued, error, loads, requests, logs, dialogs,
             selected: select.value, flags: { async: WFT_ASYNC_PORTFOLIO_ACCESS_V1, safe: isWftStorageSafeMode() },
             clearedAdapterState: !renderStudentPortfolio._syncRender && !renderStudentPortfolio._asyncStudentData,
             unchangedStorage: JSON.stringify(renderBefore) === JSON.stringify({ ...localStorage }), originalSessions: JSON.stringify(sessions),
@@ -210,7 +212,11 @@ async function exercise(page, scenario) {
                         return open + (score === 'Not scored' ? 'color:#94a3b8;border-color:#94a3b833;' : style) + middle + score + close;
                     });
             }
-            if (scenario === 'missing-chart') expected.queued = 0;
+            if (scenario === 'missing-chart') {
+                expected.queued = 0;
+                assert.match(actual.fallback, /Charts unavailable/);
+                delete actual.fallback; delete expected.fallback;
+            }
             if (scenario === 'missing-one-canvas') { expected.created = []; expected.registry = []; }
             assert.deepEqual(actual, expected, scenario + ': changed renderer behavior');
             assert.equal(actual.unchangedStorage, true, scenario + ': render wrote storage');
@@ -220,7 +226,7 @@ async function exercise(page, scenario) {
             if (scenario === 'mixed') { assert.deepEqual(actual.stats.slice(0, 4), ['Not scored', '43%', '85%', '3']); assert.deepEqual(actual.created[0].config.data.datasets[0].data, [0, 85, null]); assert.deepEqual(actual.cards.map(card => card.score), ['Not scored', '85%', '0%']); }
             if (scenario === 'all-missing') { assert.deepEqual(actual.stats.slice(0, 3), ['Not scored', 'Not scored', 'Not scored']); assert.deepEqual(actual.created[0].config.options.scales.y.min, 0); assert.equal(actual.created[0].config.options.scales.y.max, 100); }
             if (scenario === 'legacy-ids') assert.deepEqual(actual.cards.map(card => card.actions.at(-1).session), ['1', '2026-01-01T00:00:00Z', '0']);
-            if (scenario === 'missing-chart') { assert.equal(actual.created.length, 0); assert.equal((actual.html.match(/chart library did not load/g) || []).length, 2); }
+            if (scenario === 'missing-chart') { assert.equal(actual.created.length, 0); assert.deepEqual(actual.registry, []); }
             if (scenario === 'missing-one-canvas') { assert.equal(actual.created.length, 0); assert.deepEqual(actual.registry, []); }
             if (scenario === 'rerender-before-charts') { assert.equal(actual.queued, 2); assert.equal(actual.created.length, 2); assert.equal(actual.cards[0].title, 'Bob only'); }
             if (scenario === 'empty-before-charts') { assert.equal(actual.created.length, 0); assert.deepEqual(actual.registry, []); }

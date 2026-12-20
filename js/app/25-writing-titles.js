@@ -91,10 +91,10 @@ function titleCaseGeneratedWritingTitle(title) {
     return words.join(" ");
 }
 
-function looksLikeProseLine(line) {
+function looksLikeProseLine(line, knownWords) {
     var value = String(line || "").trim();
     if (!value) return false;
-    return /[.!?]$/.test(value) || countWords(value) >= 6 || value.length >= 40 || /,/.test(value);
+    return /[.!?]$/.test(value) || (knownWords == null ? countWords(value) : knownWords) >= 6 || value.length >= 40 || /,/.test(value);
 }
 
 function isTitleCaseish(line) {

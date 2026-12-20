@@ -81,9 +81,16 @@ function wftApplyDraft(snapshot, clearPhotos) {
         if (typeof closeCropModal === 'function') closeCropModal();
         selectedImages = []; syncSelectedImageState(); updateSelectedImagePreview();
     }
-    syncUiState(); updateGenreReviewBox(); checkExpandBtnVisibility();
+    syncUiState(); checkExpandBtnVisibility();
 }
 function wftLoadWritingDraft(owner, clearPhotos) {
+    clearAnalysisDiagnostics();
+    if (wftStudentGradeLevelOverride && wftGradeOwner !== owner) {
+        wftStudentGradeLevelOverride = false;
+        syncStudentGradeToClassIfNeeded();
+        applyGradeWordCountRange();
+        refreshGradeProfileDescription();
+    }
     var empty = { text: '', genre: '__auto__', source: null };
     var state = { owner: owner || '', undo: null, recovery: null, blocked: false, serial: 0, writer: createWftId('draft-tab') };
     wftWritingDraft = state;

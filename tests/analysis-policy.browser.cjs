@@ -144,7 +144,7 @@ async function runPolicyScenario({ boundary, change }) {
     await runControlledPolicyAnalysis();
     const data = latestAnalysisData;
     const pending = getPendingPortfolioSync();
-    const status = el('debugRaw').textContent;
+    const status = el('debugRaw').textContent, inlineError = el('analysisError').innerText;
     const visibleReport = { grade: el('gradeLevelResultNote').textContent, weights: el('overallScoreNote').textContent,
         overall: el('overallScore').textContent, assessment: el('detailedAssessment').innerText };
     const retained = JSON.stringify(pending) === pendingBefore;
@@ -186,7 +186,7 @@ async function runPolicyScenario({ boundary, change }) {
     }
     const serialized = JSON.stringify({ data, pending, saved, stored, fresh, requests, laterReport, exported, pendingBytes });
     return { calls, imageCalls, requests, successful, retained, bytesRetained, dataRetained, reportRetained, status,
-        gradeBefore, weightBefore, alerts, busy: isAnalyzing, writing: el('studentWriting').value,
+        gradeBefore, weightBefore, alerts, inlineError, busy: isAnalyzing, writing: el('studentWriting').value,
         data: data && { grade: data.gradeLevel, overall: data.overall, target: data.targetWords,
             words: data.actualWords, scores: data.categoryScores, policy: data.assessmentPolicy },
         pending: pending && pending.sessionData, replaceSource: pending && pending.replaceSource,
@@ -205,7 +205,7 @@ function assertRejectedPolicyResult(scenario, result) {
     }
     assert.match(result.status, scenario.change !== 'none' ? /Assessment settings changed/
         : scenario.boundary === 'cancel' ? /stopped by user/ : /Writing changed/);
-    if (scenario.change !== 'none') assert.ok(result.alerts.includes('Assessment settings changed. Analyze the current writing again.'));
+    if (scenario.change !== 'none') assert.equal(result.inlineError, 'Assessment settings changed. Analyze the current writing again.');
     assert.ok(result.fresh.policy);
     if (['grade', 'class'].includes(scenario.change)) {
         assert.equal(result.fresh.grade, 4);

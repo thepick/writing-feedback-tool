@@ -43,5 +43,6 @@
   "tests/storage-integrity.browser.cjs",
   "tests/storage-public-ui.browser.cjs",
   "tests/storage-upload-ownership.browser.cjs",
-  "tests/student-read-ownership.browser.cjs"
+  "tests/student-read-ownership.browser.cjs",
+  "tests/teacher-workflow.browser.cjs"
 ]

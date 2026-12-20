@@ -567,6 +567,8 @@ function updateSettingsFromForm(settings) {
     if (typeof getSelectedGradeLevel === 'function') settings.gradeLevel = getSelectedGradeLevel();
     if (typeof getClassGradeLevel === 'function') settings.classGradeLevel = getClassGradeLevel();
     settings.studentGradeLevelOverride = wftStudentGradeLevelOverride === true;
+    if (settings.studentGradeLevelOverride && wftGradeOwner != null) settings.gradeOverrideOwner = wftGradeOwner;
+    else delete settings.gradeOverrideOwner;
 }
 
 function saveSettingsToLocalStorage(settingsOverride) {
@@ -3072,7 +3074,10 @@ function checkHashForOAuthTokens() {
 
         if (!accessToken) return false;
 
-        var handled = finishWftGoogleSignInWithAccessToken(accessToken, expiresIn, params.get("scope") || "", "oauth-redirect", function() { manualSaveToDrive(); });
+        var handled = finishWftGoogleSignInWithAccessToken(accessToken, expiresIn, params.get("scope") || "", "oauth-redirect", function() {
+            // Redirects lose the initiating tab's in-memory report identity.
+            if (getPendingPortfolioSync()) setDriveSyncStatus('connected', 'Connected. Review the pending report and press Save.');
+        });
         clearWftOAuthFragment();
         return handled;
     } catch (e) {
@@ -3146,6 +3151,7 @@ function saveWftOAuthDraftBeforeRedirect(reason) {
     function canPreserveRedirectWork() {
         if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
         // A redirect destroys this tab; the text draft does not contain pending work or selected photos.
+        if (getPendingPortfolioSync()) assertPendingOwner(getPendingPortfolioSync());
         if (getPendingPortfolioSync() && !persistPendingPortfolioSync()) {
             setDriveSyncStatus('error', 'Writing or photos cannot be fully recovered after redirect sign-in. Keep this tab open and retry Sign In when the Google popup is available, or download Emergency Backup.');
             return false;
@@ -3261,10 +3267,6 @@ function requestDriveAccess(onSuccess, options) {
     var operation = captureWftGoogleAuthOperation();
     var scope = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email";
     var opts = options || {};
-
-    if (typeof onSuccess === "function") {
-        try { localStorage.setItem("wft_oauth_pending_action", "sync"); } catch (e1) { }
-    }
 
     if (WFT_GIS_AUTH_V2 && isWftGisTokenClientAvailable()) {
         try {
@@ -5998,10 +6000,9 @@ function applyWftPreferenceForm(settings) {
         var loadedClassGrade = parseGradeLevelValue(settings.classGradeLevel) || 5;
         document.getElementById("classGradeLevelSelect").value = String(loadedClassGrade);
     }
-    wftStudentGradeLevelOverride = settings.studentGradeLevelOverride === true;
-    if (settings.studentGradeLevelOverride == null && settings.gradeLevel != null && settings.classGradeLevel != null) {
-        wftStudentGradeLevelOverride = (parseGradeLevelValue(settings.gradeLevel) !== (parseGradeLevelValue(settings.classGradeLevel) || 5));
-    }
+    // Old overrides had no owner. Never infer one from the last open student.
+    wftGradeOwner = settings.gradeOverrideOwner;
+    wftStudentGradeLevelOverride = settings.studentGradeLevelOverride === true && wftGradeOwner === selectedStudent;
     if (document.getElementById("gradeLevelSelect")) {
         var loadedStudentGrade = parseGradeLevelValue(settings.gradeLevel);
         var effectiveLoadedStudentGrade = wftStudentGradeLevelOverride && loadedStudentGrade ? loadedStudentGrade : getClassGradeLevel();
@@ -7177,11 +7178,22 @@ function destroyWftPortfolioCharts() {
 
 function showWftChartUnavailableMessage(canvasId) {
     var canvas = document.getElementById(canvasId);
-    if (!canvas || !canvas.parentNode) return;
-    var msg = document.createElement("div");
-    msg.className = "portfolio-empty";
-    msg.textContent = "Progress chart unavailable because the chart library did not load.";
-    canvas.parentNode.replaceChild(msg, canvas);
+    var row = canvas && canvas.closest('.portfolio-charts-row');
+    if (!row) return;
+    destroyWftPortfolioCharts();
+    var hint = row.parentNode.querySelector('.portfolio-chart-table-hint');
+    var table = row.parentNode.querySelector('.portfolio-chart-data');
+    if (table) table.id = 'portfolioHistory';
+    if (hint) hint.remove();
+    row.className = 'chart-fallback';
+    row.innerHTML = '<span role="status">Charts unavailable.</span>'
+        + (table ? '<a href="#portfolioHistory">View score history</a>' : '')
+        + '<button type="button" class="secondary-btn">Retry charts</button>';
+    row.querySelector('button').addEventListener('click', function() {
+        renderStudentPortfolio();
+        var history = document.querySelector('.portfolio-chart-data');
+        if (history) history.focus();
+    });
 }
 
 function renderWftPortfolioScoreStatHtml(label, score, trendHtml) {
@@ -7409,6 +7421,10 @@ function setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDa
     }
     function renderCharts() {
         if (!canvasesAreCurrent()) return;
+        try { drawCharts(); }
+        catch (error) { showWftChartUnavailableMessage(chartId); }
+    }
+    function drawCharts() {
         var validOverall = overallData.filter(function(v) { return v != null; });
         var overallMin = validOverall.length ? Math.max(0, Math.floor((Math.min.apply(null, validOverall) - 10) / 10) * 10) : 0;
         var overallMax = validOverall.length ? Math.min(100, Math.ceil((Math.max.apply(null, validOverall) + 10) / 10) * 10) : 100;
@@ -7480,7 +7496,6 @@ function setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDa
         loading.remove();
         if (!canvasesAreCurrent()) return;
         showWftChartUnavailableMessage(chartId);
-        showWftChartUnavailableMessage(catChartId);
     });
 }
 
@@ -7596,6 +7611,7 @@ function saveCurrentSessionToPortfolio(analysisData) {
             analysisData.detailed && analysisData.detailed.titleSuggestion
         ) || 'Untitled',
         overall: analysisData.overall,
+        sampleStatus: analysisData.sampleStatus ? { status: analysisData.sampleStatus.status, label: analysisData.sampleStatus.label } : null,
         gradeLevel: analysisData.gradeLevel || getActiveGradeLevel(),
         gradeLabel: analysisData.gradeLabel || (getGradeProfile().gradeLabel || getGradeProfile().label),
         gradeTier: analysisData.gradeTier || getGradeProfile().tier,
@@ -7623,15 +7639,33 @@ function saveCurrentSessionToPortfolio(analysisData) {
         images: cloneWftJson(input.images),
         notebookPrintHtml: analysisData === latestAnalysisData ? captureNotebookPrintSnapshotForCurrentAnalysis() : ''
     };
+    var previousPending = pendingPortfolioSync, previousPersistence = pendingPortfolioSyncPersistence;
     pendingPortfolioSync = {
         studentName: student,
         sessionData: sessionData,
         signature: getCurrentPortfolioSessionSignature(),
         replaceSource: input.reassessmentSource ? cloneWftJson(input.reassessmentSource) : null
     };
+    var draftPersisted;
+    try {
+        draftPersisted = persistPendingPortfolioSync();
+    } catch (error) {
+        // A failed replacement leaves the older report as the only recoverable save target.
+        if (previousPending) {
+            pendingPortfolioSync = previousPending;
+            pendingPortfolioSyncPersistence = previousPersistence;
+            updatePendingPortfolioPersistenceNotice(previousPending);
+            reportAnalysisIssue('Browser storage could not keep the new report. Print it before leaving this page. The pending report for '
+                + previousPending.studentName + ' was kept. Save it first, then retry the new report.');
+            throw error;
+        }
+        // First report remains in memory and can be synced without a reload.
+        activePortfolioReassessmentSource = null;
+        analysisData.inputContext.reassessmentSource = null;
+        throw error;
+    }
     activePortfolioReassessmentSource = null;
     analysisData.inputContext.reassessmentSource = null;
-    var draftPersisted = persistPendingPortfolioSync();
     updateSyncPortfolioButtonState();
     setDriveSyncStatus(draftPersisted ? 'syncing' : 'warning', draftPersisted
         ? 'Ready to sync to portfolio' : 'Photos are only in this tab. Sync before closing or reloading.');
@@ -7742,6 +7776,7 @@ function uploadPendingPortfolioMediaBeforeCommit(callback) {
         // At this point uploaded images have driveFileId values and their dataUrl values have been cleared.
         try {
             if (getPendingPortfolioSync() !== pending || getPendingPortfolioOwnerSignature(pending) !== ownerSignature) throw new Error('Pending writing changed during photo upload. Please sync the current writing.');
+            assertPendingOwner(pending);
             persistPendingPortfolioSync();
         } catch (e) {
             if (callback) callback(false, e);
@@ -7760,6 +7795,7 @@ function manualSaveToDrive() {
     var pendingBeforeCommit;
     var pendingOwnerSignature;
     try {
+        assertPendingOwner(pendingPortfolioSync);
         prepareCurrentAnalysisForPortfolioSync();
         pendingBeforeCommit = getPendingPortfolioSync();
         pendingOwnerSignature = getPendingPortfolioOwnerSignature(pendingBeforeCommit);
@@ -7767,12 +7803,21 @@ function manualSaveToDrive() {
         wftDebugError('Could not prepare portfolio sync:', ePrepareBeforeDrive);
         setSyncButtonsFailure('Retry Sync to Portfolio');
         setDriveSyncStatus('error', 'Could not prepare portfolio sync');
+        if (typeof reportAnalysisIssue === 'function') reportAnalysisIssue(PENDING_CHANGED_NOTICE);
         return;
     }
     if (!driveAccessToken) {
         wftSyncLog("[WFT Sync] manualSaveToDrive needs Drive access");
         setDriveSyncStatus('syncing', 'Connecting to Drive...');
         requestDriveAccess(function() {
+            try {
+                assertPendingOwner(pendingBeforeCommit);
+                if (isAnalyzing || manualSyncInProgress || getPendingPortfolioSync() !== pendingBeforeCommit
+                    || getPendingPortfolioOwnerSignature(pendingBeforeCommit) !== pendingOwnerSignature) throw new Error('Report changed');
+            } catch (error) {
+                setDriveSyncStatus('error', 'Review the current report and press Save again.');
+                return;
+            }
             manualSaveToDrive();
         });
         return;
@@ -7989,14 +8034,7 @@ var lastSyncedPortfolioSessionSignature = "";
 
 function getActivePortfolioStudentName() {
     var select = document.getElementById("studentSelect");
-    var selectValue = select ? String(select.value || "").trim() : "";
-    var storedValue = String(selectedStudent || "").trim();
-    if (select) {
-        selectedStudent = selectValue;
-        try { localStorage.setItem("wft_selectedStudent", selectedStudent); } catch (e) {}
-        return selectValue;
-    }
-    return storedValue;
+    return String((select ? select.value : selectedStudent) || "").trim();
 }
 
 function captureCurrentWritingContext() {
@@ -8103,6 +8141,18 @@ function stripPendingPortfolioImageDataUrls(pending) {
     return cleaned;
 }
 
+var PENDING_CHANGED_NOTICE = 'The pending report changed or could not be checked. Copy unsaved writing and keep original photos before reloading this tab to review the latest report.';
+function assertPendingOwner(pending) {
+    var raw = localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY);
+    if (!raw && (!pending || pendingPortfolioSyncPersistence === 'memory')) return raw;
+    var stored = raw && JSON.parse(raw);
+    if (!pending || !stored || !stored.sessionData || stored.studentName !== pending.studentName
+        || stored.sessionData.id !== pending.sessionData.id || stored.signature !== pending.signature) {
+        throw new Error('Pending report changed in another tab. Review that report before saving.');
+    }
+    return raw;
+}
+
 function persistPendingPortfolioSync() {
     function persistWithoutEmbeddedPhotos() {
         try {
@@ -8143,6 +8193,7 @@ function getPendingPortfolioSync() {
 }
 
 function clearPendingPortfolioSync() {
+    assertPendingOwner(pendingPortfolioSync);
     localStorage.removeItem(PENDING_PORTFOLIO_SYNC_KEY);
     pendingPortfolioSync = null;
     pendingPortfolioSyncPersistence = '';
@@ -8161,7 +8212,9 @@ function updateSyncPortfolioButtonState() {
         var btn = document.getElementById(ids[i]);
         if (!btn) continue;
         var label = btn.querySelector('.sync-label');
-        if ((pending || wftSyncState.pendingPortfolioPush) && !manualSyncInProgress) {
+        if (isAnalyzing && !manualSyncInProgress) {
+            btn.disabled = true;
+        } else if ((pending || wftSyncState.pendingPortfolioPush) && !manualSyncInProgress) {
             btn.classList.remove('synced-done', 'is-syncing');
             btn.classList.add('btn-ready');
             btn.disabled = false;
@@ -8179,7 +8232,7 @@ function updateSyncPortfolioButtonState() {
         } else if (hasAnalysis && !activeStudent) {
             btn.classList.remove('btn-ready', 'is-syncing', 'synced-done');
             btn.disabled = true;
-            if (label) label.textContent = 'Select Student First';
+            if (label) label.textContent = 'Unassigned • No portfolio save';
         } else if (hasAnalysis && currentSignature && lastSyncedPortfolioSessionSignature === currentSignature) {
             btn.classList.remove('btn-ready', 'is-syncing');
             btn.classList.add('synced-done');

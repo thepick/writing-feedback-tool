@@ -55,7 +55,7 @@ async function runFailureScenario({ kind, mode }) {
         check('all provider timeout handles cleared', timers.size === 0);
         check('analysis busy controls released', !isAnalyzing && !activeAnalysisContext && !el('thinking')?.classList.contains('show') && el('stopAnalysisBtn').disabled && (kind !== 'analysis' || !el('analyzeBtn').disabled));
         check('synthetic credential absent from errors', ![error, ...alerts, el('debugRaw').textContent].some(text => text.includes(key)));
-        if (kind === 'analysis') check('actual analysis reports terminal failure', alerts.some(text => /Analysis failed/.test(text)));
+        if (kind === 'analysis') check('actual analysis reports terminal failure', !el('analysisIssue').hidden && !!el('analysisError').textContent && !el('teacherReviewDetails').open);
     }
 
     fetch = async (url, options) => {

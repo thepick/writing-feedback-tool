@@ -28,6 +28,7 @@
         localStorage.setItem('wft_students', JSON.stringify(students));
         localStorage.setItem('wft_portfolio', '{}'); localStorage.setItem(WFT_DELETIONS_STORAGE_KEY, '{}');
         localStorage.setItem('wft_selectedStudent', 'Local');
+        wftGradeOwner = 'Local';
         el('classGradeLevelSelect').value = el('gradeLevelSelect').value = '5'; wftStudentGradeLevelOverride = false;
         el('modelSelect').value = base().model; el('targetWordCount').value = '200'; el('targetWordCount').disabled = false;
         el('useWordCountTarget').checked = true; el('assessScriptQuality').checked = false;
@@ -103,6 +104,7 @@
         await run('reassessment grade failure keeps current writing, pending result and selection', async () => {
             const originalConfirm = wftConfirm;
             try {
+                populateStudentDropdown(); wftLoadWritingDraft('Local', true);
                 localStorage.setItem('wft_portfolio', JSON.stringify({ Local: { sessions: [{ id: 'saved', gradeLevel: 12, originalText: 'Saved synthetic writing.', images: [] }] } }));
                 el('studentWriting').value = 'Current synthetic writing.';
                 pendingPortfolioSync = { studentName: 'Local', signature: 'pending', sessionData: { id: 'pending', originalText: 'Pending synthetic writing.' } };
@@ -116,6 +118,7 @@
         });
         await run('reassessment late neatness failure retains loaded writing and saved policy', async () => {
             const confirm = wftConfirm, restore = restorePortfolioSessionImagesForReassessment;
+            populateStudentDropdown(); wftLoadWritingDraft('Local', true);
             try {
                 localStorage.setItem('wft_portfolio', JSON.stringify({ Local: { sessions: [{ id: 'saved', gradeLevel: 5, neatnessAssessed: true, originalText: 'Saved synthetic writing.', images: [{}] }] } }));
                 wftConfirm = async () => true;
@@ -157,6 +160,10 @@
         });
     };
     const checkFormOverlayContracts = async function checkFormOverlayContracts() {
+        function expectedDisk(saved, expected) {
+            // The existing credential retains its position before new owner metadata.
+            return { ...saved, ...expected };
+        }
         function prepare() {
             const saved = { ...base(), apiKey: 'synthetic-overlay-credential' };
             localStorage.setItem('wft_settings', JSON.stringify(saved)); localStorage.setItem('wft_students', '["Live"]'); students = ['Live'];
@@ -176,7 +183,7 @@
                 const expected = { ...saved, model, targetWordCount: '333', useWordCountTarget: false, grammarStrictness: 5, assessScriptQuality: true,
                     gradeLevel: 12, classGradeLevel: 6, studentGradeLevelOverride: true, students: ['Live'] };
                 const field = { modelSelect: 'model', targetWordCount: 'targetWordCount', useWordCountTarget: 'useWordCountTarget', assessScriptQuality: 'assessScriptQuality', getGrammarStrictness: 'grammarStrictness', getSelectedGradeLevel: 'gradeLevel', getClassGradeLevel: 'classGradeLevel' }[missing];
-                expected[field] = saved[field]; delete expected.apiKey;
+                expected[field] = saved[field]; delete expected.apiKey; expected.gradeOverrideOwner = 'Local';
                 let result;
                 try {
                     document.getElementById = function(id) { return id === missing ? null : lookup.call(this, id); };
@@ -184,7 +191,7 @@
                     result = caller === 'writer' ? saveSettingsToLocalStorage() : getLocalSettingsSnapshot();
                 } finally { document.getElementById = lookup; if (missing.startsWith('get')) globalThis[missing] = optional; }
                 equal(result, expected, 'only the missing field retains its saved value');
-                if (caller === 'writer') equal(JSON.parse(localStorage.getItem('wft_settings')), { ...expected, apiKey: saved.apiKey }, 'disk keeps device credential');
+                if (caller === 'writer') equal(JSON.parse(localStorage.getItem('wft_settings')), expectedDisk(saved, expected), 'disk keeps device credential');
                 else equal(localStorage.getItem('wft_settings'), before, 'snapshot writes nothing');
                 check(wftSyncState.localSettingsCounter === (caller === 'writer' ? 1 : 0) && schedules === (caller === 'writer' ? 1 : 0), 'publication matches caller');
                 return { result, counter: wftSyncState.localSettingsCounter, schedules };
@@ -197,8 +204,9 @@
                 const result = caller === 'writer' ? saveSettingsToLocalStorage() : getLocalSettingsSnapshot();
                 const expected = { ...saved, model: '', targetWordCount: '200', useWordCountTarget: override === true, grammarStrictness: 5,
                     assessScriptQuality: override !== true, gradeLevel: 12, classGradeLevel: 6, studentGradeLevelOverride: override === true, students: ['Live'] };
+                if (override === true) expected.gradeOverrideOwner = 'Local';
                 delete expected.apiKey; equal(result, expected, 'blank defaults, checked values and strict override flag');
-                if (caller === 'writer') equal(JSON.parse(localStorage.getItem('wft_settings')), { ...expected, apiKey: saved.apiKey }, 'credential retained only on disk');
+                if (caller === 'writer') equal(JSON.parse(localStorage.getItem('wft_settings')), expectedDisk(saved, expected), 'credential retained only on disk');
                 else equal(localStorage.getItem('wft_settings'), before, 'blank snapshot writes nothing');
                 return result;
             });
@@ -318,7 +326,7 @@
             equal(JSON.parse(localStorage.getItem('wft_students')), students, 'durable roster');
             equal(JSON.parse(localStorage.getItem('wft_settings')).students, students, 'durable settings roster');
             check(result.unknown.keep && Object.hasOwn(result, '__proto__') && result.__proto__.future, 'unknown metadata');
-            check(el('targetWordCount').disabled && getSelectedGradeLevel() === 12 && getClassGradeLevel() === 6 && wftStudentGradeLevelOverride, 'form policy');
+            check(el('targetWordCount').disabled && getSelectedGradeLevel() === 6 && getClassGradeLevel() === 6 && !wftStudentGradeLevelOverride, 'unowned cloud override falls back to class grade');
             check(schedules === 0 && wftSyncState.localSettingsCounter === 0 && !wftSuppressDirtyMarks, 'suppressed marks restored');
             const savedBytes = localStorage.getItem('wft_settings');
             check(threw(() => saveSettingsLocalOnly(null)) && threw(() => applyLoadedSettings(null)), 'invalid incoming root rejects');

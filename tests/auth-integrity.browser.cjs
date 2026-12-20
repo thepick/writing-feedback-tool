@@ -145,7 +145,20 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                 assert.equal(await p.evaluate(() => localStorage.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY)), null);
                 await p.close();
             });
-            await run('actual redirect startup completes and calls current sync callback', async () => {
+            await run('abandoned sign-in cannot trigger a later report save', async () => {
+                const p = await pageFor(() => {
+                    addEventListener('load', () => {
+                        localStorage.setItem('wft_oauth_pending_action', 'sync');
+                        window.__saves = 0;
+                        manualSaveToDrive = () => __saves++;
+                        restoreGoogleStateFromStorage = () => { driveAccessToken = 'synthetic-restored'; return true; };
+                    });
+                });
+                await p.waitForTimeout(1650);
+                assert.deepEqual(await p.evaluate(()=>[__saves,localStorage.getItem('wft_oauth_pending_action')]),[0,null]);
+                await p.close();
+            });
+            await run('actual redirect startup connects without auto-saving an unverified report', async () => {
                 const p = await pageFor(() => {
                     addEventListener('load', () => {
                         window.__syncCallbacks = 0;
@@ -156,7 +169,7 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                 }, '#access_token=synthetic-redirect&expires_in=3600');
                 await p.waitForTimeout(1600);
                 lastObserved = await p.evaluate(() => ({ connected: wftSyncState.signedIn && isWftTokenValid(), callbacks: __syncCallbacks, hashRemoved: !location.hash }));
-                assert.equal(lastObserved.connected, true); assert.equal(lastObserved.callbacks, 1); assert.equal(lastObserved.hashRemoved, true);
+                assert.equal(lastObserved.connected, true); assert.equal(lastObserved.callbacks, 0); assert.equal(lastObserved.hashRemoved, true);
                 await p.close();
             });
         }
@@ -198,7 +211,7 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                     queryPreserved: location.search === '?cleanup=1', providerError: document.getElementById('driveSyncTextHeader').textContent.includes('Synthetic denial')
                 }));
                 assert.equal(lastObserved.handled, mode !== 'error'); assert.equal(lastObserved.connected, mode !== 'error');
-                assert.equal(lastObserved.callbacks, mode === 'error' ? 0 : 1);
+                assert.equal(lastObserved.callbacks, 0);
                 for (const key of ['sameDocument', 'hashRetained', 'writingPreserved', 'pendingPreserved', 'draftPreserved', 'queryPreserved']) assert.equal(lastObserved[key], true, key);
                 const notice = mode === 'status-unavailable' ? notices[0] : lastObserved.notice;
                 assert.match(notice, /could not.*address/i); assert.match(notice, /save.*writing.*close.*reopen/i);

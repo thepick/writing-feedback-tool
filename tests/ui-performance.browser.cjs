@@ -15,7 +15,7 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
         if (/chart\.js@/.test(url)) { libraries.push('chart'); return route.fulfill({ contentType: 'application/javascript', body: 'window.Chart=function(){window.__chartReadyCount=(window.__chartReadyCount||0)+1;this.destroy=function(){};this.setDatasetVisibility=function(){};this.update=function(){};};' }); }
         if (/jszip@/.test(url)) { libraries.push('zip'); return route.fulfill({ contentType: 'application/javascript', body: 'window.JSZip=function(){};' }); }
         if (url.includes('/js/app/10-main-app.js')) {
-            const body = fs.readFileSync(path.join(root, 'js/app/10-main-app.js'), 'utf8').replace('function updateGenreReviewBox() {', 'function updateGenreReviewBox() { window.__genreRuns = (window.__genreRuns || 0) + 1;');
+            const body = fs.readFileSync(path.join(root, 'js/app/10-main-app.js'), 'utf8').replace('function updateGenreReviewBox(knownWords) {', 'function updateGenreReviewBox(knownWords) { window.__genreRuns = (window.__genreRuns || 0) + 1;');
             return route.fulfill({ contentType: 'application/javascript', body });
         }
         return routeApp(route, root);

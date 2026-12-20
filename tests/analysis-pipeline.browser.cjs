@@ -246,7 +246,10 @@ async function runSide(browser, scenario, side) {
     try {
         await page.goto('http://127.0.0.1:8765', { waitUntil: 'domcontentloaded' });
         await page.evaluate(() => { window.nativeParityTextRequest = callOpenRouter; window.nativeParityImageRequest = callOpenRouterImage; });
-        if (side === 'original') await page.evaluate(source => window.eval(source), reference);
+        if (side === 'original') await page.evaluate(source => {
+            window.showTeacherReview = () => {}; // Old orchestration opened Debug for failures.
+            window.eval(source);
+        }, reference);
         const result = await exercise(page, scenario);
         assertScenarioResult(result, errors, scenario);
         return result;
@@ -261,7 +264,21 @@ async function runSide(browser, scenario, side) {
             for (const side of ['original', 'refactored']) {
                 observed.push(await runSide(browser, scenario, side));
             }
-            assert.deepEqual(observed[1], observed[0], 'Original/refactored mismatch: ' + JSON.stringify(scenario));
+            // Keep the frozen reference intact. Only the score explanation and error presentation changed.
+            const [old, current] = structuredClone(observed);
+            if (current.data?.grammarAudit) {
+                const formula = current.data.grammarAudit.weightedCalculation?.replaceAll('&', '&amp;');
+                assert.ok(formula && current.ui.debugRaw.includes(formula));
+                assert.ok(current.ui.grammarCalc.includes(formula));
+                delete current.data.grammarAudit.weightedCalculation;
+                current.ui.debugRaw = current.ui.debugRaw.replace(formula, '10 = 100, 9 = 90, 8 = 80, 7 = 70, 6 = 60, 5 = 50, 4 = 40, then average only scored categories and round.');
+                current.ui.grammarCalc = current.ui.grammarCalc.replace(formula, 'Divide the sum of weighted scores by the sum of included weights.');
+            }
+            if (old.alerts.length && /Writing changed|Assessment settings changed/.test(old.alerts[0])) {
+                assert.equal(current.ui.debugRaw, old.alerts[0]);
+                old.alerts.shift();
+            }
+            assert.deepEqual(current, old, 'Original/refactored mismatch: ' + JSON.stringify(scenario));
             outcomes.push({ scenario, passed: true, original: observed[0], refactored: observed[1] });
             console.log('PASS ' + JSON.stringify(scenario));
         }

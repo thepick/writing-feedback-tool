@@ -299,7 +299,7 @@ function grammarDensityBand(density, optGradeProfile) {
     return 4;
 }
 
-function computeOverallScore(categoryScores, optGradeProfile) {
+function computeOverallScore(categoryScores, optGradeProfile, details) {
     var weightedSum = 0;
     var totalWeight = 0;
     var gradeProfile = optGradeProfile || getGradeProfile();
@@ -311,9 +311,11 @@ function computeOverallScore(categoryScores, optGradeProfile) {
         var rubric = String(categoryScores[key]);
         if (!SCORE_MAP.hasOwnProperty(rubric)) continue;
         var weight = key === "Neatness" ? neatnessWeight : getCategoryWeight(key, gradeProfile) * nonNeatScale;
+        if (details) details.push(key + ' ' + SCORE_MAP[rubric] + ' × ' + Number((weight * 100).toFixed(6)));
         weightedSum += SCORE_MAP[rubric] * weight;
         totalWeight += weight;
     }
+    if (details) details.total = Number((totalWeight * 100).toFixed(6));
     if (!totalWeight) return null;
     return Math.round(weightedSum / totalWeight);
 }
