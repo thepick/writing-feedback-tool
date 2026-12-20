@@ -235,6 +235,33 @@ function pass(name) {
         await page.locator('.chart-fallback button').click();
         await page.waitForFunction(()=>document.querySelector('.portfolio-chart-legend input:enabled'));
         pass('10 · unavailable charts collapse to table link, retry restores controls');
+        await el('toolTabBtn').click();
+        await el('analyzeBtn').click();
+        await page.locator('.wft-confirm-ok').click();
+        await page.waitForFunction(()=>!isAnalyzing && getPendingPortfolioSync().studentName==='Nora Hill');
+        const originalGrade=JSON.parse(await pending()).sessionData.gradeLevel;
+        await page.getByRole('button',{name:'Open settings'}).click();
+        await el('gradeLevelSelect').selectOption(originalGrade===4?'5':'4');
+        await key('Escape');
+        await page.evaluate(()=>{
+            window.realSetItem=Storage.prototype.setItem;
+            Storage.prototype.setItem=function(k,v) {
+                if(k===PENDING_PORTFOLIO_SYNC_KEY) throw Error('Storage full');
+                return realSetItem.call(this,k,v);
+            };
+        });
+        await el('analyzeBtn').click();
+        await page.locator('.wft-confirm-ok').click();
+        await el('analysisError').waitFor();
+        assert.equal(await el('pendingReview').isVisible(),true);
+        assert.equal(JSON.parse(await pending()).sessionData.gradeLevel,originalGrade);
+        assert.equal(await page.evaluate(()=>{
+            Storage.prototype.setItem=realSetItem;
+            return commitPendingPortfolioSync() && lastSyncedPortfolioSessionSignature!==getCurrentPortfolioSessionSignature()
+                && prepareCurrentAnalysisForPortfolioSync();
+        }),true);
+        assert.notEqual(JSON.parse(await pending()).sessionData.gradeLevel,originalGrade);
+        pass('1, 2 · same student and text, different grade, failed replacement and retry');
     } finally {
         if(process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT, JSON.stringify({cases}));
         await browser.close();

@@ -7639,6 +7639,8 @@ function saveCurrentSessionToPortfolio(analysisData) {
         images: cloneWftJson(input.images),
         notebookPrintHtml: analysisData === latestAnalysisData ? captureNotebookPrintSnapshotForCurrentAnalysis() : ''
     };
+    // Distinguish repeated analyses even when their text, corrections and scores match.
+    analysisData.portfolioSessionId = sessionData.id;
     var previousPending = pendingPortfolioSync, previousPersistence = pendingPortfolioSyncPersistence;
     pendingPortfolioSync = {
         studentName: student,
@@ -8058,6 +8060,7 @@ function isCurrentWritingContext(context) {
 function getCurrentPortfolioSessionSignature() {
     var student = getActivePortfolioStudentName();
     if (!latestAnalysisData || !student || !isCurrentWritingContext(latestAnalysisData.inputContext)) return "";
+    if (latestAnalysisData.portfolioSessionId) return latestAnalysisData.portfolioSessionId;
     var writingEl = document.getElementById("studentWriting");
     var writingText = writingEl ? String(writingEl.value || "") : "";
     var createdFrom = {
