@@ -320,7 +320,7 @@ function prepareWritingDraftStudentChange(change) {
     if (!Array.isArray(change.students) || !wftWritingDraft) return {};
     if (!wftSaveWritingDraft()) throw new Error('Current draft could not be preserved');
     var writes = {}, removed = students.filter(function(name) { return change.students.indexOf(name) === -1; });
-    if (!change.students.length) {
+    if (!change.students.length && !change.removeSingleStudent) {
         removed.push('');
         for (var i = 0; i < localStorage.length; i++) {
             var key = localStorage.key(i);
@@ -393,7 +393,7 @@ function finishWritingDraftStudentChange(change, writes) {
     try { populateStudentDropdown(); }
     finally { wftWritingDraft = previousState; }
     var renamedCurrentOwner = change.draftRename && change.draftRename[0] === previousState.owner;
-    if (wftWritingDraft.owner !== nextOwner || !change.students.length || renamedCurrentOwner) {
+    if (wftWritingDraft.owner !== nextOwner || (!change.students.length && !change.removeSingleStudent) || renamedCurrentOwner) {
         wftLoadWritingDraft(nextOwner, !renamedCurrentOwner);
         if (renamedCurrentOwner && change.draftUndo) {
             wftWritingDraft.undo = { before: change.draftUndo.before, photos: change.draftUndo.photos, after: change.draftUndo.valid ? JSON.stringify([wftDraftSnapshot(), captureCurrentWritingContext()]) : null };

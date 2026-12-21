@@ -155,6 +155,9 @@ async function writing(page) { return page.locator('#studentWriting').inputValue
                 await page.locator('#studentSelect').selectOption('');
                 await page.locator('#studentWriting').fill('Unassigned draft');
                 await page.evaluate(() => { document.getElementById('studentNameInput').value = 'Carol'; addStudent(); });
+                assert.equal(await writing(page), 'Unassigned draft');
+                assert.equal(await page.locator('#studentSelect').inputValue(), '');
+                await page.locator('#studentSelect').selectOption('Carol');
                 assert.equal(await writing(page), '');
                 await page.locator('#studentSelect').selectOption(''); assert.equal(await writing(page), 'Unassigned draft');
                 assert.match(await page.locator('#writingDraftStatus').textContent(), /Unassigned/);
@@ -193,8 +196,11 @@ async function writing(page) { return page.locator('#studentWriting').inputValue
                 await page.evaluate(() => navigator.locks.request(wftWritingDraftKey('Alice'), () => {}));
                 const other = await context.newPage(); await other.goto('http://127.0.0.1:8765', { waitUntil: 'load' });
                 await page.locator('#studentWriting').fill('First Alice version');
+                // The rename scenario starts with two published versions. Web Locks alone do
+                // not tell us when another renderer has observed a localStorage update.
+                await other.waitForFunction(() => JSON.parse(localStorage.getItem(wftWritingDraftKey('Alice')))?.current.text === 'First Alice version');
                 await other.locator('#studentWriting').fill('Other Alice version');
-                await page.evaluate(() => navigator.locks.request(wftWritingDraftKey('Alice'), () => {}));
+                await page.waitForFunction(() => JSON.parse(localStorage.getItem(wftWritingDraftKey('Alice')))?.recovery?.text === 'Other Alice version');
                 await page.evaluate(async () => { wftTextInput = async () => 'Alicia'; wftConfirm = async () => true; await renameStudent('Alice'); });
                 const record = await page.evaluate(() => JSON.parse(localStorage.getItem(wftWritingDraftKey('Alicia'))));
                 assert.equal(record.current.text, 'First Alice version');

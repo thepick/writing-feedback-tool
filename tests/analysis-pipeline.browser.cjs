@@ -39,7 +39,8 @@ async function exercise(page, scenario) {
         }
         function buildSampleWriting() {
             const phrase = 'Yesterday we walked to the park and enjoyed the sunshine.';
-            let text = Array(15).fill(phrase).join(' ');
+            // Grade 12 starts at 150 words. Keep the over-target case inside the allowed range.
+            let text = Array(scenario.grade === 12 && scenario.mode === 'target-over' ? 18 : 15).fill(phrase).join(' ');
             if (scenario.mode === 'insufficient' || scenario.mode === 'low-save-failure') text = 'My dog';
             if (scenario.mode === 'limited') text = 'We walked to the park and played with our friends. We felt happy.';
             if (scenario.mode.includes('threshold')) {
@@ -56,7 +57,7 @@ async function exercise(page, scenario) {
             const text = buildSampleWriting();
             if (scenario.mode === 'target-under') el('targetWordCount').value = '330';
             if (scenario.mode === 'target-met') el('targetWordCount').value = '150';
-            if (scenario.mode === 'target-over') el('targetWordCount').value = '100';
+            if (scenario.mode === 'target-over') el('targetWordCount').value = scenario.grade === 12 ? '150' : '100';
             el('writingGenreSelect').value = scenario.mode === 'genre' ? 'opinion' : '__auto__';
             // Some UI options use display strings; choose a real manual genre option.
             if (scenario.mode === 'genre' && !el('writingGenreSelect').value) el('writingGenreSelect').value = [...el('writingGenreSelect').options].find(o => o.value !== '__auto__').value;

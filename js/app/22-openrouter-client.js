@@ -31,47 +31,46 @@ function summarizeOpenRouterFailure(status, rawText) {
     return "The provider returned an unexpected error.";
 }
 
-function normalizeOpenRouterError(prefix, err, attempts) {
-    var message = err && err.message ? String(err.message) : String(err || "Unknown error");
-    var summary = summarizeOpenRouterFailure(0, message);
-    var attemptsText = attempts && attempts.length ? " Attempts: " + attempts.join(" | ") : "";
-    if (/Analysis cancelled by user\./.test(message)) return new Error(message);
-    if (/OpenRouter request failed after retries:/i.test(message)) return new Error(prefix + ": " + message + attemptsText);
-    return new Error(prefix + ": " + summary + " " + message + attemptsText);
+function openRouterFailure(message, cause) {
+    var error = new Error(message);
+    error.status = Number(cause && cause.status) || 0;
+    error.kind = cause && cause.kind || (error.status ? 'provider'
+        : /Failed to fetch|NetworkError|network|Load failed/i.test(cause && cause.message) ? 'network' : 'response');
+    return error;
+}
+
+function normalizeOpenRouterError(prefix, err) {
+    if (err.message === "Analysis cancelled by user.") return err;
+    return openRouterFailure(prefix + ": " + err.message, err);
 }
 
 function parseOpenRouterResponse(res, rawText) {
     if (!res.ok) {
         var statusMessage = summarizeOpenRouterFailure(res.status, rawText);
-        var err = new Error("OpenRouter error " + res.status + ": " + statusMessage + " Raw: " + rawText);
-        err.status = res.status;
-        err.rawText = rawText;
-        throw err;
+        throw openRouterFailure("OpenRouter error " + res.status + ": " + statusMessage, res);
     }
 
     var data;
     try {
         data = JSON.parse(rawText);
     } catch (e) {
-        throw new Error("OpenRouter returned non-JSON: " + rawText);
+        throw new Error("OpenRouter returned non-JSON");
     }
 
     if (data.error) {
-        var payloadErr = new Error("OpenRouter payload error: " + JSON.stringify(data.error));
-        payloadErr.status = data.error.code ? Number(data.error.code) : 0;
-        payloadErr.rawText = JSON.stringify(data.error);
-        throw payloadErr;
+        var status = Number(data.error.code) || 0;
+        throw openRouterFailure("OpenRouter payload error " + status, { status: status });
     }
 
     if (!data.choices || !data.choices.length) {
-        throw new Error("OpenRouter returned no choices: " + rawText);
+        throw new Error("OpenRouter returned no choices");
     }
 
     if (!data.choices[0].message || typeof data.choices[0].message.content !== "string") {
-        throw new Error("Unexpected OpenRouter response shape: " + rawText);
+        throw new Error("Unexpected OpenRouter response shape");
     }
     if (!data.choices[0].message.content.trim()) {
-        throw new Error("OpenRouter returned empty content: " + rawText);
+        throw new Error("OpenRouter returned empty content");
     }
 
     return data.choices[0].message.content;
@@ -102,7 +101,7 @@ async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, optio
             }
             // Timeout-based abort uses the same controller. Recreate it so retries are possible.
             analysisAbortController = new AbortController();
-            lastError = new Error("OpenRouter request timed out after 90 seconds.");
+            lastError = openRouterFailure("OpenRouter request timed out after 90 seconds.", { status: 408, kind: "timeout" });
         } else {
             lastError = e;
         }
@@ -117,12 +116,12 @@ async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, optio
         var summary = summarizeOpenRouterFailure(status, lastError && lastError.message ? lastError.message : "");
         attempts.push(model + " attempt " + (attempt + 1) + ": " + summary);
 
-        var retryable = !status || isRetryableOpenRouterStatus(status) || /timed out|Failed to fetch|network|Upstream Response Error|Provider returned error|Decode transfer failed|KVTransferError/i.test(lastError && lastError.message ? lastError.message : "");
+        var retryable = !status || isRetryableOpenRouterStatus(status);
         var hasAnotherAttemptSameModel = attempt < maxRetriesPerModel;
         var hasAnotherModel = m < models.length - 1;
 
         if (!(retryable && (hasAnotherAttemptSameModel || hasAnotherModel))) {
-            throw new Error("OpenRouter request failed after retries: " + (lastError && lastError.message ? lastError.message : String(lastError)));
+            throw openRouterFailure("OpenRouter request failed after retries: " + (lastError.message || String(lastError)), lastError);
         }
     }
 

@@ -93,7 +93,7 @@ function assertNotebookGuideFallbacks(result) {
  assert.equal(result.generic,null);
  assert.deepEqual(result.malformed,[]);
  assert.equal(result.low.examples.length,0);
- assert.match(result.low.focusItems[0],/full sentence/);
+ assert.match(result.low.focusItems[0],/what happened, where it happened, or why it matters/);
  assert.equal(result.missing[0].category,'Flow');
 }
 

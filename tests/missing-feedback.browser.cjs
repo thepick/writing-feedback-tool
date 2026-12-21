@@ -96,7 +96,7 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                 const data = makeData(null); data.writingGenre = makeWritingGenreInfo(genre, genre, 'piece of writing', 'manual', 'manual');
                 check('unknown genre closing ' + genre, !/nice job|clearly|engaging story|strong writing/.test(buildEncouragingClosing(data)));
             }
-            check('low sample policy retained', /one full sentence/.test(pickTeacherComment({ ...makeData(null), sampleStatus: { status: 'insufficient' } })));
+            check('low sample asks for a detail', /one more detail/.test(pickTeacherComment({ ...makeData(null), sampleStatus: { status: 'insufficient' } })));
             const criteria = ['Letter Formation', 'Spacing', 'Staying on the Line', 'Size Consistency', 'Pen Control and Marks', 'Page Layout and Paragraphs'];
             callOpenRouterImage = async () => '**Source Type:** HANDWRITTEN\n' + criteria.map((k, i) => '- ' + k + ': ' + (i === 1 ? 'Missing' : 4) + '/5').join('\n') + '\n- Neatness: 8/10 - Some letters are clear.';
             const neatness = await assessNeatnessFromImage('synthetic-image', 'synthetic-model');

@@ -3358,6 +3358,18 @@
         #setupReadiness .control-actions { display:flex; gap:8px; flex-wrap:wrap; }
         #setupReadiness .control-actions button { width:auto; flex:1 1 120px; padding:8px; }
     }
+    #targetWarning { border-left:4px solid #b45309; background:#fff7ed; color:#713f12; padding:12px; margin-bottom:12px; overflow-wrap:anywhere; }
+    #targetWarning button { margin-top:6px; white-space:normal; }
+    #targetWordCount[aria-invalid="true"] { border-color:#b42318; }
+    #targetWordCount[aria-invalid="true"] + p { color:#b42318; }
+    #reportContent .score-box, #detailedAssessment .assessment-item { min-width:0; overflow-wrap:anywhere; }
+    #detailedAssessment .notice-table { table-layout:fixed; }
+    @media (max-width: 480px) {
+        #overallScore.practice-label { font-size:22px; line-height:1.15; }
+        #reportContent .top-score, #detailedAssessment { grid-template-columns:minmax(0, 1fr); }
+        #detailedAssessment .notice-table :is(td, th) { white-space:normal; padding-inline:3px; }
+        #assignWriting { white-space:normal; max-width:100%; }
+    }
 </style></head>
 <body>
 
@@ -3530,7 +3542,7 @@
                         </div>
 
                         <aside id="unassignedOptions" hidden>
-                            <p class="small-note">This writing has no student. You can analyze it without a portfolio save. Switching students opens a different draft.</p>
+                            <p id="assignmentNote" class="small-note"></p>
                             <button type="button" class="secondary-btn" id="assignWriting" onclick="copyUnassignedWriting()">Assign this writing</button>
                         </aside>
                         <div class="small-note" id="writingDraftStatus" role="status" aria-live="polite">Text drafts stay in this browser. Photos need reattaching after reload or student changes.</div>
@@ -3560,6 +3572,11 @@
 
                         <!-- ANALYZE BUTTON -->
                         <p id="assessmentContext" class="assessment-context"></p>
+                        <div id="targetWarning" hidden>
+                            <p id="targetProblem" role="alert"></p>
+                            <button type="button" id="editTarget" class="secondary-btn" aria-describedby="targetProblem" onclick="openSettingsDrawer(); targetWordCountInput.focus()">Edit target</button>
+                            <button type="button" id="useGradeTarget" class="secondary-btn" onclick="useGradeTarget()">Use grade default</button>
+                        </div>
                         <div class="workflow-status">
                             <div class="control-actions">
                                 <button id="analyzeBtn" class="primary-btn" disabled="disabled">✨ Analyze Writing</button>
@@ -3842,7 +3859,8 @@
                 <input id="useWordCountTarget" type="checkbox" checked="checked">
                 <span>Use word count target</span>
             </label>
-            <input id="targetWordCount" type="number" min="1" step="1" value="200">
+            <input id="targetWordCount" type="number" min="1" step="1" value="200" required aria-describedby="targetHint">
+            <p id="targetHint"></p>
         </div>
 
         <!-- Script Quality Section -->
@@ -3884,16 +3902,16 @@
 <script src="js/app/dialogs.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/storage-recovery.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=workflow-20261220-2"></script>
+<script src="js/app/00-storage-sync-patches.js?v=audit2-20261221-1"></script>
 <script src="js/app/portfolio-export.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="js/app/22-openrouter-client.js?v=gemini-flash-only-20261031"></script>
+<script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=workflow-20261220-1"></script>
-<script src="js/app/10-main-app.js?v=workflow-20261220-1"></script>
+<script src="js/app/writing-drafts.js?v=audit2-20261221-1"></script>
+<script src="js/app/10-main-app.js?v=audit2-20261221-1"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

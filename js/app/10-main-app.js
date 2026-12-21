@@ -136,10 +136,10 @@ function updateSelectedStudent() {
     try { updateSyncPortfolioButtonState(); } catch (e) {}
 }
 
-function addStudent() {
+function addStudent(copyName) {
     var input = document.getElementById("studentNameInput");
     if (!input) return;
-    var name = String(input.value || "").trim();
+    var name = String(copyName == null ? input.value : copyName).trim();
     if (!name) {
         alert("Please enter a student name.");
         return;
@@ -152,8 +152,10 @@ function addStudent() {
     var deletions = getDeletionsData();
     clearStudentDeletion(name, deletions);
     var nextStudents = students.concat(name).sort(function(a, b) { return a.localeCompare(b); });
+    // Roster edits alone must not move unassigned writing or dismiss its report.
+    var owner = !selectedStudent && (document.getElementById('studentWriting').value.trim() || selectedImages.length) ? '' : name;
     try {
-        saveWftStudentChange({ students: nextStudents, selectedStudent: name, deletions: deletions });
+        saveWftStudentChange({ students: nextStudents, selectedStudent: owner, deletions: deletions });
     } catch (e) {
         wftDebugError('Student addition failed:', e);
         alert(e.wftStudentChangeRecovery ? e.message : 'The student could not be added. The student list has been kept. Please try again.');
@@ -162,9 +164,13 @@ function addStudent() {
     renderStudentList();
     populateStudentDropdown();
     var select = document.getElementById("studentSelect");
-    if (select) select.value = name;
-    input.value = "";
-    input.focus();
+    if (select) select.value = owner;
+    if (copyName == null) {
+        input.value = "";
+        input.focus();
+    }
+    refreshTeacherWorkflow();
+    return name;
 }
 
 async function removeStudent(name) {
@@ -183,6 +189,7 @@ async function removeStudent(name) {
     recordStudentDeletion(name, deletions);
     try {
         saveWftStudentChange({ portfolio: portfolio, deletions: deletions,
+            removeSingleStudent: true,
             students: students.filter(function(s) { return s !== name; }),
             selectedStudent: selectedStudent === name ? "" : selectedStudent });
     } catch (e) {
@@ -192,6 +199,7 @@ async function removeStudent(name) {
     }
     renderStudentList();
     populateStudentDropdown();
+    refreshTeacherWorkflow();
     try { refreshPortfolioDropdown(); } catch (e) { }
     try { renderStudentPortfolio(); } catch (e2) { }
 }
@@ -249,7 +257,7 @@ function chooseStudentToManage(defaultName, assign) {
         var body = document.createElement('div');
         body.className = 'wft-confirm-body';
         body.id = 'wftManageStudentBody';
-        body.textContent = assign ? 'Choose an empty student draft. Your unassigned writing stays here too. Review the copy before analyzing.' : 'Choose the student you want to rename. This keeps the student portfolio connected to the corrected name.';
+        body.textContent = assign ? 'Choose an empty student draft. ' + draftCopyNotice() : 'Choose the student you want to rename. This keeps the student portfolio connected to the corrected name.';
 
         var fieldWrap = document.createElement('div');
         fieldWrap.className = 'wft-modal-field';
@@ -293,7 +301,7 @@ function chooseStudentToManage(defaultName, assign) {
         var renameBtn = document.createElement('button');
         renameBtn.type = 'button';
         renameBtn.className = 'wft-confirm-ok';
-        renameBtn.textContent = assign ? 'Copy to student' : 'Rename Student';
+        renameBtn.textContent = assign ? (latestAnalysisData ? 'Copy and close preview' : 'Copy to student') : 'Rename Student';
 
         actions.appendChild(cancelBtn);
         actions.appendChild(renameBtn);
@@ -1107,6 +1115,7 @@ function updateScoreDisplay(data) {
     var statusEl = document.getElementById("sampleStatusLine");
     var statusData = data && data.sampleStatus ? data.sampleStatus : null;
     if (!overallScoreEl || !noteEl || !statusEl) return;
+    overallScoreEl.classList.toggle('practice-label', !!data && data.overall == null);
 
     var policy = data && data.assessmentPolicy;
     var profile = policy ? policy.gradeProfile : getGradeProfile(data && data.gradeLevel);
@@ -3212,10 +3221,39 @@ function isWordCountTargetEnabled() {
 }
 
 function getTargetWordCountValue() {
-    var input = document.getElementById("targetWordCount");
-    var value = input ? parseInt(input.value, 10) : 200;
-    if (!isFinite(value) || value <= 0) value = 200;
-    return value;
+    var range = getGradeProfile().targetWordCountRange;
+    var input = document.getElementById('targetWordCount');
+    var value = input && input.valueAsNumber;
+    return Number.isInteger(value) && value >= range[0] && value <= range[1] ? value : null;
+}
+
+function refreshWordTarget() {
+    var profile = getGradeProfile(), range = profile.targetWordCountRange;
+    var input = document.getElementById('targetWordCount');
+    var invalid = isWordCountTargetEnabled() && getTargetWordCountValue() === null;
+    var hint = profile.gradeLabel + ' requires a whole number from ' + range[0] + ' to ' + range[1] + ' words.';
+    if (input) input.setAttribute('aria-invalid', String(invalid));
+    document.getElementById('targetHint').textContent = hint;
+    document.getElementById('targetWarning').hidden = !invalid;
+    // Unrelated keystrokes refresh this panel too. Announce only a changed warning.
+    var problem = document.getElementById('targetProblem');
+    var message = invalid ? (input && input.value ? 'Check the target of ' + input.value + ' words. ' : 'Enter a target. ') + hint : '';
+    if (problem.textContent !== message) problem.textContent = message;
+    document.getElementById('useGradeTarget').textContent = 'Use ' + profile.gradeLabel + ' default (' + profile.targetWordCountBase + ')';
+    return !invalid;
+}
+
+function requireValidWordTarget() {
+    if (refreshWordTarget()) return true;
+    document.getElementById('editTarget').focus();
+    return false;
+}
+
+function useGradeTarget() {
+    applyGradeDefaultTargetWordCount();
+    saveWftPreferencesFromForm();
+    syncUiState();
+    document.getElementById('analyzeBtn').focus();
 }
 
 function getEffectiveTargetWordCount() {
@@ -3225,8 +3263,9 @@ function getEffectiveTargetWordCount() {
 function updateMeter() {
     var text = document.getElementById("studentWriting").value;
     var words = countWords(text);
-    var targetEnabled = isWordCountTargetEnabled();
     var target = getTargetWordCountValue();
+    var invalidTarget = isWordCountTargetEnabled() && target === null;
+    var targetEnabled = isWordCountTargetEnabled() && target !== null;
     var ratio = targetEnabled && target > 0 ? words / target : 0;
     var percent = Math.max(0, Math.min(150, ratio * 100));
     var fillWidth = Math.min(percent, 100) + "%";
@@ -3246,13 +3285,13 @@ function updateMeter() {
     if (wordCountCard) wordCountCard.style.display = "none";
 
     if (!targetEnabled) {
-        updateStatusBar(words, target, false, "0%", "#d0d7de", words ? "Target off" : "Start typing...");
-        if (meterTarget) meterTarget.textContent = "Target: Off";
+        updateStatusBar(words, target, false, "0%", "#d0d7de", invalidTarget ? "Check target" : words ? "Target off" : "Start typing...");
+        if (meterTarget) meterTarget.textContent = invalidTarget ? "Check target" : "Target: Off";
         if (meterFill) {
             meterFill.style.width = "0%";
             meterFill.style.background = "#d0d7de";
         }
-        if (meterStatus) meterStatus.textContent = words === 0 ? "Paste student writing to begin." : "Word count target is turned off for this piece.";
+        if (meterStatus) meterStatus.textContent = invalidTarget ? "Choose a valid word count." : words === 0 ? "Paste student writing to begin." : "Word count target is turned off for this piece.";
         return words;
     }
 
@@ -5255,6 +5294,45 @@ function buildNotebookReconstructionDataFromSession(session) {
     };
 }
 
+function isPracticeNotebook(data) {
+    return data && data.overall == null && data.sampleStatus && ['insufficient', 'limited'].includes(data.sampleStatus.status);
+}
+
+function practiceNotebookHtml(data, studentName, title, dateText, text) {
+    // Keep coaching and writing space on the page even for a long list or poem.
+    var source = text.trim().replace(/\r\n?/g, '\n');
+    var lines = source.split('\n', 4).join('\n');
+    var excerpt = Array.from(lines).slice(0, 240).join('');
+    if (excerpt.length < lines.length && /\S/.test(lines[excerpt.length])) excerpt = excerpt.replace(/\s+\S*$/, '');
+    var shortened = excerpt !== source;
+    var feedback = data.detailed || data.feedbackSummary || {};
+    var strength = feedback.strength || 'You put your idea into words.';
+    var question = 'What detail would help your reader picture this?';
+    // Use the object for simple discoveries. Fall back to a pronoun for longer phrases.
+    var found = /^I found (?:a|an|the) (?:(?:small|tiny|big|large|little|blue|red|yellow|green|white|brown|black|old|new) )*([\w-]+)[.!]?$/i.exec(text.trim());
+    if (found) {
+        question = 'Where did you find the ' + found[1] + '?';
+    } else if (/^I found (?:a|an|the) /i.test(text) && !/\b(?:in|on|by|at|near|under|behind|beside|inside|outside)\b/i.test(text)) {
+        question = 'Where did you find it?';
+    } else if (!/[.!?]/.test(text)) {
+        question = 'Who or what is there, and what happens?';
+    }
+    return '<div class="page practice-page auto-fit-page">'
+        + '<div class="page-header"><div><div class="page-label">Writing practice</div><div class="page-title">' + escapeHtml(title) + '</div></div></div>'
+        + '<div class="meta-row"><span>' + escapeHtml(studentName || 'Unassigned writing') + '</span><span>' + escapeHtml(dateText) + '</span><span>' + countWords(text) + ' words</span></div>'
+        + '<div class="section-title">' + (shortened ? 'From my writing' : 'My writing') + '</div><p>'
+        + escapeHtml(excerpt) + (shortened ? '…' : '') + '</p>'
+        + '<div class="section-title">My strength</div><p>' + escapeHtml(strength) + '</p>'
+        + '<div class="section-title">Add one detail</div><p>' + escapeHtml(question) + '</p>'
+        + '<div aria-hidden="true">' + '<div class="writing-line"></div>'.repeat(10) + '</div></div>';
+}
+
+function currentNotebookHtml(printDoc) {
+    if (!isPracticeNotebook(latestAnalysisData)) return printDoc.innerHTML;
+    return practiceNotebookHtml(latestAnalysisData, selectedStudent, document.getElementById('notebookTitle').textContent,
+        document.getElementById('notebookDate').textContent, document.getElementById('studentWriting').value);
+}
+
 function fillNotebookSummary() {
     if (!latestAnalysisData || !isCurrentWritingContext(latestAnalysisData.inputContext)) {
         alert("Please analyze the writing first.");
@@ -5278,6 +5356,7 @@ function fillNotebookSummary() {
     if (notebookStudentName) notebookStudentName.textContent = selectedStudent || "No student selected";
     document.getElementById("notebookWordCount").textContent = wordCountText;
 
+    if (isPracticeNotebook(latestAnalysisData)) return true;
     var goalPlan = getGoalPlan(latestAnalysisData);
     var notebookGrowGoal = goalPlan.growGoal;
     var highestCategory = getHighestNotebookCategory(latestAnalysisData.categoryScores);
@@ -5316,6 +5395,8 @@ function getNotebookPrintCss() {
         ".btn-print:hover { background: #000; }",
         ".page { width: 210mm; min-height: 297mm; background: #ffffff; margin: 11.314mm auto; padding: 11.314mm 12.729mm 12.729mm; box-shadow: 0 2.829px 16.971px rgba(0,0,0,0.18); page-break-after: always; }",
         ".page:last-child { page-break-after: auto; }",
+        ".practice-page { overflow-wrap:anywhere; break-after:auto; } .practice-page .meta-row { flex-wrap:wrap; }",
+        ".practice-page p { font-size:calc(20px * var(--fit-scale)); margin:8px 0 20px; white-space:pre-line; } .writing-line { height:calc(12mm * var(--fit-scale)); border-bottom:1px solid #8a96a5; }",
         ".page-header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2.829px solid #333333; padding-bottom: 5.657px; margin-bottom: 7.071px; }",
         ".page-label { font-size: 12.729px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em; color: #444444; margin-bottom: 2.829px; }",
         ".page-title { font-family: 'DM Serif Display', Georgia, serif; font-size: 26.164px; font-weight: 400; color: #111111; line-height: 1.1; }",
@@ -5483,6 +5564,7 @@ function buildNotebookPrintDocument(printContentHtml, studentName, writingTitle,
     var docTitle = safeName && safeTitle
         ? (safeName + " - " + safeTitle)
         : (safeName || safeTitle || "Notebook Summary");
+    var paper = previewContext.practice ? 'A4 (1 page)' : 'A4 (2 pages; double-sided: flip on long edge)';
     // Optional font loading must not block preview controls or page fitting.
     return '<!DOCTYPE html>' +
         '<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">' +
@@ -5493,7 +5575,7 @@ function buildNotebookPrintDocument(printContentHtml, studentName, writingTitle,
         '<style>' + getNotebookPrintCss() + '</style></head><body>' +
         '<div class="screen-controls"><h1>Notebook preview</h1><p><strong>' + sourceLabel + '</strong> &middot; Student: ' + escapeHtml(studentName || "No student selected") +
         ' &middot; ' + gradeLabel + ' &middot; Date: ' + escapeHtml(previewContext.date || "Date not recorded") + '</p><p>' + escapeHtml(writingTitle || "Notebook Summary") +
-        '</p><p>A4 (2 pages; double-sided: flip on long edge)</p><button type="button" class="btn-print" onclick="window.print()">Print / Save as PDF</button>' +
+        '</p><p>' + paper + '</p><button type="button" class="btn-print" onclick="window.print()">Print / Save as PDF</button>' +
         '<button type="button" class="btn-print" onclick="window.close()">' + returnLabel + '</button></div>' +
         printContentHtml + getNotebookPrintFitScript() + '</body></html>';
 }
@@ -5515,8 +5597,8 @@ function printNotebookSummary() {
 
     var studentName = (document.getElementById("notebookStudentName") || {}).textContent || "";
     var writingTitle = (document.getElementById("notebookTitle") || {}).textContent || "";
-    var printHtml = buildNotebookPrintDocument(printDoc.innerHTML, studentName, writingTitle, {
-        source: "current", date: (document.getElementById("notebookDate") || {}).textContent || "",
+    var printHtml = buildNotebookPrintDocument(currentNotebookHtml(printDoc), studentName, writingTitle, {
+        source: "current", practice: isPracticeNotebook(latestAnalysisData), date: (document.getElementById("notebookDate") || {}).textContent || "",
         gradeLevel: latestAnalysisData.assessmentPolicy && latestAnalysisData.assessmentPolicy.gradeProfile
             ? latestAnalysisData.assessmentPolicy.gradeProfile.grade : latestAnalysisData.gradeLevel
     });
@@ -5529,7 +5611,7 @@ function captureNotebookPrintSnapshotForCurrentAnalysis() {
         if (!latestAnalysisData) return "";
         if (!fillNotebookSummary()) return "";
         var printDoc = document.getElementById("notebookPrintDocument");
-        return printDoc ? printDoc.innerHTML : "";
+        return printDoc ? currentNotebookHtml(printDoc) : "";
     } catch (e) {
         wftDebugWarn("Could not capture notebook print snapshot for portfolio.", e);
         return "";
@@ -5603,6 +5685,7 @@ function buildNotebookPrintHtmlFromPortfolioSession(studentName, session) {
     var title = session.title || "Untitled Writing";
     var dateText = session.date || (session.createdAt ? new Date(session.createdAt).toLocaleDateString("en-GB") : "");
     var originalText = String(session.originalText || "");
+    if (isPracticeNotebook(session)) return practiceNotebookHtml(session, studentName, title, dateText, originalText);
     var correctedHtml = getPortfolioCorrectedHtml(session) || escapeHtml(session.correctedPlainText || originalText || "-");
     var feedback = session.feedbackSummary || {};
     var genreInfo = getWritingGenreInfoFromSession(session);
@@ -5899,6 +5982,7 @@ async function reassessPortfolioSession(studentName, sessionId) {
 }
 
 function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
+    if (isPracticeNotebook(session)) return buildNotebookPrintHtmlFromPortfolioSession(studentName, session);
     var template = document.createElement("template");
     template.innerHTML = sanitizeWftHtmlFragment(String(printContentHtml || ""));
     var pages = template.content.querySelectorAll(".page");
@@ -5939,7 +6023,7 @@ function previewPortfolioReport(studentName, session, source) {
         return;
     }
     var printHtml = buildNotebookPrintDocument(printContentHtml, studentName, session.title || "Notebook Summary", {
-        source: source, date: session.date || (session.createdAt ? new Date(session.createdAt).toLocaleDateString("en-GB") : ""),
+        source: source, practice: isPracticeNotebook(session), date: session.date || (session.createdAt ? new Date(session.createdAt).toLocaleDateString("en-GB") : ""),
         gradeLevel: session.assessmentPolicy && session.assessmentPolicy.gradeProfile
             ? session.assessmentPolicy.gradeProfile.grade : session.gradeLevel
     });
@@ -5990,16 +6074,31 @@ function selectNextWritingStudent() {
     document.getElementById('studentWriting').focus();
 }
 
+function draftCopyNotice() {
+    return latestAnalysisData
+        ? 'Copying closes this preview and keeps the original draft. Analyze again for the student to save a report. AI analysis may use credits.'
+        : 'Your unassigned draft stays here too. Review the copy before analyzing it for the student.';
+}
+
 async function copyUnassignedWriting() {
     if (selectedStudent || isAnalyzing || isPreparingImages || !wftWritingDraft || wftWritingDraft.blocked) return;
-    if (!students.length) return;
     var input = captureCurrentWritingContext(), draft = wftDraftSnapshot();
-    var target = await chooseStudentToManage('', true);
+    var target;
+    if (students.length) {
+        target = await chooseStudentToManage('', true);
+    } else {
+        var name = await wftTextInput(draftCopyNotice(), {
+            title: 'Add student and copy this draft', label: 'Student name',
+            confirmText: latestAnalysisData ? 'Add, copy and close preview' : 'Add and copy'
+        });
+        if (name == null || !isCurrentWritingContext(input) || isAnalyzing || isPreparingImages) return;
+        target = addStudent(name);
+    }
     if (!target || !isCurrentWritingContext(input) || students.indexOf(target) < 0 || isAnalyzing || isPreparingImages) return;
     try {
         var stored = wftReadDraft(target).record, journal = wftReadDraftJournal(target);
         if ((stored && !stored.deleted && (stored.current.text || stored.unresolvedConflict || stored.current.source))
-            || (journal && (journal.current.text || journal.current.source))) {
+            || (journal && journal.generation === (stored ? stored.generation : '') && (journal.current.text || journal.current.source))) {
             reportAnalysisIssue(target + ' already has a draft. Both drafts were kept. Choose another student or review their draft first.');
             return;
         }
@@ -6023,13 +6122,18 @@ async function copyUnassignedWriting() {
 }
 
 function refreshTeacherWorkflow() {
+    var validTarget = refreshWordTarget();
+    var targetLabel = !isWordCountTargetEnabled() ? 'off' : validTarget ? getTargetWordCountValue() + ' words' : 'needs correction';
     var context = (selectedStudent || 'Unassigned writing') + ' · Grade ' + getActiveGradeLevel()
         + (wftStudentGradeLevelOverride ? ' assessment override' : ' class default')
+        + ' · Target ' + targetLabel
         + ' · Grammar strictness ' + document.getElementById('grammarStrictness').value + '/5';
     document.getElementById('assessmentContext').textContent = context;
     document.getElementById('writerGrade').textContent = 'Grade ' + getActiveGradeLevel() + (wftStudentGradeLevelOverride ? ' override' : ' class default');
     document.getElementById('unassignedOptions').hidden = !!selectedStudent || !document.getElementById('studentWriting').value.trim();
-    document.getElementById('assignWriting').hidden = !students.length;
+    document.getElementById('assignWriting').textContent = students.length ? 'Assign this writing' : 'Add student and copy this draft';
+    document.getElementById('assignmentNote').textContent = latestAnalysisData && !selectedStudent
+        ? draftCopyNotice() : 'This writing has no student. Copy the draft to a student first to save feedback in a portfolio.';
     document.getElementById('assignWriting').disabled = isAnalyzing || isPreparingImages;
     document.getElementById('setupReadiness').classList.toggle('ready', !!getApiKeyInputValue() && !!students.length);
     var pending = getPendingPortfolioSync();
@@ -6081,9 +6185,10 @@ function syncUiState() {
     var btn = document.getElementById("analyzeBtn");
     var stopBtn = document.getElementById("stopAnalysisBtn");
     if (!ta || !btn) return;
+    if (failedWritingInput && !isCurrentWritingContext(failedWritingInput)) dismissObsoleteAnalysisIssue();
     if (latestAnalysisData && !isCurrentWritingContext(latestAnalysisData.inputContext)) {
         latestAnalysisData = null;
-        if (!isFinishingAnalysis) clearAnalysisDiagnostics();
+        if (!isFinishingAnalysis) clearAnalysisDiagnostics(document.getElementById('analysisError').textContent === PENDING_CHANGED_NOTICE);
         correctedHtmlForDiff = "";
         originalTextForDiff = "";
         updateScoreDisplay(null);
@@ -6106,15 +6211,29 @@ function syncUiState() {
 }
 
 
-function clearAnalysisDiagnostics() {
+function clearAnalysisDiagnostics(keepPendingNotice) {
+    failedWritingInput = null;
     document.getElementById('teacherReviewDetails').open = false;
-    ['step1Raw', 'step3Raw', 'grammarCalc', 'debugRaw', 'analysisError', 'diagnosticOwner'].forEach(function(id) {
+    ['step1Raw', 'step3Raw', 'grammarCalc', 'debugRaw', 'diagnosticOwner'].forEach(function(id) {
         document.getElementById(id).textContent = '';
     });
+    if (!keepPendingNotice) {
+        document.getElementById('analysisIssue').hidden = true;
+        document.getElementById('analysisError').textContent = '';
+    }
+}
+
+var failedWritingInput = null;
+function dismissObsoleteAnalysisIssue() {
+    if (!failedWritingInput) return;
+    failedWritingInput = null;
     document.getElementById('analysisIssue').hidden = true;
+    document.getElementById('analysisError').textContent = '';
+    document.getElementById('debugRaw').textContent = '';
 }
 
 function reportAnalysisIssue(message, settings) {
+    failedWritingInput = null;
     document.getElementById('analysisIssue').hidden = false;
     document.getElementById('analysisSettings').hidden = !settings;
     var error = document.getElementById('analysisError');
@@ -6463,18 +6582,19 @@ function showWritingAnalysisFailure(context, e) {
     if (message === "Analysis cancelled by user.") message = "Analysis stopped by user.";
     else if (!isCurrentWritingContext(context.input)) message = "Writing changed. Analyze the current writing again.";
     else if (JSON.stringify(context.policy) !== JSON.stringify(captureAssessmentPolicy())) message = "Assessment settings changed. Analyze the current writing again.";
-    else if (/Pending report changed/.test(message)) message = "The pending report changed. Review it before analyzing again.";
+    else if (/Pending report changed/.test(message)) message = PENDING_CHANGED_NOTICE;
     else if (/could not be saved/i.test(message)) message = "Your key could not be saved. Keep this tab open and check browser storage.";
-    else if (/No API key found|OpenRouter error 401|Authentication failed/i.test(message)) {
+    else if (e.status === 401 || /No API key found|OpenRouter error 401|Authentication failed/i.test(message)) {
         settings = true;
         message = /No API key found/i.test(message) ? "Add an OpenRouter API key in Settings to analyze this writing."
             : "The AI service rejected your key. Check it in Settings.";
-    } else if (/OpenRouter error 402|enough credits/.test(message)) message = "Check your OpenRouter credit balance before analyzing again.";
-    else if (/429|rate.limit/i.test(message)) message = "The AI service is busy. Wait a moment, then try Analyze again.";
-    else if (/timed out|network|OpenRouter error 5/i.test(message)) message = "The AI service did not respond. Check your connection and try Analyze again.";
+    } else if (e.status === 402 || /OpenRouter error 402|enough credits/.test(message)) message = "Check your OpenRouter credit balance before analyzing again.";
+    else if (e.status === 429 || /429|rate.limit/i.test(message)) message = "The AI service is busy. Wait a moment, then try Analyze again.";
+    else if (e.kind === "network" || e.status === 408 || e.status >= 500 || /timed out|network|Failed to fetch|OpenRouter error 5/i.test(message)) message = "The AI service did not respond. Check your connection and try Analyze again.";
     else message = "Analysis could not finish. Your writing is still here. Check Settings and try again.";
     document.getElementById("debugRaw").textContent = (reason ? reason[0] + ': ' : '') + message;
     reportAnalysisIssue(message, settings);
+    if (!/Pending report changed|could not be saved/i.test(e.message)) failedWritingInput = captureCurrentWritingContext();
 }
 
 var isFinishingAnalysis = false;
@@ -6545,7 +6665,7 @@ function acceptExtractedWritingText(context, text) {
 
 // All interactive entry points, including the shortcut, use this guard.
 async function requestWritingAnalysis() {
-    if (isAnalyzing) return;
+    if (isAnalyzing || !requireValidWordTarget()) return;
     async function run(lock) {
         if (!lock || manualSyncInProgress) {
             reportAnalysisIssue('Another analysis or save is in progress. Wait for it to finish and try again.');
@@ -6575,7 +6695,7 @@ async function requestWritingAnalysis() {
 }
 
 async function analyzeWriting(guard) {
-    if (isAnalyzing) return;
+    if (isAnalyzing || !requireValidWordTarget()) return;
     var text = document.getElementById("studentWriting").value.trim();
     var policy = captureAssessmentPolicy();
     var { targetWords, model, gradeProfile } = policy;
@@ -6707,6 +6827,22 @@ populateStudentDropdown();
 try { initializeGradeLevelFeature(); } catch (e) { wftDebugWarn('Grade init:', e); }
 refreshScoreWeightingDescription();
 
+// Let the browser restore the scroll position for Back, then restore the keyboard path.
+var reportJumpOrigin = null;
+var reportJumpLink = document.querySelector('#reportTools a[href="#resultActions"]');
+reportJumpLink.addEventListener('click', function(event) {
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && location.hash !== '#resultActions') {
+        reportJumpOrigin = location.href;
+    }
+});
+window.addEventListener('hashchange', function(event) {
+    if (!reportJumpOrigin || new URL(event.oldURL).hash !== '#resultActions') return;
+    if (event.newURL === reportJumpOrigin && reportJumpLink.getClientRects().length) {
+        reportJumpLink.focus({preventScroll:true});
+    }
+    reportJumpOrigin = null;
+});
+
 studentWriting.addEventListener("input", syncUiState);
 studentWriting.addEventListener("input", checkExpandBtnVisibility);
 studentWriting.addEventListener("keydown", function(e) {
@@ -6715,6 +6851,7 @@ studentWriting.addEventListener("keydown", function(e) {
     }
 });
 targetWordCountInput.addEventListener("input", function() {
+    refreshTeacherWorkflow();
     document.getElementById('preferenceSaveStatus').textContent = 'Word count changes are not yet saved. Finish editing or close Settings to save.';
     updateMeter();
 });
@@ -6745,7 +6882,7 @@ if (apiKeyInput) {
         apiKeyInput.removeAttribute('aria-invalid');
         document.getElementById('apiKeyError').hidden = true;
         document.getElementById('apiKeyError').textContent = '';
-        saveWftApiKeyFromForm();
+        if (saveWftApiKeyFromForm() && !document.getElementById('analysisSettings').hidden) dismissObsoleteAnalysisIssue();
         refreshTeacherWorkflow();
     });
 }

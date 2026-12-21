@@ -202,10 +202,10 @@
                 el('modelSelect').value = ''; el('targetWordCount').value = '';
                 el('useWordCountTarget').checked = override === true; el('assessScriptQuality').checked = override !== true; wftStudentGradeLevelOverride = override;
                 const result = caller === 'writer' ? saveSettingsToLocalStorage() : getLocalSettingsSnapshot();
-                const expected = { ...saved, model: '', targetWordCount: '200', useWordCountTarget: override === true, grammarStrictness: 5,
+                const expected = { ...saved, model: '', targetWordCount: '', useWordCountTarget: override === true, grammarStrictness: 5,
                     assessScriptQuality: override !== true, gradeLevel: 12, classGradeLevel: 6, studentGradeLevelOverride: override === true, students: ['Live'] };
                 if (override === true) expected.gradeOverrideOwner = 'Local';
-                delete expected.apiKey; equal(result, expected, 'blank defaults, checked values and strict override flag');
+                delete expected.apiKey; equal(result, expected, 'blank target stays blank, checked values and strict override flag');
                 if (caller === 'writer') equal(JSON.parse(localStorage.getItem('wft_settings')), expectedDisk(saved, expected), 'credential retained only on disk');
                 else equal(localStorage.getItem('wft_settings'), before, 'blank snapshot writes nothing');
                 return result;

@@ -41,7 +41,7 @@ function setup(options = {}) {
         WFT_DELETIONS_STORAGE_KEY: 'wft_deletions',
         saveStudents: () => events.push('roster-save'),
         renderStudentList: () => events.push('render'), populateStudentDropdown() {},
-        refreshPortfolioDropdown() {}, renderStudentPortfolio() {},
+        refreshPortfolioDropdown() {}, renderStudentPortfolio() {}, refreshTeacherWorkflow() {},
         WFT_SYNC_ENGINE_V2: true,
         markWftSettingsDirty: () => events.push('settings-dirty'),
         markWftPortfolioDirty: () => events.push('portfolio-dirty'),
