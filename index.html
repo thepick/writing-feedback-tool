@@ -3365,6 +3365,12 @@
     #reportContent .score-box, #detailedAssessment .assessment-item { min-width:0; overflow-wrap:anywhere; }
     #detailedAssessment .notice-table { table-layout:fixed; }
     @media (max-width: 480px) {
+        .app-header-left h1 { display:block; overflow-wrap:anywhere; }
+        .app-title-icon { margin-right:8px; }
+        .writing-status-bar .wc-status { white-space:normal; overflow-wrap:anywhere; }
+        .teacher-grid { grid-template-columns:minmax(0, 1fr); }
+        .teacher-box { min-width:0; overflow-wrap:anywhere; }
+        .teacher-box .calc-table { table-layout:fixed; }
         #overallScore.practice-label { font-size:22px; line-height:1.15; }
         #reportContent .top-score, #detailedAssessment { grid-template-columns:minmax(0, 1fr); }
         #detailedAssessment .notice-table :is(td, th) { white-space:normal; padding-inline:3px; }

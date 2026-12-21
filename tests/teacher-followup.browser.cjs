@@ -94,14 +94,17 @@ const story = 'Last week we visited the old forest. I saw three owls and a littl
             await page.setViewportSize({width:320,height:720});
             for (const scale of [1,1.5,2]) {
                 const metrics = await page.evaluate(scale=>{
+                    teacherReviewDetails.open = true;
                     if (!window.sizes) window.sizes = [...document.querySelectorAll('body,body *')].map(e=>
                         [e,e.style.fontSize,parseFloat(getComputedStyle(e).fontSize)]);
                     for (const [e,,size] of sizes) e.style.setProperty('font-size',size*scale+'px','important');
-                    const bad = [...document.querySelectorAll('#reportContent, #reportContent *')]
+                    const bad = [...document.querySelectorAll('.app-header h1, #reportContent, #reportContent *, #teacherPanel .teacher-box, #teacherPanel table')]
                         .filter(e=>e.getClientRects().length && e.getBoundingClientRect().right>321)
                         .map(e=>e.id||e.className||e.tagName);
+                    const width = document.documentElement.scrollWidth;
+                    teacherReviewDetails.open = false;
                     overallScore.scrollIntoView({block:'center'});
-                    return [document.documentElement.scrollWidth,bad.slice(0,8)];
+                    return [Math.max(width,document.documentElement.scrollWidth),bad.slice(0,8)];
                 },scale);
                 if (scale===2) await snap(label+'-large');
                 assert.deepEqual(metrics,[320,[]],label+' at '+scale+'x '+JSON.stringify(metrics));
