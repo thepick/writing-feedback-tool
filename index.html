@@ -3346,6 +3346,11 @@
     #reviewHeading { margin-top:10px; }
     #reviewHeading, #resultActions { scroll-margin-top:48px; }
     #reviewHeading:focus, #resultActions:focus { outline:3px solid var(--primary-color); outline-offset:4px; }
+    #previousReportActions { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    #previousReportActions .secondary-btn { min-height:44px; }
+    #reportSettingsNotice { line-height:1.5; margin:10px 0; border-left:3px solid currentColor; padding-left:12px; }
+    #practiceOriginal { white-space:pre-wrap; overflow-wrap:anywhere; }
+    #practicePrompt { margin:14px 0; font-weight:600; }
     #reportWriter, #writerGrade { font-size:14px; line-height:1.5; margin:6px 0; overflow-wrap:anywhere; }
     #reportTools { margin-bottom:18px; }
     #reportTools a, .chart-fallback a { color:#1849aa; text-decoration:underline; }
@@ -3617,12 +3622,17 @@
                         <p id="reportEmptyState" class="report-empty">Your report appears here after analysis. Review a strength and one revision goal, then preview or save the writing.</p>
                         <div id="pendingReview" hidden>
                             <p id="pendingOwner"></p>
-                            <button type="button" class="secondary-btn" onclick="previewPendingReport()">Review pending report</button>
+                            <button type="button" id="reviewPendingButton" class="secondary-btn" onclick="previewPendingReport()">Review pending report</button>
+                            <div id="previousReportActions" hidden>
+                                <button type="button" id="restorePreviousReport" class="secondary-btn" onclick="resolvePreviousReport(true)">Restore for the same student</button>
+                                <button type="button" id="discardPreviousReport" class="secondary-btn" onclick="resolvePreviousReport(false)">Discard previous report</button>
+                            </div>
                         </div>
                         <div id="reportContent" hidden>
                             <div id="reportTools">
                                 <p id="reportWriter"></p>
                                 <a href="#resultActions">Jump to save or print</a>
+                                <p id="reportSettingsNotice" role="status" hidden></p>
                             </div>
                         <div class="section-title">Strength and revision goal</div>
                         <div id="growGoalBox" class="goal-box">No grow goal yet.</div>
@@ -3654,6 +3664,14 @@
                         </div>
 
 
+                        <div id="practiceWriting" hidden>
+                            <div class="section-title">Original writing</div>
+                            <p>Practice only. Spelling and grammar haven’t been checked.</p>
+                            <div id="practiceOriginal" class="story-box"></div>
+                            <p id="practicePrompt"></p>
+                            <button type="button" id="revisePractice" class="secondary-btn">Revise writing</button>
+                        </div>
+                        <div id="scoredDetails">
                         <div class="section-title">Corrected Writing</div>
                         <div class="diff-controls" id="diffControls" style="display:none;">
                             <button type="button" class="diff-toggle-btn active" id="diffBtnCorrected" aria-pressed="true" onclick="showDiffView('corrected')">Corrected</button>
@@ -3665,6 +3683,7 @@
                         <div class="section-title">Detailed Writing Assessment</div>
                         <div id="detailedAssessment" class="assessment-grid"><div class="assessment-item">No detailed assessment data.</div></div>
 
+                        </div><!-- /scoredDetails -->
                         </div><!-- /reportContent -->
 
                         <!-- RESULT ACTIONS -->
@@ -3908,7 +3927,7 @@
 <script src="js/app/dialogs.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/storage-recovery.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=audit2-20261221-1"></script>
+<script src="js/app/00-storage-sync-patches.js?v=records-20261221-1"></script>
 <script src="js/app/portfolio-export.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
@@ -3916,8 +3935,8 @@
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=audit2-20261221-1"></script>
-<script src="js/app/10-main-app.js?v=audit2-20261221-1"></script>
+<script src="js/app/writing-drafts.js?v=records-20261221-1"></script>
+<script src="js/app/10-main-app.js?v=records-20261221-1"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

@@ -315,6 +315,69 @@ function initializeWritingDrafts() {
     });
 }
 
+// A draft generation changes on deletion or rename, even when a name is reused.
+function writingOwnerGeneration(name) {
+    var draft = wftReadDraft(name).record;
+    return draft ? draft.generation : '';
+}
+
+function pendingNeedsRecovery(pending) {
+    if (!pending) return false;
+    if (pending.detached) return true;
+    try {
+        var name = pending.studentName;
+        if (pending.ownerGeneration != null && pending.ownerGeneration !== writingOwnerGeneration(name)) return true;
+        var deletions = getDeletionsData();
+        if (isStudentDeletedByTombstone(name, deletions)) return true;
+        // Older reports have no generation. A later re-add must not claim them by name.
+        var restored = deletions.restoredStudents[getDeletedStudentKey(name)];
+        return !!(restored && pending.sessionData.createdAt
+            && Date.parse(restored.restoredAt) > Date.parse(pending.ownerConfirmedAt || pending.sessionData.createdAt));
+    } catch (e) { return true; }
+}
+
+// Preserve embedded photos in the live copy and the existing quota fallback on disk.
+function stagePendingOwnerChange(change, writes, pending, patch) {
+    var raw = assertPendingOwner(pending);
+    function updated(value) {
+        var next = Object.assign({}, value, patch);
+        if (!next.detached && change.draftRename && next.replaceSource) {
+            var from = change.draftRename[0], to = change.draftRename[1];
+            next.replaceSource = Object.assign({}, next.replaceSource);
+            if (next.replaceSource.sourceStudentName === from) next.replaceSource.sourceStudentName = to;
+            if (next.replaceSource.studentName === from) next.replaceSource.studentName = to;
+        }
+        return next;
+    }
+    change.nextPending = updated(pending);
+    if (raw) writes[PENDING_PORTFOLIO_SYNC_KEY] = JSON.stringify(updated(JSON.parse(raw)));
+}
+
+function stageRosterReport(change, writes, removed) {
+    var pending = getPendingPortfolioSync();
+    if (!pending) return;
+    var name = pending.studentName, rename = change.draftRename;
+    var source = pending.replaceSource;
+    var sourceOwner = source && (source.sourceStudentName || source.studentName);
+    var moves = rename && name === rename[0];
+    var affected = removed.includes(name) || removed.includes(sourceOwner) || !change.students.length;
+    var added = change.students.some(function(student) {
+        return getDeletedStudentKey(student) === getDeletedStudentKey(name) && !students.includes(student);
+    });
+    if (!affected && !added) return;
+    if (manualSyncInProgress) throw new Error('Finish the current save before changing the roster.');
+    if (pendingNeedsRecovery(pending) || !rename || (!moves && sourceOwner !== rename[0])) {
+        stagePendingOwnerChange(change, writes, pending, { detached: true });
+    } else {
+        var patch = moves ? {
+            studentName: rename[1],
+            ownerGeneration: JSON.parse(writes[wftWritingDraftKey(rename[1])]).generation,
+            ownerConfirmedAt: new Date().toISOString()
+        } : {};
+        stagePendingOwnerChange(change, writes, pending, patch);
+    }
+}
+
 // These writes participate in the existing roster transaction and rollback.
 function prepareWritingDraftStudentChange(change) {
     if (!Array.isArray(change.students) || !wftWritingDraft) return {};
@@ -376,6 +439,7 @@ function prepareWritingDraftStudentChange(change) {
         // Unresolved shared versions must survive roster edits; this tab's newer writing is already journaled.
         if (stored.raw === wftWritingDraft.raw && !wftWritingDraft.conflicted && !(stored.record && stored.record.unresolvedConflict)) writes[wftWritingDraftKey(wftWritingDraft.owner)] = JSON.stringify({ version: 1, generation: wftWritingDraft.generation, revision: createWftId('draft'), writer: wftWritingDraft.writer, recoveredOwner: !!wftWritingDraft.allowMissingOwner, unresolvedConflict: !!wftWritingDraft.conflicted, current: wftDraftSnapshot(), recovery: wftWritingDraft.recovery });
     }
+    stageRosterReport(change, writes, removed);
     return writes;
 }
 function finishWritingDraftStudentChange(change, writes) {

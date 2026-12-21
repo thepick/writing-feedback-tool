@@ -175,18 +175,16 @@ function addStudent(copyName) {
 
 async function removeStudent(name) {
     if (!name) return;
-    if (!(await wftConfirm("Delete this student from the current class and portfolio? This student will not be restored from backups.", {
+    if (!(await wftConfirm("Delete this student from the current class and portfolio? This student will not be restored from backups. A pending report will stay separate for review.", {
         title: "Delete Student",
         confirmText: "Delete Student",
         danger: true
     }))) return;
 
     var portfolio = getPortfolioData();
-    if (portfolio && Object.prototype.hasOwnProperty.call(portfolio, name)) {
-        delete portfolio[name];
-    }
     var deletions = getDeletionsData();
-    recordStudentDeletion(name, deletions);
+    recordRemovedWriting(name, portfolio, deletions);
+    delete portfolio[name];
     try {
         saveWftStudentChange({ portfolio: portfolio, deletions: deletions,
             removeSingleStudent: true,
@@ -204,6 +202,23 @@ async function removeStudent(name) {
     try { renderStudentPortfolio(); } catch (e2) { }
 }
 
+
+// A re-added name clears the student marker. Keep the individual session
+// markers so a delayed Drive merge cannot bring that writing back.
+function recordRemovedWriting(name, portfolio, deletions) {
+    recordStudentDeletion(name, deletions);
+    var record = portfolio[name];
+    if (!record || !Array.isArray(record.sessions)) return;
+    record.sessions.forEach(function(session) {
+        var id = getSessionKey(session);
+        if (id) recordSessionDeletion(name, id, deletions);
+    });
+}
+
+function recordRemovedClass(portfolio, deletions) {
+    var owners = new Set(students.concat(Object.keys(portfolio)));
+    owners.forEach(function(name) { recordRemovedWriting(name, portfolio, deletions); });
+}
 
 function getPreferredStudentForManagement() {
     var portfolioSelect = document.getElementById("portfolioStudentSelect");
@@ -433,7 +448,7 @@ async function renameStudent(oldName) {
             students: nextStudents, selectedStudent: newName, draftRename: [oldName, newName] });
     } catch (e) {
         wftDebugError('Student rename failed while saving changes:', e);
-        alert(e.wftStudentChangeRecovery ? e.message : 'The student could not be renamed because the changes could not be saved. The original name and writing have been kept. Please try again.');
+        alert(e.wftStudentChangeRecovery ? e.message : 'The student could not be renamed because the changes could not be saved. The original name and writing have been kept. If a report is pending, save it or resolve it before trying again.');
         return;
     }
     renderStudentList();
@@ -459,13 +474,13 @@ async function renameStudent(oldName) {
 
 async function clearAllStudents() {
     if (!students.length) return;
-    if (!(await wftConfirm("Delete the class roster and active portfolio? This removes every student, saved writing, and unsubmitted text draft from the current class. Copy any drafts you need first.", {
+    if (!(await wftConfirm("Delete the class roster and active portfolio? This removes every student, saved writing, and unsubmitted text draft from the current class. Copy any drafts you need first. A pending report will stay separate for review.", {
         title: "Clear Student List",
         confirmText: "Clear All",
         danger: true
     }))) return;
     var deletions = getDeletionsData();
-    students.forEach(function(name) { recordStudentDeletion(name, deletions); });
+    recordRemovedClass(getPortfolioData(), deletions);
     try {
         saveWftStudentChange({ portfolio: {}, deletions: deletions, students: [], selectedStudent: "" });
     } catch (e) {
@@ -518,7 +533,7 @@ function importStudents(event) {
             // Import is an explicit teacher action. If this name was tombstoned by
             // an earlier mistaken import/reset/clear, mark it active again so Drive
             // sync cannot immediately filter it out during the next merge.
-            clearStudentDeletion(name, deletions);
+            if (!exists || isStudentDeletedByTombstone(name, deletions)) clearStudentDeletion(name, deletions);
 
             if (!exists) {
                 nextStudents.push(name);
@@ -1391,7 +1406,7 @@ async function moveDuplicateSyncFilesToBackup() {
 }
 
 async function resetCurrentClassData() {
-    if (!(await wftConfirm("Reset the current class? This clears the student list, active portfolio, and unsubmitted text drafts. Copy drafts and save an archive or backup first.\n\nThis does not create an archive.", {
+    if (!(await wftConfirm("Reset the current class? This clears the student list, active portfolio, and unsubmitted text drafts. Copy drafts and save an archive or backup first.\n\nA pending report will stay separate for review. This does not create an archive.", {
         title: "Reset Current Class",
         confirmText: "Reset Class",
         danger: true
@@ -1399,36 +1414,8 @@ async function resetCurrentClassData() {
         return;
     }
 
-    var portfolio = getPortfolioData();
-    var currentStudents = Array.isArray(students) ? students.slice() : [];
-    var studentNames = Object.keys(portfolio || {});
-    var i;
-    var s;
-    var name;
-    var sessions;
-    var sessionId;
-
     var deletions = getDeletionsData();
-    for (i = 0; i < currentStudents.length; i += 1) {
-        recordStudentDeletion(currentStudents[i], deletions);
-    }
-
-    // Also protect portfolio-only entries and each saved writing session.
-    // If the same student name is intentionally re-added later, add/import clears
-    // only the student-level deletion. Session-level deletion records remain so old
-    // portfolio sessions do not silently come back from Drive.
-    for (s = 0; s < studentNames.length; s += 1) {
-        name = studentNames[s];
-        recordStudentDeletion(name, deletions);
-        sessions = portfolio[name] && Array.isArray(portfolio[name].sessions) ? portfolio[name].sessions : [];
-        for (i = 0; i < sessions.length; i += 1) {
-            sessionId = getSessionKey(sessions[i]);
-            if (sessionId) {
-                recordSessionDeletion(name, sessionId, deletions);
-            }
-        }
-    }
-
+    recordRemovedClass(getPortfolioData(), deletions);
     try {
         saveWftStudentChange({ portfolio: {}, deletions: deletions, students: [], selectedStudent: "" });
     } catch (e) {
@@ -5298,15 +5285,7 @@ function isPracticeNotebook(data) {
     return data && data.overall == null && data.sampleStatus && ['insufficient', 'limited'].includes(data.sampleStatus.status);
 }
 
-function practiceNotebookHtml(data, studentName, title, dateText, text) {
-    // Keep coaching and writing space on the page even for a long list or poem.
-    var source = text.trim().replace(/\r\n?/g, '\n');
-    var lines = source.split('\n', 4).join('\n');
-    var excerpt = Array.from(lines).slice(0, 240).join('');
-    if (excerpt.length < lines.length && /\S/.test(lines[excerpt.length])) excerpt = excerpt.replace(/\s+\S*$/, '');
-    var shortened = excerpt !== source;
-    var feedback = data.detailed || data.feedbackSummary || {};
-    var strength = feedback.strength || 'You put your idea into words.';
+function practiceRevisionQuestion(text) {
     var question = 'What detail would help your reader picture this?';
     // Use the object for simple discoveries. Fall back to a pronoun for longer phrases.
     var found = /^I found (?:a|an|the) (?:(?:small|tiny|big|large|little|blue|red|yellow|green|white|brown|black|old|new) )*([\w-]+)[.!]?$/i.exec(text.trim());
@@ -5317,6 +5296,19 @@ function practiceNotebookHtml(data, studentName, title, dateText, text) {
     } else if (!/[.!?]/.test(text)) {
         question = 'Who or what is there, and what happens?';
     }
+    return question;
+}
+
+function practiceNotebookHtml(data, studentName, title, dateText, text) {
+    // Keep coaching and writing space on the page even for a long list or poem.
+    var source = text.trim().replace(/\r\n?/g, '\n');
+    var lines = source.split('\n', 4).join('\n');
+    var excerpt = Array.from(lines).slice(0, 240).join('');
+    if (excerpt.length < lines.length && /\S/.test(lines[excerpt.length])) excerpt = excerpt.replace(/\s+\S*$/, '');
+    var shortened = excerpt !== source;
+    var feedback = data.detailed || data.feedbackSummary || {};
+    var strength = feedback.strength || 'You put your idea into words.';
+    var question = practiceRevisionQuestion(text);
     return '<div class="page practice-page auto-fit-page">'
         + '<div class="page-header"><div><div class="page-label">Writing practice</div><div class="page-title">' + escapeHtml(title) + '</div></div></div>'
         + '<div class="meta-row"><span>' + escapeHtml(studentName || 'Unassigned writing') + '</span><span>' + escapeHtml(dateText) + '</span><span>' + countWords(text) + ' words</span></div>'
@@ -5328,7 +5320,12 @@ function practiceNotebookHtml(data, studentName, title, dateText, text) {
 }
 
 function currentNotebookHtml(printDoc) {
-    if (!isPracticeNotebook(latestAnalysisData)) return printDoc.innerHTML;
+    if (!isPracticeNotebook(latestAnalysisData)) {
+        var snapshot = printDoc.cloneNode(true);
+        var strength = snapshot.querySelector('#notebookStrength');
+        if (strength && !strength.textContent.trim()) strength.closest('.info-box').remove();
+        return snapshot.innerHTML;
+    }
     return practiceNotebookHtml(latestAnalysisData, selectedStudent, document.getElementById('notebookTitle').textContent,
         document.getElementById('notebookDate').textContent, document.getElementById('studentWriting').value);
 }
@@ -5361,9 +5358,10 @@ function fillNotebookSummary() {
     var notebookGrowGoal = goalPlan.growGoal;
     var highestCategory = getHighestNotebookCategory(latestAnalysisData.categoryScores);
     var evidenceStrength = buildStrengthTextFromCategory(highestCategory, latestAnalysisData.detailed && latestAnalysisData.detailed.categories);
-    var aiStrength = cleanPrintedStrength(latestAnalysisData.detailed.strength || "");
-    var notebookStrength = "-";
-    if (aiStrength && aiStrength !== "-" && textMentionsCategory(aiStrength, highestCategory)) {
+    var originalStrength = latestAnalysisData.detailed.strength || "";
+    var aiStrength = cleanPrintedStrength(originalStrength);
+    var notebookStrength = "";
+    if (aiStrength && aiStrength !== "-" && textMentionsCategory(originalStrength, highestCategory)) {
         notebookStrength = aiStrength;
     } else if (evidenceStrength) {
         notebookStrength = evidenceStrength;
@@ -5389,9 +5387,11 @@ function getNotebookPrintCss() {
         "*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }",
         "html { -webkit-font-smoothing: antialiased; }",
         "body { font-family: 'DM Sans', 'Helvetica Neue', sans-serif; font-size: 17.537px; color: #111111; background: #e0e0e0; line-height: 1.4; }",
-        ".screen-controls { text-align: center; padding: 14.143px; font-family: 'DM Sans', 'Helvetica Neue', sans-serif; font-size: 15.557px; color: #555; }",
+        "@media screen { .page { zoom: var(--paper-zoom, 1); } }",
+        ".screen-controls { overflow-wrap: anywhere; text-align: center; padding: 14.143px; font-family: 'DM Sans', 'Helvetica Neue', sans-serif; font-size: 15.557px; color: #555; }",
         ".screen-controls h1 { font-size: 22px; color: #222; margin-bottom: 6px; } .screen-controls p { margin-bottom: 6px; } .screen-controls button { min-height: 44px; margin: 8px 4px 0; }",
         ".btn-print { display: inline-block; background: #222; color: #fff; border: none; padding: 8.486px 28.286px; border-radius: 5.657px; font-size: 15.557px; font-family: 'DM Sans', 'Helvetica Neue', sans-serif; font-weight: 600; cursor: pointer; margin-top: 8.486px; }",
+        ".btn-print[hidden] { display:none; }",
         ".btn-print:hover { background: #000; }",
         ".page { width: 210mm; min-height: 297mm; background: #ffffff; margin: 11.314mm auto; padding: 11.314mm 12.729mm 12.729mm; box-shadow: 0 2.829px 16.971px rgba(0,0,0,0.18); page-break-after: always; }",
         ".page:last-child { page-break-after: auto; }",
@@ -5405,6 +5405,7 @@ function getNotebookPrintCss() {
         ".overall-value { font-family: 'DM Serif Display', Georgia, serif; font-size: 37.479px; font-weight: 400; color: #111111; line-height: 1; }",
         ".meta-row { display: flex; gap: 19.8px; font-size: 14.567px; color: #444444; padding: 4.243px 0 5.657px; border-bottom: 1.414px solid #cccccc; margin-bottom: 7.071px; }",
         ".meta-row strong { color: #111111; font-weight: 600; }",
+        ".top-boxes .info-box:only-child { grid-column: 1 / -1; }",
         ".top-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 7.071px; margin-bottom: 7.071px; }",
         ".info-box { background: #f5f5f5; border: 1.414px solid #cccccc; border-radius: 5.657px; padding: 5.657px 7.071px; }",
         ".box-label { font-size: 12.729px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #444444; margin-bottom: 2.829px; }",
@@ -5522,7 +5523,12 @@ function getNotebookPrintFitScript() {
         'function applyScale(page,scale){page.style.setProperty("--fit-scale",String(scale));scale*=297/210;var rules=[[".page-header","paddingBottom",4],[".page-header","marginBottom",5],[".page-label","fontSize",9],[".page-label","marginBottom",2],[".page-title","fontSize",18.5],[".overall-label","fontSize",8.5],[".overall-value","fontSize",26.5],[".meta-row","rowGap",4],[".meta-row","columnGap",12],[".meta-row","fontSize",10.3],[".meta-row","paddingTop",3],[".meta-row","paddingBottom",4],[".meta-row","marginBottom",5],[".top-boxes","gap",5],[".top-boxes","marginBottom",5],[".box-label","fontSize",9],[".box-label","marginBottom",2],[".section-title","fontSize",9],[".section-title","paddingBottom",2],[".section-title","marginBottom",5],[".assessment-grid","rowGap",4],[".assessment-grid","columnGap",6],[".assessment-column","rowGap",5],[".category","paddingTop",4],[".category","paddingRight",5],[".category","paddingBottom",4],[".category","paddingLeft",5],[".category-header","marginBottom",2],[".category-name","fontSize",10.3],[".score-badge","fontSize",9.3],[".score-badge","paddingLeft",5],[".score-badge","paddingRight",5],[".score-bar-track","marginBottom",4],[".evidence-block","fontSize",9.3],[".evidence-block","marginBottom",3],[".tip-block","fontSize",9.3],[".tip-block","paddingTop",3]];for(var i=0;i<rules.length;i++){setPx(page,rules[i][0],rules[i][1],rules[i][2]*scale);}each(page,".info-box,.teacher-comment",function(node){node.style.paddingTop=(4*scale).toFixed(2)+"px";node.style.paddingRight=(5*scale).toFixed(2)+"px";node.style.paddingBottom=(4*scale).toFixed(2)+"px";node.style.paddingLeft=(5*scale).toFixed(2)+"px";});setPx(page,".teacher-comment","marginBottom",6*scale);each(page,".score-bar-track",function(node){node.style.display="block";node.style.width="100%";node.style.minWidth="0";node.style.height="3.5px";node.style.minHeight="3.5px";});each(page,".score-bar-fill",function(node){node.style.display="block";node.style.height="100%";node.style.minHeight="100%";});each(page,".info-box p,.teacher-comment p,.evidence-block,.tip-block",function(node){node.style.lineHeight="1.32";});}' +
         'function pageOverflows(page){return page.scrollHeight>page.clientHeight+1;}' +
         'function fitNotebookPage(page){if(!page)return;var targetHeight=mmToPx(297)-mmToPx(7);var originalHeight=page.style.height;var originalMinHeight=page.style.minHeight;var originalMaxHeight=page.style.maxHeight;var originalOverflow=page.style.overflow;page.style.height=targetHeight+"px";page.style.minHeight=targetHeight+"px";page.style.maxHeight=targetHeight+"px";page.style.overflow="hidden";applyScale(page,1);var minScale=0.62;var low=minScale;var high=1;var best=1;if(pageOverflows(page)){best=minScale;for(var i=0;i<24;i++){var mid=(low+high)/2;applyScale(page,mid);if(pageOverflows(page)){high=mid;}else{best=mid;low=mid;}}applyScale(page,Math.floor(best*1000)/1000);}if(pageOverflows(page)){page.classList.add("fit-warning");}else{page.classList.remove("fit-warning");}page.style.height=originalHeight;page.style.minHeight=originalMinHeight;page.style.maxHeight=originalMaxHeight;page.style.overflow=originalOverflow;}' +
-        'function fitAllNotebookPages(){var pages=document.querySelectorAll(".auto-fit-page");for(var i=0;i<pages.length;i++){fitNotebookPage(pages[i]);}}' +
+        'var zoomButton=document.getElementById("notebookZoom"),actualSize=false;' +
+        'function fitPreview(){var root=document.documentElement,scale=Math.min(1,(root.clientWidth-16)/mmToPx(210));' +
+        'zoomButton.hidden=scale>=1;zoomButton.textContent=actualSize?"Fit width":"Actual size";' +
+        'root.style.setProperty("--paper-zoom",actualSize?"1":String(Math.max(0.1,scale)));}' +
+        'zoomButton.onclick=function(){actualSize=!actualSize;fitPreview();};fitPreview();' +
+        'function fitAllNotebookPages(){fitPreview();var pages=document.querySelectorAll(".auto-fit-page");for(var i=0;i<pages.length;i++){fitNotebookPage(pages[i]);}}' +
         'window.fitAllNotebookPages=fitAllNotebookPages;window.fitNotebookPageOne=fitAllNotebookPages;window.addEventListener("load",function(){var run=function(){fitAllNotebookPages();setTimeout(fitAllNotebookPages,120);setTimeout(fitAllNotebookPages,400);};if(document.fonts&&document.fonts.ready){document.fonts.ready.then(run);}else{run();}});window.addEventListener("resize",fitAllNotebookPages);window.addEventListener("beforeprint",fitAllNotebookPages);' +
         '})();' +
         '<\/script>';
@@ -5576,6 +5582,7 @@ function buildNotebookPrintDocument(printContentHtml, studentName, writingTitle,
         '<div class="screen-controls"><h1>Notebook preview</h1><p><strong>' + sourceLabel + '</strong> &middot; Student: ' + escapeHtml(studentName || "No student selected") +
         ' &middot; ' + gradeLabel + ' &middot; Date: ' + escapeHtml(previewContext.date || "Date not recorded") + '</p><p>' + escapeHtml(writingTitle || "Notebook Summary") +
         '</p><p>' + paper + '</p><button type="button" class="btn-print" onclick="window.print()">Print / Save as PDF</button>' +
+        '<button type="button" class="btn-print" id="notebookZoom" hidden>Actual size</button>' +
         '<button type="button" class="btn-print" onclick="window.close()">' + returnLabel + '</button></div>' +
         printContentHtml + getNotebookPrintFitScript() + '</body></html>';
 }
@@ -5986,6 +5993,9 @@ function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
     var template = document.createElement("template");
     template.innerHTML = sanitizeWftHtmlFragment(String(printContentHtml || ""));
     var pages = template.content.querySelectorAll(".page");
+    // Older saved snapshots keep the original name inside the print-only page.
+    var nameField = pages[0] && pages[0].querySelector('.meta-row > span:first-child > span');
+    if (nameField) nameField.textContent = studentName || 'No student selected';
     var page2 = pages[1];
     var content = page2 && page2.querySelector(".next-time-guide, .corrected-writing");
     if (!content) return buildNotebookPrintHtmlFromPortfolioSession(studentName, session);
@@ -6005,6 +6015,35 @@ function printPortfolioNotebookSummary(studentName, sessionId) {
         return;
     }
     previewPortfolioReport(studentName, session, "saved");
+}
+
+async function resolvePreviousReport(restore) {
+    var pending = getPendingPortfolioSync();
+    if (!pendingNeedsRecovery(pending) || manualSyncInProgress || isAnalyzing) return;
+    try {
+        var name = pending.studentName;
+        var generation = writingOwnerGeneration(name);
+        var raw = assertPendingOwner(pending);
+        var message = restore
+            ? 'Confirm that ' + name + ' is the original writer. This report will be ready to save as a separate entry. The current draft will stay unchanged.'
+            : 'Discard the unsaved report for ' + name + ' and its pending photos? The current draft will stay unchanged.';
+        if (!await wftConfirm(message, { title: restore ? 'Same student?' : 'Discard previous report?',
+            confirmText: restore ? 'Yes, restore report' : 'Discard report', danger: !restore })) return;
+        if (manualSyncInProgress || isAnalyzing || pending !== getPendingPortfolioSync() || raw !== assertPendingOwner(pending)
+            || generation !== writingOwnerGeneration(name)) throw new Error('Pending report changed');
+        if (restore) {
+            if (!students.includes(name) || !JSON.parse(localStorage.getItem('wft_students') || '[]').includes(name)
+                || isStudentDeletedByTombstone(name, getDeletionsData())) throw new Error('Roster changed');
+            var change = {}, writes = {};
+            stagePendingOwnerChange(change, writes, pending, {
+                detached: false, ownerGeneration: generation, ownerConfirmedAt: new Date().toISOString(), replaceSource: null
+            });
+            if (raw) localStorage.setItem(PENDING_PORTFOLIO_SYNC_KEY, writes[PENDING_PORTFOLIO_SYNC_KEY]);
+            pendingPortfolioSync = change.nextPending;
+        } else clearPendingPortfolioSync();
+        updateSyncPortfolioButtonState();
+        document.getElementById(restore ? 'reviewPendingButton' : 'studentWriting').focus();
+    } catch (e) { reportAnalysisIssue(PENDING_CHANGED_NOTICE); }
 }
 
 function previewPendingReport() {
@@ -6121,6 +6160,29 @@ async function copyUnassignedWriting() {
     }
 }
 
+function reportTargetDescription(result) {
+    if (!result || isPracticeNotebook(result)) return '';
+    var policy = result.assessmentPolicy || {};
+    var target = policy.targetWords != null ? policy.targetWords : result.targetWords;
+    if (target == null) return '';
+    return target ? ' · Scored with a ' + target + '-word target' : ' · Scored without a word target';
+}
+
+function showReportSettingsChanges(result, validTarget) {
+    var notice = document.getElementById('reportSettingsNotice');
+    var policy = result && result.assessmentPolicy;
+    var changes = [];
+    if (policy && !isPracticeNotebook(result)) {
+        if (validTarget && policy.targetWords !== getEffectiveTargetWordCount()) changes.push('word target');
+        if (policy.gradeProfile && policy.gradeProfile.grade != getActiveGradeLevel()) changes.push('grade');
+        if (policy.grammarStrictness !== getGrammarStrictness()) changes.push('grammar strictness');
+        if (policy.genreChoice !== document.getElementById('writingGenreSelect').value) changes.push('genre');
+    }
+    notice.hidden = !changes.length;
+    var message = changes.length ? 'Settings changed (' + changes.join(', ') + '). This score is unchanged. Analyze again to use the new settings.' : '';
+    if (notice.textContent !== message) notice.textContent = message;
+}
+
 function refreshTeacherWorkflow() {
     var validTarget = refreshWordTarget();
     var targetLabel = !isWordCountTargetEnabled() ? 'off' : validTarget ? getTargetWordCountValue() + ' words' : 'needs correction';
@@ -6141,9 +6203,11 @@ function refreshTeacherWorkflow() {
     var policy = result && result.assessmentPolicy || {};
     var grade = parseGradeLevelValue(policy.gradeProfile && policy.gradeProfile.grade || result && result.gradeLevel);
     var resultOwner = latestAnalysisData ? latestAnalysisData.inputContext && latestAnalysisData.inputContext.studentName : pending && pending.studentName;
+    showReportSettingsChanges(latestAnalysisData, validTarget);
     document.getElementById('resultAssessmentContext').textContent = result
         ? (resultOwner || 'Unassigned writing') + ' · ' + (grade ? 'Grade ' + grade : 'Grade not recorded')
             + (typeof policy.studentGradeOverride === 'boolean' ? policy.studentGradeOverride ? ' assessment override' : ' class default' : '')
+            + reportTargetDescription(result)
             + (policy.grammarStrictness != null ? ' · Grammar strictness ' + policy.grammarStrictness + '/5' : '')
         : '';
     document.getElementById('setupAiAction').hidden = !!getApiKeyInputValue();
@@ -6156,20 +6220,38 @@ function refreshTeacherWorkflow() {
     }
     document.getElementById('setupStudentAction').hidden = students.length > 0;
     document.getElementById('reportEmptyState').hidden = !!latestAnalysisData || !!pending;
-    var sameReport = !!(pending && latestAnalysisData && resultOwner === pending.studentName
+    var recovery = pendingNeedsRecovery(pending);
+    var sameReport = !!(pending && !recovery && latestAnalysisData && resultOwner === pending.studentName
         && pending.signature && pending.signature === getCurrentPortfolioSessionSignature());
     document.getElementById('pendingReview').hidden = !pending || sameReport;
     document.getElementById('pendingOwner').textContent = pending
-        ? pending.studentName + ' has a report waiting to be saved. Review it before saving or starting another analysis.' : '';
+        ? pending.studentName + ' has a report waiting to be saved' + reportTargetDescription(pending.sessionData) + '. Review it before saving or starting another analysis.' : '';
+    document.getElementById('previousReportActions').hidden = !recovery;
+    document.getElementById('restorePreviousReport').hidden = !recovery || !students.includes(pending.studentName);
+    if (recovery) {
+        document.getElementById('pendingOwner').textContent = 'Previous roster · ' + pending.studentName + reportTargetDescription(pending.sessionData)
+            + '. This report is separate from the current roster. Review or print it before discarding. '
+            + (students.includes(pending.studentName) ? 'Restore it only if this is the same student.' : 'To restore it, first add the original student by name.');
+    }
     document.getElementById('reportContent').hidden = !latestAnalysisData;
+    var practice = !!isPracticeNotebook(latestAnalysisData);
+    var practicePanel = document.getElementById('practiceWriting');
+    practicePanel.hidden = !practice;
+    document.getElementById('scoredDetails').hidden = practice;
+    var original = practice && latestAnalysisData.inputContext ? latestAnalysisData.inputContext.writingText : '';
+    var practiceText = document.getElementById('practiceOriginal');
+    if (practiceText.textContent !== original) {
+        practiceText.textContent = original;
+        document.getElementById('practicePrompt').textContent = practice ? practiceRevisionQuestion(original) : '';
+    }
     var unassigned = latestAnalysisData && !resultOwner;
     document.getElementById('reportWriter').textContent = latestAnalysisData
-        ? (resultOwner || 'Unassigned writing') + ' · Grade ' + grade + ' · '
+        ? (resultOwner || 'Unassigned writing') + ' · Grade ' + grade + reportTargetDescription(latestAnalysisData) + ' · '
             + (unassigned ? 'No portfolio save' : sameReport ? 'Waiting to save' : wftSyncState.pendingPortfolioPush ? 'Drive sync pending'
             : lastSyncedPortfolioSessionSignature && lastSyncedPortfolioSessionSignature === getCurrentPortfolioSessionSignature() ? 'Saved' : 'Check save status')
         : '';
     if (!latestAnalysisData) document.getElementById('analysisAnnouncement').textContent = '';
-    if (latestAnalysisData && pending && !sameReport) {
+    if (latestAnalysisData && pending && !sameReport && !recovery) {
         document.getElementById('resultAssessmentContext').textContent += ' · Save applies to ' + pending.studentName + ' only';
     }
     document.getElementById('resultActions').hidden = !(latestAnalysisData || getPendingPortfolioSync() || wftSyncState.pendingPortfolioPush);
@@ -6674,6 +6756,10 @@ async function requestWritingAnalysis() {
         var pending = getPendingPortfolioSync();
         var stored = assertPendingOwner(pending);
         var input = captureCurrentWritingContext();
+        if (pending && input.studentName && pendingNeedsRecovery(pending)) {
+            document.getElementById('reviewPendingButton').focus();
+            return;
+        }
         if (pending && input.studentName) {
             var choice = await wftConfirm('The report for ' + pending.studentName
                 + ' has not been saved. Save it first, or discard it if this analysis succeeds. Cancel keeps the report and your current writing.', {
@@ -6828,6 +6914,12 @@ try { initializeGradeLevelFeature(); } catch (e) { wftDebugWarn('Grade init:', e
 refreshScoreWeightingDescription();
 
 // Let the browser restore the scroll position for Back, then restore the keyboard path.
+document.getElementById('revisePractice').addEventListener('click', function() {
+    var editor = document.getElementById('studentWriting');
+    editor.focus();
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+});
+
 var reportJumpOrigin = null;
 var reportJumpLink = document.querySelector('#reportTools a[href="#resultActions"]');
 reportJumpLink.addEventListener('click', function(event) {
@@ -6836,9 +6928,14 @@ reportJumpLink.addEventListener('click', function(event) {
     }
 });
 window.addEventListener('hashchange', function(event) {
-    if (!reportJumpOrigin || new URL(event.oldURL).hash !== '#resultActions') return;
-    if (event.newURL === reportJumpOrigin && reportJumpLink.getClientRects().length) {
+    if (!reportJumpOrigin || !reportJumpLink.getClientRects().length) return;
+    if (event.newURL === reportJumpOrigin && new URL(event.oldURL).hash === '#resultActions') {
         reportJumpLink.focus({preventScroll:true});
+        return;
+    }
+    if (event.oldURL === reportJumpOrigin && new URL(event.newURL).hash === '#resultActions') {
+        document.getElementById('resultActions').focus({preventScroll:true});
+        return;
     }
     reportJumpOrigin = null;
 });
@@ -6898,6 +6995,7 @@ if (writingGenreSelect) {
     writingGenreSelect.addEventListener("change", function() {
         manualGenreOverrideValue = writingGenreSelect.value || "__auto__";
         updateGenreReviewBox();
+        refreshTeacherWorkflow();
     });
 }
 

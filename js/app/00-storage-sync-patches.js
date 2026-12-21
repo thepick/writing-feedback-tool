@@ -4507,6 +4507,7 @@ function saveWftStudentChange(change) {
     }
     // Publication/refresh errors after this point cannot roll back the committed class change.
     change.committed = true;
+    if (change.nextPending) pendingPortfolioSync = change.nextPending;
     if (rosterChanged) {
         students = change.students;
         try {
@@ -7599,6 +7600,10 @@ function saveCurrentSessionToPortfolio(analysisData) {
         }
         return;
     }
+    if (pendingNeedsRecovery(getPendingPortfolioSync())) throw new Error('Review the previous report first.');
+    if (wftWritingDraft && wftWritingDraft.owner === student && wftWritingDraft.generation !== writingOwnerGeneration(student)) {
+        throw new Error('Student changed in another tab. Reload the roster before saving.');
+    }
     var now = new Date();
     var savedCategoryScores = analysisData.categoryScores || {};
     var neatnessAssessed = !!(savedCategoryScores["Neatness"] != null);
@@ -7644,10 +7649,19 @@ function saveCurrentSessionToPortfolio(analysisData) {
     var previousPending = pendingPortfolioSync, previousPersistence = pendingPortfolioSyncPersistence;
     pendingPortfolioSync = {
         studentName: student,
+        ownerGeneration: writingOwnerGeneration(student),
         sessionData: sessionData,
         signature: getCurrentPortfolioSessionSignature(),
         replaceSource: input.reassessmentSource ? cloneWftJson(input.reassessmentSource) : null
     };
+    function finishReassessment() {
+        if (!analysisData.inputContext.reassessmentSource) return;
+        // Only the pending report owns the replacement now. A stale reference
+        // in the text draft would count as a competing version during rename.
+        activePortfolioReassessmentSource = null;
+        analysisData.inputContext.reassessmentSource = null;
+        wftSaveWritingDraft();
+    }
     var draftPersisted;
     try {
         draftPersisted = persistPendingPortfolioSync();
@@ -7662,12 +7676,10 @@ function saveCurrentSessionToPortfolio(analysisData) {
             throw error;
         }
         // First report remains in memory and can be synced without a reload.
-        activePortfolioReassessmentSource = null;
-        analysisData.inputContext.reassessmentSource = null;
+        finishReassessment();
         throw error;
     }
-    activePortfolioReassessmentSource = null;
-    analysisData.inputContext.reassessmentSource = null;
+    finishReassessment();
     updateSyncPortfolioButtonState();
     setDriveSyncStatus(draftPersisted ? 'syncing' : 'warning', draftPersisted
         ? 'Ready to sync to portfolio' : 'Photos are only in this tab. Sync before closing or reloading.');
@@ -7740,6 +7752,7 @@ function pendingPortfolioSessionHasUploadableImages(pending) {
 }
 
 function getPendingPortfolioOwnerSignature(pending) {
+    if (pendingNeedsRecovery(pending)) throw new Error('Review the previous student’s report before saving.');
     var owner = cloneWftJson(pending);
     if (owner && owner.sessionData) delete owner.sessionData.images;
     if (owner && owner.studentName) {
@@ -7817,7 +7830,7 @@ function manualSaveToDrive() {
                 if (isAnalyzing || manualSyncInProgress || getPendingPortfolioSync() !== pendingBeforeCommit
                     || getPendingPortfolioOwnerSignature(pendingBeforeCommit) !== pendingOwnerSignature) throw new Error('Report changed');
             } catch (error) {
-                setDriveSyncStatus('error', 'Review the current report and press Save again.');
+                setDriveSyncStatus('error', 'Report changed during sign-in. Review the pending report before continuing.');
                 return;
             }
             manualSaveToDrive();
@@ -8150,6 +8163,8 @@ function assertPendingOwner(pending) {
     if (!raw && (!pending || pendingPortfolioSyncPersistence === 'memory')) return raw;
     var stored = raw && JSON.parse(raw);
     if (!pending || !stored || !stored.sessionData || stored.studentName !== pending.studentName
+        || stored.ownerGeneration !== pending.ownerGeneration || stored.detached !== pending.detached
+        || stored.ownerConfirmedAt !== pending.ownerConfirmedAt
         || stored.sessionData.id !== pending.sessionData.id || stored.signature !== pending.signature) {
         throw new Error('Pending report changed in another tab. Review that report before saving.');
     }
@@ -8211,11 +8226,16 @@ function updateSyncPortfolioButtonState() {
     var activeStudent = getActivePortfolioStudentName();
     var currentSignature = getCurrentPortfolioSessionSignature();
     var ids = ['syncPortfolioBtnTop', 'syncPortfolioBtnBottom'];
+    var needsRecovery = pendingNeedsRecovery(pending);
     for (var i = 0; i < ids.length; i++) {
         var btn = document.getElementById(ids[i]);
         if (!btn) continue;
         var label = btn.querySelector('.sync-label');
-        if (isAnalyzing && !manualSyncInProgress) {
+        if (needsRecovery) {
+            btn.disabled = true;
+            btn.classList.remove('btn-ready', 'is-syncing', 'synced-done');
+            if (label) label.textContent = 'Review previous report first';
+        } else if (isAnalyzing && !manualSyncInProgress) {
             btn.disabled = true;
         } else if ((pending || wftSyncState.pendingPortfolioPush) && !manualSyncInProgress) {
             btn.classList.remove('synced-done', 'is-syncing');
@@ -8289,6 +8309,7 @@ function commitPendingPortfolioSync(expectedPending) {
     var pending = getPendingPortfolioSync();
     if (arguments.length && pending !== expectedPending) return false;
     if (!pending || !pending.studentName || !pending.sessionData) return false;
+    if (typeof pendingNeedsRecovery === 'function' && pendingNeedsRecovery(pending)) return false;
     var previous;
     try {
         if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();

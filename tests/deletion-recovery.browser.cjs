@@ -31,6 +31,8 @@ const prepareRecoveryScenario = scenario => {
                 });
                 pendingPortfolioSync = { studentName: 'Bob', sessionData: { id: 'new', originalText: 'Pending writing' }, signature: 'pending' };
                 persistPendingPortfolioSync();
+                // A class reset now includes Bob's pending report in the rollback.
+                if (scenario === 'marker-restore') recoveryOriginal[PENDING_PORTFOLIO_SYNC_KEY] = localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY);
                 wftSyncState.pendingPortfolioPush = true;
                 wftSyncState.pendingSettingsPush = true;
                 wftSyncState.pendingDeletionsPush = true;

@@ -38,7 +38,8 @@ async function evaluateAnalysisIdentity(scenario) {
     };
     const changeStudent = name => { select.value = name; select.dispatchEvent(new Event('change')); };
     const state = () => ({ writing: writing.value, corrected: latestAnalysisData && latestAnalysisData.correctedStory,
-        pending: getPendingPortfolioSync(), retained: JSON.stringify(getPendingPortfolioSync()) === retained,
+        pending: getPendingPortfolioSync(), retained: JSON.stringify(getPendingPortfolioSync()) ===
+            (scenario === 'reset' ? JSON.stringify({...JSON.parse(retained), detached:true}) : retained),
         analyzing: isAnalyzing, alerts });
     let calls = 0;
     callOpenRouter = async () => responses[calls++];
@@ -106,7 +107,8 @@ async function evaluateAnalysisIdentity(scenario) {
         requestStopAnalysis();
         const stopped = analysisAbortController.signal.aborted;
         old.release(); await older;
-        const resetKept = students.length === 0 && selectedStudent === '';
+        const resetKept = students.length === 0 && selectedStudent === '' && getPendingPortfolioSync().detached === true;
+        await resolvePreviousReport(false); // A teacher must release the previous class's report first.
         students = ['Bob']; selectedStudent = 'Bob'; populateStudentDropdown(); select.value = 'Bob';
         writing.value = text;
         const newer = gate(); calls = 0;

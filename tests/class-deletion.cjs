@@ -61,15 +61,17 @@ function assertSuccessfulDeletion(action, success) {
     if (action === 'removeStudent') {
         assert.deepEqual(Object.keys(JSON.parse(success.stored)), ['Bob', 'Archived']);
         assert.deepEqual(Array.from(success.app.students), ['Bob']);
-        assert.deepEqual(success.markers, [['student', 'Alice']]);
+        assert.deepEqual(success.markers, [['student', 'Alice'], ['session', 'Alice', 'a']]);
     } else {
         assert.deepEqual(JSON.parse(success.stored), {});
         assert.deepEqual(Array.from(success.app.students), []);
         assert.ok(success.markers.some(marker => marker[1] === 'Bob'));
     }
-    if (action === 'resetCurrentClassData') {
+    if (action !== 'removeStudent') {
         assert.ok(success.markers.some(marker => marker[0] === 'student' && marker[1] === 'Archived'));
         assert.deepEqual(success.markers.filter(marker => marker[0] === 'session'), [['session', 'Alice', 'a'], ['session', 'Bob', 'b'], ['session', 'Archived', 'c']]);
+    }
+    if (action === 'resetCurrentClassData') {
         assert.deepEqual(success.events.slice(-5), ['settings-dirty', 'portfolio-dirty', 'deletions-dirty', 'flush', 'status']);
     }
     if (action === 'clearAllStudents') {
