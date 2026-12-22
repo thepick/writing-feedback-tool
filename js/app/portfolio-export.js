@@ -447,9 +447,9 @@ function buildStudentSessionsCsv(studentName, studentData) {
             getSessionTitle(session),
             countWords(getSessionOriginalText(session)),
             isPracticeNotebook(session) ? '' : countWords(getSessionCorrectedText(session)),
-            getNestedValue(session, ["feedback", "strength"]),
-            getNestedValue(session, ["feedback", "nextTime"]),
-            getNestedValue(session, ["feedback", "growGoal"]),
+            getNestedValue(session, ["feedbackSummary", "strength"]) || getNestedValue(session, ["feedback", "strength"]),
+            getNestedValue(session, ["feedbackSummary", "nextTime"]) || getNestedValue(session, ["feedback", "nextTime"]),
+            getNestedValue(session, ["feedbackSummary", "growGoal"]) || getNestedValue(session, ["feedback", "growGoal"]),
             JSON.stringify(session.categoryScores || session.scores || {})
         ]);
     }
@@ -701,7 +701,19 @@ function addStudentExportFiles(folder, studentName, studentData, schoolYear, opt
     folder.file("Portfolio.html", richPortfolioHtml);
     folder.file(safeStudentName + " - Portfolio.html", richPortfolioHtml);
     folder.file(safeStudentName + " - Portfolio Summary.html", buildStudentSummaryHtml(studentName, studentData, schoolYear));
-    folder.file(safeStudentName + " - All Writing.json", JSON.stringify(studentData || { sessions: [] }, null, 2));
+    var copy = cloneWftJson(studentData || { sessions: [] });
+    (copy.sessions || []).forEach(function(session) {
+        // Generated Drive filenames can contain the student's former name.
+        [session.images, session.photos].forEach(function(images) {
+            if (Array.isArray(images)) images.forEach(function(image) {
+                if (image) delete image.driveName;
+            });
+        });
+        if (session.notebookPrintHtml) {
+            session.notebookPrintHtml = refreshNotebookPage2Guide(session.notebookPrintHtml, studentName, session);
+        }
+    });
+    folder.file(safeStudentName + " - All Writing.json", JSON.stringify(copy, null, 2));
     folder.file(safeStudentName + " - Writing Sessions.csv", buildStudentSessionsCsv(studentName, studentData));
     folder.file(safeStudentName + " - Corrected Writing.txt", buildCorrectedWritingText(studentName, studentData));
     return addAvailableImagesToStudentFolder(folder, studentName, studentData, options || {});
@@ -752,7 +764,7 @@ async function createSchoolYearArchiveZip(schoolYear, options) {
             var i;
 
             root.file("archive-info.json", JSON.stringify(archiveInfo, null, 2));
-            root.file("Complete Portfolio.json", JSON.stringify(portfolio, null, 2));
+            root.folder("Private Backup").file("Complete Portfolio.json", JSON.stringify(portfolio, null, 2));
             root.file("Class Summary.html", buildClassSummaryHtml(portfolio, schoolYear));
             root.file("Class Summary.csv", buildClassSummaryCsv(portfolio, schoolYear));
 
@@ -796,6 +808,7 @@ async function createSingleStudentArchiveZip(studentName, options) {
     return new Promise(function(resolve, reject) {
         try {
             var portfolio = getActivePortfolioForExport();
+            if (options && options.verify && !options.verify()) throw new Error('The portfolio changed. Select the student again before exporting.');
             var studentData = portfolio[studentName];
             var zip = new JSZip();
             var safeStudentName = sanitizeFileName(studentName);
@@ -1076,11 +1089,28 @@ function exportSelectedStudentPortfolio() {
         return;
     }
 
-    return createSingleStudentArchiveZip(studentName, { includeImages: includeImages })
+    var view = renderStudentPortfolio.view;
+    function stillCurrent() {
+        if (!view || !view.hasSessions) return false;
+        if (view.name !== studentName || select.value !== studentName ||
+            view.generation !== writingOwnerGeneration(studentName)) return false;
+        var current = localStorage.getItem('wft_portfolio');
+        return sameStoredStudent(studentName, view.raw, current);
+    }
+    function stopStaleExport() {
+        alert('This portfolio changed. No file was downloaded. Select the student again and review the writing before exporting.');
+        select.value = '';
+        refreshPortfolioDropdown();
+        renderStudentPortfolio();
+    }
+    try { if (!stillCurrent()) return stopStaleExport(); }
+    catch (e) { return stopStaleExport(); }
+    return createSingleStudentArchiveZip(studentName, { includeImages: includeImages, verify: stillCurrent })
         .then(function(result) {
             if (!result.blob || result.blob.size < 500) {
                 throw new Error("Student export appears to be empty or invalid.");
             }
+            if (!stillCurrent()) return stopStaleExport();
             downloadBlob(result.blob, result.fileName);
             setWftArchiveStatus("Student export complete: " + studentName + ". Open the downloaded zip, then open " + (result.portfolioFileName || (studentName + " - Portfolio.html")) + ".");
         })

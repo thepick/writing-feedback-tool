@@ -33,7 +33,7 @@ function setup({ files = [{ id: 'canonical' }], pending = true, findGate, downlo
         noteDuplicateWftFiles() {}, chooseCanonicalWftFile: entries => entries[0], setCachedWftDriveFileId() {},
         downloadWftJsonFilePromise: id => downloadGate ? downloadGate.wait() : Promise.resolve(clone(duplicates[id] || cloudPortfolio)),
         uploadWftJsonFilePromise: (name, data) => { uploads.push(clone(data)); return uploadGate ? uploadGate.wait() : Promise.resolve('uploaded'); },
-        localStorage: { getItem() { return JSON.stringify(local); }, setItem(key, value) { assert.equal(key, 'wft_portfolio'); if (failSave) throw new Error('Storage full'); local = JSON.parse(value); writes.push(clone(local)); } },
+        localStorage: { getItem(key) { return key === 'wft_portfolio' ? JSON.stringify(local) : null; }, setItem(key, value) { assert.equal(key, 'wft_portfolio'); if (failSave) throw new Error('Storage full'); local = JSON.parse(value); writes.push(clone(local)); } },
         renderStudentPortfolio() {}, refreshPortfolioDropdown() {}, wftSyncLog() {}, wftDebugWarn() {}
     });
     return { app, state, writes, uploads, get local() { return local; }, recover() { failSave = false; }, edit() { local = portfolio('old', 'new'); state.localPortfolioCounter++; state.pendingPortfolioPush = true; } };

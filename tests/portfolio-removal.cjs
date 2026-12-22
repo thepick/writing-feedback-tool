@@ -28,7 +28,8 @@ function setup(sessions, options = {}) {
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
         localStorage: { getItem: () => null }, WFT_DELETIONS_STORAGE_KEY: 'wft_deletions', wftSuppressDirtyMarks: true,
         syncSavedPortfolioData() {},
-        document: { getElementById: () => ({ value: 'Alice' }) },
+        isPracticeNotebook: () => false,
+        document: { getElementById: id => id === 'portfolioStudentSelect' ? { value: 'Alice' } : null },
         renderStudentPortfolio: () => { if (options.failRender) throw new Error('Display failed'); events.push('render'); },
         wftConfirm: async () => options.confirm !== false,
         alert: message => alerts.push(message), wftDebugError() {}

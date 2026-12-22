@@ -172,7 +172,11 @@ async function seed(page) {
             assert.match(await page.evaluate(() => { JSZip.prototype.generateAsync = () => Promise.reject(Error('Synthetic compression refusal')); return createSingleStudentArchiveZip('Alice', {}).then(() => '', error => error.message); }), /compression refusal/);
         });
         await check('public student export preserves saved writing on library failure and can retry', async ({ page, requests, release }) => {
-            await page.evaluate(() => { window.publicExport = exportSelectedStudentPortfolio(); });
+            await page.evaluate(() => {
+                // Exercise the public export with an actual selected, rendered portfolio.
+                renderStudentPortfolio();
+                window.publicExport = exportSelectedStudentPortfolio();
+            });
             await release('zip', null); await page.evaluate(() => publicExport);
             assert.match(await page.locator('#archiveStatus').innerText(), /export failed/i);
             assert.equal(await page.evaluate(() => protectedPortfolio === localStorage.getItem('wft_portfolio')), true);
@@ -181,7 +185,7 @@ async function seed(page) {
             await release('zip'); await page.evaluate(() => publicExport);
             assert.match(await page.locator('#archiveStatus').innerText(), /export complete/i);
             const download = await page.evaluate(() => downloadedArchive); assert(download.size > 500); assert.equal(download.name, 'Alice - Writing Portfolio.zip');
-            assert.equal(await page.evaluate(() => protectedPortfolio === localStorage.getItem('wft_portfolio')), true); assert.deepEqual(requests, ['zip', 'zip']);
+            assert.equal(await page.evaluate(() => protectedPortfolio === localStorage.getItem('wft_portfolio')), true); assert.deepEqual(requests, ['chart', 'zip', 'zip']);
         });
         await check('year archive keeps owner guards while ZIP library loads', async ({ page, requests, release }) => {
             await page.evaluate(() => {

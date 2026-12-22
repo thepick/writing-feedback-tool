@@ -47,5 +47,6 @@
   "tests/teacher-followup.browser.cjs",
   "tests/teacher-integrity.browser.cjs",
   "tests/teacher-records.browser.cjs",
+  "tests/teacher-reliability.browser.cjs",
   "tests/teacher-workflow.browser.cjs"
 ]

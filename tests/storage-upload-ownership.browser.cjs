@@ -35,6 +35,8 @@ function initializeOwnershipState(){
  localStorage.setItem('wft_settings','{}');localStorage.setItem('wft_students','["Synthetic"]');localStorage.setItem('wft_deletions','{"records":[]}');
  localStorage.setItem('wft_portfolio',JSON.stringify({Synthetic:{sessions:[{id:'original',createdAt:'2026-10-12T00:00:00Z',originalText:'Original synthetic writing',images:[]}]}}));
  students=['Synthetic'];pendingPortfolioSync=null;
+ // Both synthetic tokens reconnect to the same user returned by /userinfo.
+ googleUser=wftSyncState.googleUser={id:'synthetic-account',name:'Synthetic'};
  driveAccessToken=wftSyncState.accessToken='synthetic-token-A';wftSyncState.signedIn=true;wftSyncState.tokenExpiresAt=Date.now()+600000;
  driveFolderId=wftSyncState.folderId='root-folder';clearWftSyncBlockState();
  wftSyncState.pendingSettingsPush=wftSyncState.pendingDeletionsPush=false;markWftPortfolioDirty('ownership-check');

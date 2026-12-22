@@ -101,7 +101,7 @@ function pass(name) {
             scheduleWftCloudSync = () => {};
             let uploaded, downloads = 0;
             findWftFilesByNamePromise = async () => [{id:'file',name:WFT_PORTFOLIO_FILENAME,modifiedTime:'2026-12-20T00:00:00Z'}];
-            downloadWftJsonFilePromise = async () => { downloads++; return old; };
+            downloadWftJsonFilePromise = async () => { downloads++; return uploaded || old; };
             uploadWftJsonFilePromise = async (n,v) => { uploaded = v; return 'file'; };
             await syncWftPortfolioIfNeeded('manual');
             const summary = m => m && Object.fromEntries(Object.entries(m).filter(([k,v])=>v.sessions?.length)

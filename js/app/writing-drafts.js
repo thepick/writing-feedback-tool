@@ -321,7 +321,18 @@ function writingOwnerGeneration(name) {
     return draft ? draft.generation : '';
 }
 
-function pendingRecoveryReason(pending) {
+// A display hint only. Saving and confirming always read the current record.
+var wftSourcePresence = null;
+if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('storage', function(event) {
+        if (event.key && event.key !== 'wft_portfolio') return;
+        wftSourcePresence = null;
+        var pending = getPendingPortfolioSync();
+        if (pending && pending.replaceSource) updateSyncPortfolioButtonState();
+    });
+}
+
+function pendingRecoveryReason(pending, forDisplay) {
     if (!pending) return '';
     if (pending.detached) return 'owner';
     try {
@@ -338,8 +349,11 @@ function pendingRecoveryReason(pending) {
         if (source) {
             var owner = source.sourceStudentName || source.studentName;
             var id = source.sourceSessionId || source.sessionId;
-            var record = getLocalPortfolioSnapshot()[owner];
-            if (!record || findPortfolioSessionIndex(record.sessions, id) < 0) return 'source';
+            if (!forDisplay || !wftSourcePresence || wftSourcePresence.owner !== owner || wftSourcePresence.id !== id) {
+                var record = getLocalPortfolioSnapshot()[owner];
+                wftSourcePresence = { owner: owner, id: id, exists: !!record && findPortfolioSessionIndex(record.sessions, id) >= 0 };
+            }
+            if (!wftSourcePresence.exists) return 'source';
         }
         return '';
     } catch (e) { return 'unreadable'; }

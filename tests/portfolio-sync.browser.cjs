@@ -15,7 +15,7 @@ function serveLocalApp(route) {
 function assertDelayedSave(result) {
     assert.equal(result.newSaveWasPresent, true);
     assert.equal(result.completed, true);
-    assert.equal(result.downloads, 2, 'The actual sync orchestrator must run a follow-up with the latest local snapshot');
+    assert.equal(result.downloads, 3, 'Initial download, queued follow-up with the latest snapshot, and verification of the uploaded file');
     assert.equal(result.uploads.length, 1, 'The stale first run must not upload its snapshot');
     // Pending local work is not a deletion marker for writing saved on another device.
     assert.deepEqual(result.local.Alice.sessions.map(s => s.id).sort(), ['new', 'old', 'remote']);

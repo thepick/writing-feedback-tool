@@ -218,6 +218,8 @@ async function exercise(page, scenario) {
                 delete actual.fallback; delete expected.fallback;
             }
             if (scenario === 'missing-one-canvas') { expected.created = []; expected.registry = []; }
+            // The baseline has no view snapshot. Export now requires a rendered entry.
+            if (scenario !== 'missing-select' && scenario !== 'missing-content') expected.exportDisabled = !actual.cards.length;
             assert.deepEqual(actual, expected, scenario + ': changed renderer behavior');
             assert.equal(actual.unchangedStorage, true, scenario + ': render wrote storage');
             assert.equal(actual.injected, false, scenario + ': imported markup executed');

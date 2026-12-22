@@ -72,7 +72,17 @@ function renderStudentList() {
     var count = document.getElementById('studentCount');
     if (!list || !count) return;
     list.innerHTML = '';
+    // Remember which incarnation of each student the teacher actually saw.
+    renderStudentList.owners = new Map();
+    var raw;
+    try { raw = localStorage.getItem('wft_portfolio'); }
+    catch (e) { raw = undefined; }
+    if (!renderStudentList.versions || renderStudentList.versions.raw !== raw) {
+        renderStudentList.versions = { raw: raw };
+    }
     students.forEach(function(name) {
+        try { renderStudentList.owners.set(name, writingOwnerGeneration(name)); }
+        catch (e) { renderStudentList.owners.set(name, null); }
         var li = document.createElement('li');
         li.className = 'student-item';
         li.innerHTML = '<button type="button" class="student-name-btn">' + escapeHtml(name) + '</button><button type="button" class="btn-delete">Delete</button>';
@@ -173,16 +183,27 @@ function addStudent(copyName) {
     return name;
 }
 
+function rosterRecordChanged(name, versions) {
+    try {
+        return !sameStoredStudent(name, versions.raw, localStorage.getItem('wft_portfolio'));
+    } catch (e) { return true; }
+}
+
 async function removeStudent(name) {
     if (!name) return;
     var ownerBefore = writingOwnerGeneration(name);
+    var reviewedVersions = renderStudentList.versions;
+    if (renderStudentList.owners && (renderStudentList.owners.get(name) !== ownerBefore || rosterRecordChanged(name, reviewedVersions))) {
+        alert('This student changed in another tab. Reload and review the roster before continuing.');
+        return;
+    }
     if (!(await wftConfirm("Delete “" + name + "” from the current class and portfolio? This student will not be restored from backups. A pending report will stay separate for review.", {
         title: "Delete Student",
         confirmText: "Delete Student",
         danger: true
     }))) return;
 
-    if (ownerBefore !== writingOwnerGeneration(name)) {
+    if (ownerBefore !== writingOwnerGeneration(name) || (reviewedVersions && rosterRecordChanged(name, reviewedVersions))) {
         alert('The roster changed in another tab. Reload and review the student before deleting.');
         return;
     }
@@ -385,6 +406,11 @@ async function renameStudent(oldName) {
     }
 
     var ownerBefore = writingOwnerGeneration(oldName);
+    var reviewedVersions = renderStudentList.versions;
+    if (renderStudentList.owners && (renderStudentList.owners.get(oldName) !== ownerBefore || rosterRecordChanged(oldName, reviewedVersions))) {
+        alert('This student changed in another tab. Reload and review the roster before continuing.');
+        return;
+    }
     var inputValue = await wftTextInput("Enter the corrected student name.", {
         title: "Rename Student",
         label: "New student name",
@@ -420,7 +446,7 @@ async function renameStudent(oldName) {
         return;
     }
 
-    if (ownerBefore !== writingOwnerGeneration(oldName)) {
+    if (ownerBefore !== writingOwnerGeneration(oldName) || (reviewedVersions && rosterRecordChanged(oldName, reviewedVersions))) {
         alert('The roster changed in another tab. Reload and review the student before renaming.');
         return;
     }
@@ -6069,7 +6095,14 @@ async function resolvePreviousReport(restore) {
             });
             if (raw) localStorage.setItem(PENDING_PORTFOLIO_SYNC_KEY, writes[PENDING_PORTFOLIO_SYNC_KEY]);
             pendingPortfolioSync = change.nextPending;
-        } else clearPendingPortfolioSync();
+        } else {
+            clearPendingPortfolioSync();
+            // Discard the save candidate too, without touching the editable draft
+            // or an unrelated report that the teacher is currently viewing.
+            if (latestAnalysisData && latestAnalysisData.portfolioSessionId === pending.sessionData.id) {
+                clearDisplayedAnalysis();
+            }
+        }
         updateSyncPortfolioButtonState();
         document.getElementById(restore ? 'syncPortfolioBtnBottom' : 'studentWriting').focus();
     } catch (e) { reportAnalysisIssue(PENDING_CHANGED_NOTICE); }
@@ -6254,7 +6287,7 @@ function refreshTeacherWorkflow(checkedRecovery) {
     }
     document.getElementById('setupStudentAction').hidden = students.length > 0;
     document.getElementById('reportEmptyState').hidden = !!latestAnalysisData || !!pending;
-    var recovery = typeof checkedRecovery === 'string' ? checkedRecovery : pendingRecoveryReason(pending);
+    var recovery = typeof checkedRecovery === 'string' ? checkedRecovery : pendingRecoveryReason(pending, true);
     var sameReport = !!(pending && !recovery && latestAnalysisData && resultOwner === pending.studentName
         && pending.signature && pending.signature === getCurrentPortfolioSessionSignature());
     document.getElementById('pendingReview').hidden = !pending || sameReport;
@@ -6295,11 +6328,23 @@ function refreshTeacherWorkflow(checkedRecovery) {
     if (latestAnalysisData && pending && !sameReport && !recovery) {
         document.getElementById('resultAssessmentContext').textContent += ' · Save applies to ' + pending.studentName + ' only';
     }
-    document.getElementById('resultActions').hidden = !(latestAnalysisData || getPendingPortfolioSync() || wftSyncState.pendingPortfolioPush);
+    document.getElementById('resultActions').hidden = !(latestAnalysisData || getPendingPortfolioSync() || wftSyncState.pendingPortfolioPush || wftSyncState.portfolioNeedsApproval);
     document.getElementById('printNotebookBtnBottom').disabled = !latestAnalysisData;
     document.getElementById('nextStudentBtn').hidden = !(latestAnalysisData && !getPendingPortfolioSync()
         && !wftSyncState.pendingPortfolioPush && lastSyncedPortfolioSessionSignature === getCurrentPortfolioSessionSignature()
         && students.indexOf(selectedStudent) >= 0 && students.indexOf(selectedStudent) < students.length - 1);
+}
+
+function clearDisplayedAnalysis() {
+    latestAnalysisData = null;
+    if (!isFinishingAnalysis) clearAnalysisDiagnostics(document.getElementById('analysisError').textContent === PENDING_CHANGED_NOTICE);
+    correctedHtmlForDiff = "";
+    originalTextForDiff = "";
+    updateScoreDisplay(null);
+    document.getElementById("correctedStory").textContent = "No corrected story yet.";
+    document.getElementById("detailedAssessment").textContent = "Analyze the current writing for feedback.";
+    document.getElementById("growGoalBox").textContent = "No grow goal yet.";
+    renderTeacherAuditView(null);
 }
 
 function syncUiState() {
@@ -6310,15 +6355,7 @@ function syncUiState() {
     if (!ta || !btn) return;
     if (failedWritingInput && !isCurrentWritingContext(failedWritingInput)) dismissObsoleteAnalysisIssue();
     if (latestAnalysisData && !isCurrentWritingContext(latestAnalysisData.inputContext)) {
-        latestAnalysisData = null;
-        if (!isFinishingAnalysis) clearAnalysisDiagnostics(document.getElementById('analysisError').textContent === PENDING_CHANGED_NOTICE);
-        correctedHtmlForDiff = "";
-        originalTextForDiff = "";
-        updateScoreDisplay(null);
-        document.getElementById("correctedStory").textContent = "No corrected story yet.";
-        document.getElementById("detailedAssessment").textContent = "Analyze the current writing for feedback.";
-        document.getElementById("growGoalBox").textContent = "No grow goal yet.";
-        renderTeacherAuditView(null);
+        clearDisplayedAnalysis();
     }
     var hasText = ta.value.trim().length > 0;
     btn.disabled = isAnalyzing || !hasText;
@@ -7100,6 +7137,7 @@ window.addEventListener("load", function() {
     restoreWftOAuthDraftAfterRedirect();
     syncOcrPanelTitle();
     pendingPortfolioSync = loadPendingPortfolioSyncFromStorage();
+    if (localStorage.getItem('wft_portfolio_upload')) wftSyncState.pendingPortfolioPush = true;
     syncUiState();
     updateSyncPortfolioButtonState();
     restoreActiveTab();

@@ -138,6 +138,9 @@ async function runDriveScenario(browser, scenario, cases) {
     const context = await browser.newContext({ acceptDownloads: true }), page = await context.newPage();
     const errors = [], logs = [], requests = [], alerts = [], downloads = [], checks = [];
     let failing = true, changed = false;
+    let portfolio = scenario.startsWith('poll-') || scenario === 'broadcast' ? { Synthetic: { sessions: [{
+        id: 'saved', createdAt: '2026-10-01T00:00:00Z', originalText: 'Saved exact writing', images: []
+    }] } } : null;
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => logs.push(m.text()));
     page.on('dialog', async d => { alerts.push(d.message()); await d.accept(); });
@@ -174,10 +177,17 @@ async function runDriveScenario(browser, scenario, cases) {
                 }
                 if (failing && ['manual-empty', 'backup-empty'].includes(scenario)) return reply({});
                 if (failing && scenario === 'split-stale' && (req.postData() || '').includes('stale-students')) return reply({}, 404);
+                const multipart = req.postData() || '';
+                if (multipart.includes('wft-portfolio.json') || url.pathname.endsWith('/portfolio-file')) {
+                    const part = multipart.split('\r\n\r\n').at(-1).split('\r\n--')[0];
+                    portfolio = JSON.parse(part);
+                    return reply({ id: 'portfolio-file' });
+                }
                 return reply({ id: 'saved-file' });
             }
 
             function replyToMedia() {
+                if (url.pathname.endsWith('/portfolio-file')) return reply(portfolio);
                 if (scenario === 'legacy-read-error' || scenario === 'index-error') return reply({ error: { message: 'Synthetic permission refusal' } }, 403);
                 if (scenario === 'index-malformed') return reply('{broken');
                 if (scenario === 'index-shape') return reply({ format: 'portfolio-index-v1' });
@@ -185,6 +195,7 @@ async function runDriveScenario(browser, scenario, cases) {
             }
 
             function replyToQuery() {
+                if (portfolio && query.includes("name='wft-portfolio.json'")) return reply({files:[{ id: 'portfolio-file' }]});
                 if (query.includes("name='WritingFeedbackTool'")) return reply({ files: [{ id: 'root-folder' }] });
                 if (query.includes("name='students'")) return reply({ files: [] });
                 if (query.includes("name='portfolio-index.json'") || (scenario === 'legacy-read-error' && query.includes("name='wft-portfolio.json'"))) return reply({ files: [{ id: 'index-file' }] });

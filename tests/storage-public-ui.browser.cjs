@@ -70,8 +70,20 @@ async function runStorageScenario(browser,scenario,cases){
    check('Retained Zen API enters and exits with writing unchanged',zen.entered&&zen.exited&&zen.writingKept);
    const diagnostics=await page.evaluate(()=>{markWftPortfolioDirty('native-diagnostics-check');return window.WFT_SYNC_DIAGNOSTICS();});
    check('Public diagnostics truthfully expose dirty state without token bytes',diagnostics.pendingPortfolioPush===true&&!JSON.stringify(diagnostics).includes('synthetic-token'));
-   await page.locator('#studentWriting').fill('Original <writing> & exact\nSecond line.');
+   // Diff controls belong to scored reports. A short practice never has corrections.
+   await page.locator('#studentWriting').fill('Original <writing> & exact\nSecond line. ' + 'We saw a fox running across the field. '.repeat(24));
+        await page.evaluate(() => {
+            let calls = 0;
+            callOpenRouter = async () => {
+                if (++calls===1) return '# Corrected Story\n'+studentWriting.value;
+                if (calls===2) return '**Quick Rubric:**\n'+CATEGORY_KEYS.map(k=>'- '+k+': 8/10 - Add one detail.').join('\n');
+                return ['Clear Ideas & Details','Grammar','Word Choice','Organization','Flow','Spelling & Punctuation']
+                    .map((k,i)=>'**'+(i+1)+'. '+k+':** 8/10\n- Teacher Comment: A forest adventure.\n- Growth Tip: Add a detail.').join('\n')
+                    + '\n## Grow Goal Selection\n**Your Writing Strength:** Grammar - Your sentences use the past tense consistently.\n**Your Grow Goal:** Connect related ideas.\n**Try This Next Time:** Add a time word.\n**Keep Writing!** Your forest details help me picture the owls.\n**Writing Title:** Owls in the Forest';
+            };
+        });
    await page.locator('#analyzeBtn').click();
+   await page.waitForFunction(()=>!isAnalyzing && latestAnalysisData);
    await page.evaluate(()=>{document.getElementById('correctedStory').innerHTML='<p>Corrected exact writing.</p>';});
    await page.locator('#diffControls').waitFor({state:'visible'});
    await page.locator('#diffBtnOriginal').click();check('Original diff uses escaped exact text and active button',await page.locator('#correctedStory').textContent().then(t=>t.includes('Original <writing> & exact'))&&await page.locator('#diffBtnOriginal').evaluate(el=>el.classList.contains('active')));

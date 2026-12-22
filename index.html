@@ -3306,6 +3306,10 @@
     .session-practice pre { white-space:pre-wrap; font:inherit; margin:8px 0; }
     #writerName { display:block; margin:6px 0; overflow-wrap:anywhere; }
     .session-card-title, .session-date { display:block; overflow-wrap:anywhere; }
+    .practice-excerpt { display:block; margin-top:4px; overflow-wrap:anywhere; }
+    .portfolio-session-details[open] .practice-excerpt { display:none; }
+    #portfolioActionNotice, #storageRecoveryReason, #portfolioSaveStatus { overflow-wrap:anywhere; }
+    #portfolioActionNotice:not(:empty) { margin-top: 10px; padding: 8px 10px; border-left: 3px solid var(--blue); }
     .session-next-goal { display:block; margin-top:8px; font-size:14px; color:var(--muted); line-height:1.5; }
     .wft-image-preview-button:hover { background:transparent; transform:none; box-shadow:none; }
     .wft-image-preview-button:focus-visible { outline:3px solid var(--primary-color); outline-offset:3px; }
@@ -3467,7 +3471,7 @@
 
         <div class="student-portfolio-section" id="dataManagementSection">
             <h3 style="display:flex;align-items:center;">Data Management</h3>
-            <p class="helper-text">Archive the current school year or reset the active class after you have saved what you need.</p>
+            <p class="helper-text">Keep the class ZIP private. The Private Backup folder can include earlier student names. To share one student’s work, use Export This Student in Portfolio.</p>
             <div class="roster-controls" style="margin-top: 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items:center;">
                 <button type="button" class="secondary-btn" onclick="archiveCurrentSchoolYear()">Archive Current School Year</button>
                 <button type="button" class="secondary-btn" onclick="resetCurrentClassData()">Reset Current Class</button>
@@ -3497,9 +3501,10 @@
                 </select>
             </div>
             <div class="roster-controls" style="margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; align-items:center;">
-                <button type="button" class="secondary-btn" id="exportSelectedStudentBtn" onclick="exportSelectedStudentPortfolio()" disabled="disabled">Export This Student</button>
-                <span class="helper-text" style="margin:0;">Select a student above, then export that student's portfolio.</span>
+                <button type="button" class="secondary-btn" id="exportSelectedStudentBtn" aria-describedby="portfolioExportHint" onclick="exportSelectedStudentPortfolio()" disabled="disabled">Export This Student</button>
+                <span id="portfolioExportHint" class="helper-text" style="margin:0;">Select a student with saved writing to export.</span>
             </div>
+            <div id="portfolioActionNotice" role="status" class="helper-text"></div>
             <div id="portfolioContent">
                 <div class="portfolio-empty">Select a student above to view their progress charts and session history.</div>
             </div>
@@ -3708,7 +3713,7 @@
                             </div>
                         </div>
                         <p id="portfolioSaveStatus" class="small-note" role="status" aria-live="polite">Drive: Not connected. Connect Drive to save a portfolio.</p>
-                        <button id="syncRecoveryAction" type="button" class="secondary-btn" onclick="openSettingsDrawer()" hidden>Review recovery options</button>
+                        <button id="syncRecoveryAction" type="button" class="secondary-btn" onclick="openSyncRecoveryOptions()" hidden>Review recovery options</button>
                     </div><!-- /results-panel -->
 
                     <!-- NOTEBOOK PRINT AREA -->
@@ -3913,6 +3918,7 @@
         <!-- Storage & Sync Health (Patch 13) -->
         <div class="settings-section" id="storageHealthSection" style="display:none;">
             <div class="settings-section-title">Storage &amp; Sync Health</div>
+            <p id="storageRecoveryReason" hidden></p>
             <div id="storageHealthContent" style="font-size:13px; line-height:1.6; color:var(--text-secondary);">
                 <p>Keep this tab open if saving fails. Download an Emergency Backup before changing or repairing browser storage.</p>
                 <button type="button" class="secondary-btn" onclick="downloadWftEmergencyBackup()">Download Emergency Backup</button>
@@ -3937,16 +3943,16 @@
 <script src="js/app/dialogs.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/storage-recovery.js?v=portfolio-20261221-4"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=portfolio-20261221-4"></script>
-<script src="js/app/portfolio-export.js?v=portfolio-20261221-4"></script>
+<script src="js/app/00-storage-sync-patches.js?v=portfolio-20261222-5"></script>
+<script src="js/app/portfolio-export.js?v=portfolio-20261222-5"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=portfolio-20261221-4"></script>
-<script src="js/app/10-main-app.js?v=portfolio-20261221-4"></script>
+<script src="js/app/writing-drafts.js?v=portfolio-20261222-5"></script>
+<script src="js/app/10-main-app.js?v=portfolio-20261222-5"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

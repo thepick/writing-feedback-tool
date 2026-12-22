@@ -37,6 +37,7 @@ async function runArchiveScenario({ kind, mode }) {
         activePortfolioReassessmentSource = { sourceStudentName: 'Synthetic', sourceSessionId: 'saved' };
     }
     populateStudentDropdown(); refreshPortfolioDropdown(); document.getElementById('portfolioStudentSelect').value = 'Synthetic';
+    renderStudentPortfolio();
     if (!wftSaveWritingDraft(true)) throw Error('Synthetic draft setup could not save');
     if (navigator.locks) await navigator.locks.request(wftWritingDraftKey('Synthetic'), function() {});
     document.getElementById('archiveIncludeImages').checked = false;

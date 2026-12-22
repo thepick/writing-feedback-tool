@@ -19,7 +19,7 @@ async function runStudentIdentityCases(run) {
                 // The shipped sync uses its real normalization, deletion filtering, merge and strict persistence.
                 savePortfolioData(local); const savedBefore = localStorage.getItem('wft_portfolio');
                 findWftFilesByNamePromise = () => Promise.resolve([{ id: 'canonical' }]);
-                downloadWftJsonFilePromise = () => Promise.resolve(cloud);
+                downloadWftJsonFilePromise = () => Promise.resolve(uploads.at(-1) || cloud);
                 const uploads = []; uploadWftJsonFilePromise = (filename, data) => { uploads.push(JSON.parse(JSON.stringify(data))); return Promise.resolve('canonical'); };
                 await syncWftPortfolioIfNeeded('synthetic-identity');
                 return { savedBefore: JSON.parse(savedBefore), portfolio: getLocalPortfolioSnapshot(), uploads,
@@ -284,7 +284,7 @@ async function runStudentIdentityCases(run) {
                 const entry = newer => ({ id: 'essay', createdAt: '2026-10-01', updatedAt: newer ? '2026-10-03' : '2026-10-01', originalText: newer ? 'Newer writing' : 'Older writing', images: [{ imageId: 'photo', driveFileId: newer ? 'new-file' : 'old-file', dataUrl: newer ? 'new-bytes' : 'old-bytes', name: newer ? 'new.png' : 'old.png', mimeType: newer ? 'image/png' : 'image/jpeg' }] });
                 localStorage.setItem('wft_portfolio', JSON.stringify({ Alice: { sessions: [entry(localNewer)] } })); markWftPortfolioDirty('synthetic-photo');
                 const cloud = { Alice: { sessions: [entry(!localNewer)] } }; const uploads = [];
-                findWftFilesByNamePromise = () => Promise.resolve([{ id: 'canonical' }]); downloadWftJsonFilePromise = () => Promise.resolve(cloud);
+                findWftFilesByNamePromise = () => Promise.resolve([{ id: 'canonical' }]); downloadWftJsonFilePromise = () => Promise.resolve(uploads.at(-1) || cloud);
                 uploadWftJsonFilePromise = (filename, data) => { uploads.push(JSON.parse(JSON.stringify(data))); return Promise.resolve('canonical'); };
                 await syncWftPortfolioIfNeeded('synthetic-photo');
                 return { session: getPortfolioData().Alice.sessions[0], uploads };

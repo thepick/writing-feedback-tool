@@ -24,6 +24,7 @@ function installArchiveFixtures() {
         document.getElementById('studentSelect').value = '';
         renderStudentList(); populateStudentDropdown(); wftLoadWritingDraft(name, false); refreshPortfolioDropdown();
         document.getElementById('portfolioStudentSelect').value = name;
+        renderStudentPortfolio();
         document.getElementById('archiveIncludeImages').checked = true;
         globalThis.archiveCalls = { alerts: [], uploads: 0, downloads: 0, photoDownloads: 0 };
         globalThis.archiveBlobs = [];
