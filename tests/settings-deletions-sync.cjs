@@ -43,7 +43,7 @@ function setup(stream, { files = [{ id: 'canonical' }], pending = true, uploadGa
             files = [{ id: 'canonical' }];
             return 'canonical';
         },
-        localStorage: {
+        wftLocal: {
             getItem: () => stored,
             setItem(name, value) {
                 assert.equal(name, key);

@@ -32,7 +32,7 @@ function setup(options = {}) {
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
         cloneWftJson: value => JSON.parse(JSON.stringify(value)),
         writingOwnerGeneration: () => '',
-        localStorage: { getItem: () => null, setItem: (key, value) => { writes.push([key, value]); if (key === 'wft_students') events.push('roster-save'); if (key === 'wft_settings') events.push(JSON.parse(value).recordEvent); } },
+        wftLocal: { getItem: () => null, setItem: (key, value) => { writes.push([key, value]); if (key === 'wft_students') events.push('roster-save'); if (key === 'wft_settings') events.push(JSON.parse(value).recordEvent); } },
         saveStudents: () => events.push('roster-save'),
         document: { getElementById: () => null }, renderStudentList() {}, populateStudentDropdown() {},
         refreshPortfolioDropdown() {}, renderStudentPortfolio() {}, updateExportSelectedStudentButton() {},

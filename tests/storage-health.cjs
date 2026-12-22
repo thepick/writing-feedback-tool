@@ -60,7 +60,7 @@ function context(source, globals) {
         const app = context(source, {
             ...flags, WFT_STORAGE_SCHEMA_VERSION: 2,
             isWftPortfolioStudentKey,
-            localStorage: { getItem(key) { if (key === 'wft_deletions') throw new Error('unavailable'); return Object.hasOwn(values, key) ? values[key] : null; } },
+            wftLocal: { getItem(key) { if (key === 'wft_deletions') throw new Error('unavailable'); return Object.hasOwn(values, key) ? values[key] : null; } },
             getPortfolioData: () => ({ Alice: { sessions: [{}, {}] }, Bob: {}, _meta: {}, updatedAt: 'date', __syncMeta: {}, syncMeta: {}, lastSyncedAt: 'date', lastSyncStatus: 'ok' })
         });
         const backup = JSON.parse(JSON.stringify(app.buildWftEmergencyBackupObject()));
@@ -70,13 +70,13 @@ function context(source, globals) {
         assert.equal(backup.schemaVersion, 2);
         assert.ok(!isNaN(Date.parse(backup.timestamp)));
         assert.deepEqual(backup.readErrors, ['wft_deletions']);
-        const originalGetItem = app.localStorage.getItem;
-        app.localStorage.getItem = key => Object.hasOwn(values, key) ? values[key] : null;
+        const originalGetItem = app.wftLocal.getItem;
+        app.wftLocal.getItem = key => Object.hasOwn(values, key) ? values[key] : null;
         const complete = JSON.parse(JSON.stringify(app.buildWftEmergencyBackupObject()));
         assert.equal(Object.hasOwn(complete, 'readErrors'), false, 'Complete backups omit the error list');
         assert.equal(Object.hasOwn(complete.contents, 'wft_deletions'), false, 'Missing keys stay absent');
         assert.deepEqual(Object.keys(complete.contents), ['wft_settings', 'wft_students', 'wft_portfolio', 'wft_selectedStudent', 'wft_google_user']);
-        app.localStorage.getItem = key => {
+        app.wftLocal.getItem = key => {
             if (key === 'wft_settings' || key === 'wft_students') throw new Error('unavailable');
             return originalGetItem(key);
         };
@@ -84,7 +84,7 @@ function context(source, globals) {
         assert.deepEqual(incomplete.readErrors, ['wft_settings', 'wft_students', 'wft_deletions'], 'Read failures retain backup-key order');
         assert.deepEqual([incomplete.contents.wft_settings, incomplete.contents.wft_students, incomplete.contents.wft_deletions], [null, null, null]);
         assert.equal(incomplete.contents.wft_selectedStudent, 'Alice', 'Unreadable keys do not discard other backup data');
-        app.localStorage.getItem = originalGetItem;
+        app.wftLocal.getItem = originalGetItem;
         app.getPortfolioData = () => { throw new Error('portfolio unavailable'); };
         const fallback = app.buildWftEmergencyBackupObject();
         assert.equal(fallback.studentNames.length, 0);

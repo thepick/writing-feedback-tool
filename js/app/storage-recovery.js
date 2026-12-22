@@ -1,3 +1,34 @@
+// The first class keeps its existing keys. Each additional Google account gets
+// a separate namespace. Freeze the selection for this document so pending
+// callbacks and pagehide saves can never target a newly selected class.
+var WFT_WORKSPACE_KEY = 'wft:workspace';
+var WFT_PRIMARY_OWNER = 'wft:primary-owner';
+var wftWorkspace = (function() {
+    try { return JSON.parse(sessionStorage.getItem(WFT_WORKSPACE_KEY)) || {}; }
+    catch (e) { return {}; }
+})();
+var wftWorkspaceId = wftWorkspace.id || '';
+function wftWorkspacePrefix(id) {
+    return id ? 'wft:account:' + encodeURIComponent(id) + ':' : '';
+}
+var wftStoragePrefix = wftWorkspacePrefix(wftWorkspaceId);
+
+function wftScopedStorage(area) {
+    function keys() {
+        return Object.keys(window[area]).filter(function(key) {
+            return wftStoragePrefix ? key.startsWith(wftStoragePrefix) : !key.startsWith('wft:');
+        }).map(function(key) { return key.slice(wftStoragePrefix.length); });
+    }
+    return {
+        keys: keys,
+        getItem: function(key) { return window[area].getItem(wftStoragePrefix + key); },
+        setItem: function(key, value) { window[area].setItem(wftStoragePrefix + key, value); },
+        removeItem: function(key) { window[area].removeItem(wftStoragePrefix + key); }
+    };
+}
+var wftLocal = wftScopedStorage('localStorage');
+var wftTab = wftScopedStorage('sessionStorage');
+
 // PATCH 0 — STORAGE METADATA, SAFE MODE & EMERGENCY BACKUP
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -33,7 +64,7 @@ function _wftDefaultStorageMeta() {
 
 function getWftStorageMeta() {
     try {
-        var raw = localStorage.getItem(WFT_STORAGE_META_KEY);
+        var raw = wftLocal.getItem(WFT_STORAGE_META_KEY);
         if (!raw) { return _wftDefaultStorageMeta(); }
         var meta = JSON.parse(raw);
         // Merge defaults for any missing keys
@@ -55,7 +86,7 @@ function setWftStorageMeta(meta) {
     try {
         meta.updatedAt = new Date().toISOString();
         meta.schemaVersion = WFT_STORAGE_SCHEMA_VERSION;
-        localStorage.setItem(WFT_STORAGE_META_KEY, JSON.stringify(meta));
+        wftLocal.setItem(WFT_STORAGE_META_KEY, JSON.stringify(meta));
         return true;
     } catch (e) {
         wftDebugWarn("[StorageMeta] Write failed:", e);
@@ -147,7 +178,7 @@ function readWftStudentChangeStorage(key) {
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery && Object.prototype.hasOwnProperty.call(wftStudentChangeRecovery, key)) {
         return wftStudentChangeRecovery[key];
     }
-    return localStorage.getItem(key);
+    return wftLocal.getItem(key);
 }
 
 function readWftRequiredStorage(key) {
@@ -195,9 +226,9 @@ function restoreWftStudentChangeStorage(previous) {
     var restored = true;
     Object.keys(previous).reverse().forEach(function(key) {
         try {
-            if (localStorage.getItem(key) === previous[key]) return;
-            if (previous[key] === null) localStorage.removeItem(key);
-            else localStorage.setItem(key, previous[key]);
+            if (wftLocal.getItem(key) === previous[key]) return;
+            if (previous[key] === null) wftLocal.removeItem(key);
+            else wftLocal.setItem(key, previous[key]);
         } catch (e) {
             restored = false;
             wftDebugError('Student change could not restore ' + key + ':', e);
@@ -253,14 +284,12 @@ function buildWftEmergencyBackupObject() {
     ];
     if (typeof WFT_WRITING_DRAFT_PREFIX === 'string') {
         try {
-            for (var di = 0; di < localStorage.length; di++) {
-                var draftKey = localStorage.key(di);
+            for (var draftKey of wftLocal.keys()) {
                 if (draftKey.indexOf(WFT_WRITING_DRAFT_PREFIX) === 0) keysToBackup.push(draftKey);
             }
             backup.tabWritingDrafts = {};
-            for (var ti = 0; ti < sessionStorage.length; ti++) {
-                var tabDraftKey = sessionStorage.key(ti);
-                if (tabDraftKey.indexOf(WFT_WRITING_DRAFT_PREFIX) === 0) backup.tabWritingDrafts[tabDraftKey] = parseWftBackupValue(sessionStorage.getItem(tabDraftKey));
+            for (var tabDraftKey of wftTab.keys()) {
+                if (tabDraftKey.indexOf(WFT_WRITING_DRAFT_PREFIX) === 0) backup.tabWritingDrafts[tabDraftKey] = parseWftBackupValue(wftTab.getItem(tabDraftKey));
             }
             if (typeof wftDraftSnapshot === 'function' && wftWritingDraft) backup.currentWritingDraft = { owner: wftWritingDraft.owner, current: wftDraftSnapshot() };
         } catch (e) { backup.draftReadError = true; }

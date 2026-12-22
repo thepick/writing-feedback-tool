@@ -22,6 +22,11 @@ async function evaluateMediaOwnershipScenario(scenario) {
     driveAccessToken = 'synthetic'; WFT_IMAGE_COMPRESSION_V1 = false;
     students = ['Alice', 'Bob']; selectedStudent = 'Alice'; populateStudentDropdown();
     document.getElementById('studentSelect').value = 'Alice';
+    // Seed the same committed roster, draft owner and reviewed list as the UI.
+    localStorage.setItem('wft_students',JSON.stringify(students));
+    localStorage.setItem('wft_selectedStudent',selectedStudent);
+    wftLoadWritingDraft(selectedStudent,false);
+    renderStudentList();
     const raster = (color, width = 40, height = 30) => {
         const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext('2d'); ctx.fillStyle = color; ctx.fillRect(0, 0, width, height);
@@ -97,8 +102,8 @@ async function evaluateMediaOwnershipScenario(scenario) {
     async function runPendingMediaScenario() {
         async function changePendingOwner() {
             if (scenario === 'pending-student-switch') { const select = document.getElementById('studentSelect'); select.value = 'Bob'; select.dispatchEvent(new Event('change')); }
-            if (scenario === 'pending-delete-owner') await removeStudent('Alice');
-            if (scenario === 'pending-class-reset') await resetCurrentClassData();
+            if (scenario === 'pending-delete-owner') flushes += await changeRosterInOtherTab(false);
+            if (scenario === 'pending-class-reset') flushes += await changeRosterInOtherTab(true);
             if (scenario === 'pending-replacement') { pendingPortfolioSync = { ...pending(), studentName: 'Bob', signature: 'bob-new', sessionData: { ...session(), id: 'second' } }; persistPendingPortfolioSync(); }
             if (scenario.startsWith('pending-analysis-')) {
                 const name = scenario.endsWith('bob') ? 'Bob' : 'Alice';
@@ -275,7 +280,7 @@ function buildMediaOwnershipObservation(result) {
 }
 
 async function runMediaOwnershipCase(browser, scenario, cases) {
-    const page = await browser.newPage();
+    const page = await (await browser.newContext()).newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
@@ -284,7 +289,8 @@ async function runMediaOwnershipCase(browser, scenario, cases) {
         const file = path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
         return fs.existsSync(file) ? route.fulfill({ contentType: file.endsWith('.js') ? 'application/javascript' : 'text/html', body: fs.readFileSync(file) }) : route.fulfill({ status: 404, body: '' });
     });
-    await page.goto('http://127.0.0.1:8765', { waitUntil: 'domcontentloaded' });
+    await require('./support/other-tab-roster')(page,root);
+    await page.goto('http://127.0.0.1:8765', { waitUntil: 'load' });
     let observed;
     try {
         const result = await page.evaluate(evaluateMediaOwnershipScenario, scenario);
@@ -300,7 +306,7 @@ async function runMediaOwnershipCase(browser, scenario, cases) {
         cases.push({ name: scenario, passed: true, observed });
     } catch (error) { cases.push({ name: scenario, passed: false, error: error.message, observed }); }
     console.log((cases[cases.length - 1].passed ? 'PASS ' : 'FAIL ') + scenario + (cases[cases.length - 1].error ? ': ' + cases[cases.length - 1].error : ''));
-    await page.close();
+    await page.context().close();
 }
 
 (async () => {

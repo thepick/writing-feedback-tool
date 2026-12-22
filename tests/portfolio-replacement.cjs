@@ -30,7 +30,7 @@ function setup(portfolio, sourceId = 'old', target = 'Alice') {
         saveDeletionsData: data => { deletionSaves++; deletions.push(...data.markers); data.markers.forEach(() => events.push('delete')); },
         // Required-read failures are exercised with the full native storage-integrity fixture.
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
-        localStorage: { getItem: () => null }, WFT_DELETIONS_STORAGE_KEY: 'wft_deletions', wftSuppressDirtyMarks: true,
+        wftLocal: { getItem: () => null }, WFT_DELETIONS_STORAGE_KEY: 'wft_deletions', wftSuppressDirtyMarks: true,
         syncSavedPortfolioData() {},
         renderStudentPortfolio: () => { renders++; },
         wftDebugError() {}, wftSyncLog() {},

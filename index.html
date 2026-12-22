@@ -3304,6 +3304,10 @@
     .session-score { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
     .session-practice { line-height:1.55; overflow-wrap:anywhere; }
     .session-practice pre { white-space:pre-wrap; font:inherit; margin:8px 0; }
+    #returnToLocalClass[hidden] { display:none; }
+    #googleSignInBtnHeader { flex-wrap:wrap; gap:8px; }
+    .wft-confirm-body, .wft-confirm-actions button { overflow-wrap:anywhere; }
+    .wft-confirm-actions button { max-width:100%; }
     #writerName { display:block; margin:6px 0; overflow-wrap:anywhere; }
     .session-card-title, .session-date { display:block; overflow-wrap:anywhere; }
     .practice-excerpt { display:block; margin-top:4px; overflow-wrap:anywhere; }
@@ -3410,6 +3414,7 @@
                     <svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"></path><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"></path><path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"></path><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"></path></svg>
                     Sign in with Google
                 </button>
+                <button id="returnToLocalClass" type="button" class="btn-google-signin" hidden onclick="returnToLocalClass()">Open original local class</button>
             </div>
             <div id="googleUserInfoHeader" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;">
                 <img id="googleUserAvatarHeader" src="" width="28" height="28" alt="" style="border-radius:50%;display:none;" onerror="this.style.display='none'">
@@ -3941,18 +3946,18 @@
 <script src="js/app/feature-libraries.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="google-drive-migration.js?v=record-identity-20261012"></script>
 <script src="js/app/dialogs.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="js/app/storage-recovery.js?v=portfolio-20261221-4"></script>
+<script src="js/app/storage-recovery.js?v=accounts-20261222-6"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=portfolio-20261222-5"></script>
-<script src="js/app/portfolio-export.js?v=portfolio-20261222-5"></script>
+<script src="js/app/00-storage-sync-patches.js?v=accounts-20261222-6"></script>
+<script src="js/app/portfolio-export.js?v=accounts-20261222-6"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=portfolio-20261222-5"></script>
-<script src="js/app/10-main-app.js?v=portfolio-20261222-5"></script>
+<script src="js/app/writing-drafts.js?v=accounts-20261222-6"></script>
+<script src="js/app/10-main-app.js?v=accounts-20261222-6"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

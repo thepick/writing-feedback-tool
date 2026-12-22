@@ -317,7 +317,9 @@ function pass(name) {
         await replacement.locator('#studentNameInput').fill(long);
         await replacement.locator('#studentNameInput').press('Enter');
         await replacement.waitForFunction(n=>students.includes(n),long);
-        await ok();
+        // Wait for the final guarded deletion check, not just its confirmation click.
+        const [staleNotice] = await Promise.all([p.waitForEvent('dialog'),ok()]);
+        assert.match(staleNotice.message(),/changed in another tab/);
         assert.ok(await p.evaluate(n=>JSON.parse(localStorage.wft_students).includes(n),long));
         await replacement.close();
         pass('Full names and confirmation dialogs distinguish near-identical names at 320px');

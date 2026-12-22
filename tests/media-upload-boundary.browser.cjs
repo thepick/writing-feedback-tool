@@ -14,6 +14,11 @@ async function exerciseOwnershipBoundary(name) {
     driveAccessToken = 'synthetic-Alice'; WFT_IMAGE_COMPRESSION_V1 = true;
     localStorage.setItem('wft_settings', '{}'); localStorage.setItem('wft_portfolio', '{}');
     students = ['Alice', 'Bob']; selectedStudent = 'Alice'; populateStudentDropdown(); document.getElementById('studentSelect').value = 'Alice';
+    // Seed the same committed roster, draft owner and reviewed list as the UI.
+    localStorage.setItem('wft_students',JSON.stringify(students));
+    localStorage.setItem('wft_selectedStudent',selectedStudent);
+    wftLoadWritingDraft(selectedStudent,false);
+    renderStudentList();
     const canvas = document.createElement('canvas'); canvas.width = 20; canvas.height = 20; canvas.getContext('2d').fillRect(0, 0, 20, 20);
     const image = { imageId: 'photo', name: 'Synthetic Alice.png', mimeType: 'image/png', dataUrl: canvas.toDataURL('image/png') };
     const session = { id: 'first', createdAt: '2026-10-10T00:00:00Z', originalText: 'Synthetic Alice writing.', images: [image] };
@@ -58,7 +63,7 @@ async function exerciseOwnershipBoundary(name) {
         if (name === 'compression-pending-photo') pendingPortfolioSync.sessionData.images[0].dataUrl += 'changed';
     }
     changeStoredWriting();
-    if (name === 'compression-pending-delete') await removeStudent('Alice');
+    if (name === 'compression-pending-delete') flushes += await changeRosterInOtherTab(false);
     if (name === 'compression-corrupt') localStorage.setItem('wft_portfolio', '{broken');
     if (name === 'compression-recovery') wftStudentChangeRecovery = { wft_portfolio: localStorage.getItem('wft_portfolio') };
     if (name === 'compression-new-essay') saveStudentSession('Alice', { id: 'new-essay', originalText: 'New writing.', images: [] });
@@ -101,7 +106,7 @@ function assertOwnershipOutcome(name, observed, errors) {
     const cases = [];
     try {
         for (const name of scenarios) {
-            const page = await browser.newPage(), errors = [];
+            const page = await (await browser.newContext()).newPage(), errors = [];
             page.on('pageerror', error => errors.push(error.message));
             await page.route('**/*', route => {
                 const url = new URL(route.request().url());
@@ -109,7 +114,8 @@ function assertOwnershipOutcome(name, observed, errors) {
                 const file = path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
                 return fs.existsSync(file) ? route.fulfill({ contentType: file.endsWith('.js') ? 'application/javascript' : 'text/html', body: fs.readFileSync(file) }) : route.fulfill({ status: 404, body: '' });
             });
-            await page.goto('http://127.0.0.1:8765', { waitUntil: 'domcontentloaded' });
+            await require('./support/other-tab-roster')(page,root);
+            await page.goto('http://127.0.0.1:8765', { waitUntil: 'load' });
             let observed;
             try {
                 observed = await page.evaluate(exerciseOwnershipBoundary, name);
@@ -117,7 +123,7 @@ function assertOwnershipOutcome(name, observed, errors) {
                 cases.push({ name, passed: true, observed });
             } catch (error) { cases.push({ name, passed: false, error: error.message, observed }); }
             console.log((cases[cases.length - 1].passed ? 'PASS ' : 'FAIL ') + name);
-            await page.close();
+            await page.context().close();
         }
     } finally { await browser.close(); }
     if (process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT, JSON.stringify({ root, cases }, null, 2) + '\n');

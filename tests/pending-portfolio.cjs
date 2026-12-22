@@ -20,7 +20,7 @@ function setup(mode, value = pending()) {
         pendingPortfolioSync: value, PENDING_PORTFOLIO_SYNC_KEY: 'pending',
         pendingPortfolioSyncPersistence: '', updatePendingPortfolioPersistenceNotice() {},
         cloneWftJson: value => JSON.parse(JSON.stringify(value)),
-        localStorage: {
+        wftLocal: {
             setItem: (key, data) => {
                 assert.equal(key, 'pending'); writes.push(data);
                 if (mode === 'fail' || (mode === 'quota' && writes.length === 1)) throw new Error('Storage full');

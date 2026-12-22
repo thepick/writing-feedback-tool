@@ -52,17 +52,6 @@ function stripHtmlToText(html) {
     }
 }
 
-function getNestedValue(source, path) {
-    var value = source;
-    var i;
-    for (i = 0; i < path.length; i += 1) {
-        if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, path[i])) {
-            return "";
-        }
-        value = value[path[i]];
-    }
-    return value == null ? "" : value;
-}
 
 function buildExportHtmlDocument(title, bodyHtml) {
     return '<!DOCTYPE html>' +
@@ -111,32 +100,32 @@ function getSessionCorrectedText(session) {
     return session.correctedPlainText || session.correctedStory || stripHtmlToText(session.correctedHtml || session.correctedMarkup || session.correctedText || "");
 }
 
+function sessionExportCoaching(session) {
+    if (isPracticeNotebook(session)) {
+        return { strength: '', nextTime: practiceRevisionQuestion(getSessionOriginalText(session)), growGoal: '' };
+    }
+    var current = session.feedbackSummary || {};
+    var older = session.feedback || {};
+    return {
+        strength: current.strength || older.strength || '',
+        nextTime: current.nextTime || older.nextTime || '',
+        growGoal: current.growGoal || older.growGoal || ''
+    };
+}
+
 function buildSessionExportFeedbackText(session) {
     var parts = [];
     if (!session) return "";
-
-    function appendStructuredFeedback() {
-        if (session.feedbackSummary && typeof session.feedbackSummary === "object") {
-            if (session.feedbackSummary.strength) parts.push("Strength: " + session.feedbackSummary.strength);
-            if (session.feedbackSummary.nextTime) parts.push("Next step: " + session.feedbackSummary.nextTime);
-            if (session.feedbackSummary.growGoal) parts.push("Growth goal: " + session.feedbackSummary.growGoal);
-            if (session.feedbackSummary.closing) parts.push("Encouragement: " + session.feedbackSummary.closing);
-        }
-
-        if (session.feedback && typeof session.feedback === "object") {
-            if (session.feedback.strength) parts.push("Strength: " + session.feedback.strength);
-            if (session.feedback.nextTime) parts.push("Next step: " + session.feedback.nextTime);
-            if (session.feedback.growGoal) parts.push("Growth goal: " + session.feedback.growGoal);
-            if (session.feedback.comment) parts.push("Comment: " + session.feedback.comment);
-        }
-    }
-
+    var notes = sessionExportCoaching(session);
     if (isPracticeNotebook(session)) {
-        parts.push(practicePortfolioNote(), practiceRevisionQuestion(getSessionOriginalText(session)));
+        parts.push(practicePortfolioNote(), notes.nextTime);
     } else {
-        appendStructuredFeedback();
+        if (notes.strength) parts.push("Strength: " + notes.strength);
+        if (notes.nextTime) parts.push("Next step: " + notes.nextTime);
+        if (notes.growGoal) parts.push("Growth goal: " + notes.growGoal);
+        if (session.feedbackSummary && session.feedbackSummary.closing) parts.push("Encouragement: " + session.feedbackSummary.closing);
+        if (session.feedback && session.feedback.comment) parts.push("Comment: " + session.feedback.comment);
     }
-
     if (session.teacherComment) parts.push("Teacher comment: " + session.teacherComment);
     if (session.notes) parts.push("Notes: " + session.notes);
 
@@ -436,21 +425,24 @@ function buildStudentSessionsCsv(studentName, studentData) {
         "Strength",
         "Next Step",
         "Growth Goal",
-        "Scores JSON"
+        "Scores JSON",
+        "Assessment Status"
     ]);
 
     for (i = 0; i < sessions.length; i += 1) {
         session = sessions[i] || {};
+        var coaching = sessionExportCoaching(session);
         rows.push([
             studentName,
             getSessionDate(session),
             getSessionTitle(session),
             countWords(getSessionOriginalText(session)),
             isPracticeNotebook(session) ? '' : countWords(getSessionCorrectedText(session)),
-            getNestedValue(session, ["feedbackSummary", "strength"]) || getNestedValue(session, ["feedback", "strength"]),
-            getNestedValue(session, ["feedbackSummary", "nextTime"]) || getNestedValue(session, ["feedback", "nextTime"]),
-            getNestedValue(session, ["feedbackSummary", "growGoal"]) || getNestedValue(session, ["feedback", "growGoal"]),
-            JSON.stringify(session.categoryScores || session.scores || {})
+            coaching.strength,
+            coaching.nextTime,
+            coaching.growGoal,
+            JSON.stringify(isPracticeNotebook(session) ? {} : session.categoryScores || session.scores || {}),
+            isPracticeNotebook(session) ? 'Practice only' : getNumericAssessmentScore(session.overall) != null ? 'Scored' : 'Not scored'
         ]);
     }
 
@@ -730,6 +722,7 @@ function suggestSchoolYear() {
 }
 
 function getActivePortfolioForExport() {
+    if (driveAccessToken) assertWftWorkspaceAccount();
     preflightWftRequiredStorage();
     var deletions = normalizeDeletionsData(readWftRequiredStorage(WFT_DELETIONS_STORAGE_KEY));
     var portfolio = getLocalPortfolioSnapshot();
@@ -949,14 +942,13 @@ function captureWftArchiveClassState() {
     if (wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
     var draftKeys = [];
     if (typeof WFT_WRITING_DRAFT_PREFIX === 'string') {
-        for (var i = 0; i < localStorage.length; i++) {
-            var key = localStorage.key(i);
+        for (var key of wftLocal.keys()) {
             if (key && key.indexOf(WFT_WRITING_DRAFT_PREFIX) === 0) draftKeys.push(key);
         }
     }
     draftKeys.sort();
     return stableStringify({
-        stored: ['wft_portfolio', 'wft_students', 'wft_settings', WFT_DELETIONS_STORAGE_KEY, 'wft_selectedStudent', PENDING_PORTFOLIO_SYNC_KEY].map(function(key) { return localStorage.getItem(key); }),
+        stored: ['wft_portfolio', 'wft_students', 'wft_settings', WFT_DELETIONS_STORAGE_KEY, 'wft_selectedStudent', PENDING_PORTFOLIO_SYNC_KEY].map(function(key) { return wftLocal.getItem(key); }),
         settings: getLocalSettingsSnapshot(),
         students: students,
         selectedStudent: selectedStudent,
@@ -964,7 +956,7 @@ function captureWftArchiveClassState() {
         pending: pendingPortfolioSync,
         writing: String((document.getElementById('studentWriting') || {}).value || ''),
         writingDraft: typeof wftDraftSnapshot === 'function' ? wftDraftSnapshot() : null,
-        storedWritingDrafts: draftKeys.map(function(key) { return [key, localStorage.getItem(key)]; }),
+        storedWritingDrafts: draftKeys.map(function(key) { return [key, wftLocal.getItem(key)]; }),
         images: getSessionImagePayloads(),
         reassessmentSource: activePortfolioReassessmentSource,
         analysis: latestAnalysisData,
@@ -1094,7 +1086,7 @@ function exportSelectedStudentPortfolio() {
         if (!view || !view.hasSessions) return false;
         if (view.name !== studentName || select.value !== studentName ||
             view.generation !== writingOwnerGeneration(studentName)) return false;
-        var current = localStorage.getItem('wft_portfolio');
+        var current = wftLocal.getItem('wft_portfolio');
         return sameStoredStudent(studentName, view.raw, current);
     }
     function stopStaleExport() {

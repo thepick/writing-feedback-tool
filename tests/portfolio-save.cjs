@@ -22,7 +22,7 @@ function setup(flags = {}) {
         stripPortfolioHeavyFields: data => ({ ...data, retryStripped: true }),
         // Required-read failures are exercised with the full native storage-integrity fixture.
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
-        localStorage: { setItem(key, value) { assert.equal(key, 'wft_portfolio'); stored = value; events.push('write'); } },
+        wftLocal: { setItem(key, value) { assert.equal(key, 'wft_portfolio'); stored = value; events.push('write'); } },
         markWftPortfolioDirty: () => events.push('portfolio-dirty'),
         markWftPortfolioIndexDirty: () => events.push('index-dirty'),
         scheduleWftCloudSync: () => events.push('schedule'),
@@ -49,10 +49,10 @@ for (const proactive of [false, true]) {
     assert.deepEqual(JSON.parse(test.stored), saved);
     assert.deepEqual(test.events, ['write', 'portfolio-dirty', 'index-dirty', 'schedule']);
 
-    const firstWrite = test.app.localStorage.setItem;
+    const firstWrite = test.app.wftLocal.setItem;
     let writes = 0;
     test.events.length = 0;
-    test.app.localStorage.setItem = (key, value) => {
+    test.app.wftLocal.setItem = (key, value) => {
         if (++writes === 1) throw new Error('Quota exhausted');
         firstWrite(key, value);
     };
@@ -65,7 +65,7 @@ for (const proactive of [false, true]) {
 }
 let test = setup();
 const failure = new Error('All writes failed');
-test.app.localStorage.setItem = () => { throw failure; };
+test.app.wftLocal.setItem = () => { throw failure; };
 assert.throws(() => test.app.savePortfolioData(data), error => error === failure);
 assert.equal(test.stored, test.original);
 assert.deepEqual(test.events, []);

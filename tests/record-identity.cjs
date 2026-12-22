@@ -118,7 +118,7 @@ check('shipped-storage-strip-own-student-key', () => {
     assert.ok(Object.hasOwn(result, '__proto__')); assert.equal(result.__proto__.sessions[0].images[0].driveFileId, 'ref'); assert.equal(result.__proto__.sessions[0].images[0].dataUrl, '');
 });
 check('shipped-portfolio-index-own-student-key', () => {
-    const c = vm.createContext({ WFT_STUDENT_ID_MAP_V1: true, getRawSettings: () => ({ studentIdMap: {} }), localStorage: { getItem: () => null } });
+    const c = vm.createContext({ WFT_STUDENT_ID_MAP_V1: true, getRawSettings: () => ({ studentIdMap: {} }), wftLocal: { getItem: () => null } });
     load(c, patch, ['sanitizeStudentIdPart']);
     load(c, patch, ['isWftPortfolioStudentKey', 'buildPortfolioIndexFromPortfolio']);
     const result = plain(c.buildPortfolioIndexFromPortfolio(JSON.parse('{"__proto__":{"sessions":[]},"constructor":{"sessions":[]}}')));
