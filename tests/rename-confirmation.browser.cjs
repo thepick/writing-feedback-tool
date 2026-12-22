@@ -35,6 +35,7 @@ function setupRenameFixture(spec) {
         localStorage.setItem('wft_settings', JSON.stringify(settings));
         document.getElementById('studentWriting').value = 'Tab-only writing\nwith exact spacing.  ';
         pendingPortfolioSync = { studentName: oldName, sessionData: entry('pending') };
+        persistPendingPortfolioSync();
     }
     if (spec.action === 'roster-only') localStorage.setItem('wft_portfolio', '{}');
     students = [oldName, 'Bob']; selectedStudent = oldName; renderStudentList(); populateStudentDropdown();
@@ -175,7 +176,11 @@ function assertRenamedData(spec, observed) {
                     const settings = JSON.parse(observed.retry.after.bytes.wft_settings);
                     assert.equal(settings.targetWordCount, '321'); assert.deepEqual(settings.customPreference, { retained: ['unrelated', 'metadata'] });
                     assert.equal(settings.studentRecords.find(record => record.studentId === 'id-bob').displayName, 'Bob');
-                    assert.equal(observed.retry.after.writing, observed.before.writing); assert.equal(observed.retry.after.pendingWork, observed.before.pendingWork);
+                    assert.equal(observed.retry.after.writing, observed.before.writing);
+                    const pending = JSON.parse(observed.retry.after.pendingWork);
+                    assert.deepEqual(pending.sessionData, JSON.parse(observed.before.pendingWork).sessionData);
+                    assert.equal(pending.studentName, 'Alicia');
+                    assert.ok(pending.ownerGeneration);
                 }
                 cases.push({ ...spec, passed: true, observed });
             } catch (e) { cases.push({ ...spec, passed: false, error: e.message, observed }); }

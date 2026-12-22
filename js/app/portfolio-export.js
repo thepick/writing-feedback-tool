@@ -113,7 +113,6 @@ function getSessionCorrectedText(session) {
 
 function buildSessionExportFeedbackText(session) {
     var parts = [];
-    var scores;
     if (!session) return "";
 
     function appendStructuredFeedback() {
@@ -132,15 +131,14 @@ function buildSessionExportFeedbackText(session) {
         }
     }
 
-    appendStructuredFeedback();
+    if (isPracticeNotebook(session)) {
+        parts.push(practicePortfolioNote(), practiceRevisionQuestion(getSessionOriginalText(session)));
+    } else {
+        appendStructuredFeedback();
+    }
 
     if (session.teacherComment) parts.push("Teacher comment: " + session.teacherComment);
     if (session.notes) parts.push("Notes: " + session.notes);
-
-    scores = session.categoryScores || session.scores || null;
-    if (scores && typeof scores === "object") {
-        parts.push("Scores: " + JSON.stringify(scores));
-    }
 
     return parts.join("\r\n");
 }
@@ -178,8 +176,10 @@ function buildStudentSummaryHtml(studentName, studentData, schoolYear) {
         html += '<p><strong>Title/Prompt:</strong> ' + escapeHtml(getSessionTitle(session)) + '</p>';
         html += '<h3>Original Writing</h3>';
         html += '<pre>' + escapeHtml(getSessionOriginalText(session)) + '</pre>';
-        html += '<h3>Corrected Writing</h3>';
-        html += '<pre>' + escapeHtml(getSessionCorrectedText(session)) + '</pre>';
+        if (!isPracticeNotebook(session)) {
+            html += '<h3>Corrected Writing</h3>';
+            html += '<pre>' + escapeHtml(getSessionCorrectedText(session)) + '</pre>';
+        }
         html += '<h3>Feedback</h3>';
         html += '<pre>' + escapeHtml(buildSessionExportFeedbackText(session)) + '</pre>';
         html += '</div>';
@@ -214,10 +214,10 @@ function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear) {
     var prevSession = sessions.length >= 2 ? sessions[1] : null;
     var avgOverall, latestOverall, trend, bestOverall;
     function calculateOverallScores() {
-        var overalls = sessions.map(function(s) { return s.overall != null ? Number(s.overall) : null; }).filter(function(v) { return v != null && !isNaN(v); });
+        var overalls = sessions.map(function(s) { return getNumericAssessmentScore(s.overall); }).filter(function(v) { return v != null && !isNaN(v); });
         avgOverall = overalls.length ? Math.round(overalls.reduce(function(a, b) { return a + b; }, 0) / overalls.length) : null;
-        latestOverall = latestSession.overall != null ? Number(latestSession.overall) : null;
-        var prevOverall = prevSession && prevSession.overall != null ? Number(prevSession.overall) : null;
+        latestOverall = getNumericAssessmentScore(latestSession.overall);
+        var prevOverall = getNumericAssessmentScore(prevSession && prevSession.overall);
         trend = latestOverall != null && prevOverall != null ? latestOverall - prevOverall : null;
         bestOverall = overalls.length ? Math.max.apply(null, overalls) : null;
     }
@@ -232,7 +232,7 @@ function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear) {
         if (weakestCategory == null || categoryAverages[key] < categoryAverages[weakestCategory]) weakestCategory = key;
     });
 
-    var trendText = buildStudentPortfolioTrendText(trend);
+    var trendText = formatWftTrend(trend);
 
     var html = '';
     html += '<div class="portfolio-page">';
@@ -253,27 +253,27 @@ function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear) {
     html += '<div class="stat-card"><div class="stat-label">Focus Area</div><div class="stat-value area-name">' + escapeHtml(weakestCategory || '-') + '</div></div>';
     html += '</div>';
 
+    if (trend != null) {
+        var context = getWftPortfolioComparisonContext([prevSession, latestSession]);
+        if (context) html += '<p class="muted">' + escapeHtml(context) + '</p>';
+    }
     return html;
 }
 
 function formatStudentPortfolioScore(score) {
-    return score != null ? score + '%' : '-';
-}
-
-function buildStudentPortfolioTrendText(trend) {
-    var trendText = '';
-    if (trend != null) {
-        if (trend > 0) trendText = '&#9650; +' + trend + '% vs previous';
-        else if (trend < 0) trendText = '&#9660; ' + trend + '% vs previous';
-        else trendText = 'Same as previous';
-    }
-
-    return trendText;
+    return score != null ? score + '%' : 'Not scored';
 }
 
 function buildStudentPortfolioSessionHtml(sess) {
     var html = '';
-    var scoreColor = scoreBadgeColor(sess.overall);
+    html += '<div class="session-card">';
+    var overall = getNumericAssessmentScore(sess.overall);
+    var scoreColor = scoreBadgeColor(overall);
+
+    if (isPracticeNotebook(sess)) {
+        appendSessionHeader();
+        return html + renderPracticePortfolioContent(sess) + buildStudentPortfolioPhotosHtml(sess) + '</div>';
+    }
 
     // Category chips
     var chipsHtml = '';
@@ -301,12 +301,11 @@ function buildStudentPortfolioSessionHtml(sess) {
         correctedDisplayHtml = '<pre>' + escapeHtml(getSessionCorrectedText(sess)) + '</pre>';
     }
 
-    html += '<div class="session-card">';
     function appendSessionHeader() {
         // Header row
         html += '<div class="session-card-header">';
         html += '<div class="session-card-title-wrap"><div class="session-date">' + escapeHtml(getSessionDate(sess) || 'Unknown date') + '</div><span class="session-title">' + escapeHtml(getSessionTitle(sess) || 'Untitled') + '</span></div>';
-        html += '<div class="session-score" style="color:' + scoreColor + ';border-color:' + scoreColor + '33;">' + (sess.overall != null ? escapeHtml(sess.overall + '%') : 'N/A') + '</div>';
+        html += '<div class="session-score" style="color:' + scoreColor + ';border-color:' + scoreColor + '33;">' + (overall != null ? escapeHtml(overall + '%') : 'Not scored') + '</div>';
         html += '</div>';
         // Meta
         html += '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (sess.createdAt ? ' &mdash; ' + escapeHtml(new Date(sess.createdAt).toLocaleString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
@@ -351,7 +350,7 @@ function buildStudentPortfolioDocument(studentName, html) {
     var css = ''
         + '*{box-sizing:border-box;margin:0;padding:0;}'
         + 'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5;color:#1e293b;background:#f1f5f9;padding:24px;}'
-        + '.portfolio-page{max-width:960px;margin:0 auto;}'
+        + '.portfolio-page{max-width:960px;margin:0 auto;overflow-wrap:anywhere;}'
         + '.portfolio-header{margin-bottom:24px;}'
         + '.portfolio-header h1{font-size:1.6rem;color:#0f172a;margin-bottom:4px;}'
         + '.muted{color:#64748b;font-size:0.9rem;}'
@@ -371,10 +370,10 @@ function buildStudentPortfolioDocument(studentName, html) {
         // Session cards
         + '.session-card{border:1px solid #e2e8f0;border-radius:10px;background:white;padding:18px;margin-bottom:16px;}'
         + '.session-card-header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px;}'
-        + '.session-card-title-wrap{flex:1;min-width:180px;}'
+        + '.session-card-title-wrap{flex:1 1 11rem;min-width:0;overflow-wrap:anywhere;}.session-practice pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0;}.session-practice p+p{margin-top:6px;}'
         + '.session-date{color:#64748b;font-size:12px;}'
         + '.session-title{font-weight:700;color:#0f172a;display:block;margin-top:2px;}'
-        + '.session-score{font-weight:700;font-size:1rem;padding:6px 12px;border-radius:999px;background:#f8fafc;border:1px solid;white-space:nowrap;}'
+        + '.session-score{font-weight:700;font-size:1rem;padding:6px 12px;border-radius:999px;background:#f8fafc;border:1px solid;max-width:100%;white-space:normal;}'
         + '.session-meta{font-size:12px;color:#64748b;margin-bottom:10px;}'
 
         // Chips
@@ -408,7 +407,7 @@ function buildStudentPortfolioDocument(studentName, html) {
 
         // Print styles
         + '@media print{body{background:white;padding:0;}.session-card{break-inside:avoid;border:1px solid #ddd;}.artifact-grid{grid-template-columns:repeat(3,1fr);}}'
-        + '@media(max-width:640px){.artifact-grid{grid-template-columns:1fr;}.stats-grid{grid-template-columns:repeat(2,1fr);}}'
+        + '@media(max-width:640px){.artifact-grid{grid-template-columns:1fr;}.stats-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));}}'
         ;
 
     return '<!DOCTYPE html>'
@@ -447,7 +446,7 @@ function buildStudentSessionsCsv(studentName, studentData) {
             getSessionDate(session),
             getSessionTitle(session),
             countWords(getSessionOriginalText(session)),
-            countWords(getSessionCorrectedText(session)),
+            isPracticeNotebook(session) ? '' : countWords(getSessionCorrectedText(session)),
             getNestedValue(session, ["feedback", "strength"]),
             getNestedValue(session, ["feedback", "nextTime"]),
             getNestedValue(session, ["feedback", "growGoal"]),
@@ -475,7 +474,7 @@ function buildCorrectedWritingText(studentName, studentData) {
         parts.push("Date: " + getSessionDate(session));
         parts.push("Title/Prompt: " + getSessionTitle(session));
         parts.push("");
-        parts.push(getSessionCorrectedText(session));
+        parts.push(isPracticeNotebook(session) ? practicePortfolioNote() : getSessionCorrectedText(session));
         parts.push("");
         parts.push("----------------------------------------");
         parts.push("");

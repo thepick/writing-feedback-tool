@@ -209,7 +209,7 @@ async function exercise(page, scenario) {
                 expected[field] = expected[field].replace(/(<div class="session-score" style=")([^"]*)(">)([^<]*)(<\/div>)/g,
                     (whole, open, style, middle, text, close) => {
                         const score = normalizedScore(text);
-                        return open + (score === 'Not scored' ? 'color:#94a3b8;border-color:#94a3b833;' : style) + middle + score + close;
+                        return open + (score === 'Not scored' ? 'color:#475569;border-color:#47556933;' : style) + middle + score + close;
                     });
             }
             if (scenario === 'missing-chart') {

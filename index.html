@@ -307,6 +307,9 @@
         /* Keep a small gap between the name and its delete button */
         gap: 12px;
     }
+    .student-item { flex-wrap:wrap; }
+    .student-item .student-name-btn { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+    .student-item .btn-delete { flex-shrink:0; }
     .student-item:last-child { border-bottom: none; }
     .student-item:hover { background: #f8fafc; }
     .student-name { font-weight: 500; }
@@ -322,7 +325,7 @@
         min-height: auto;
         flex: 0 1 auto;
     }
-    .student-name-btn:hover { text-decoration: underline; }
+    .student-item .student-name-btn:hover { text-decoration: underline; background:transparent; color:#1d4ed8; }
 
     /* Google Auth & Portfolio Styles */
     .google-auth-bar {
@@ -3295,7 +3298,13 @@
     .portfolio-session-summary { cursor:pointer; padding:16px; overflow-wrap:anywhere; }
     .portfolio-session-summary::marker { color:var(--primary-color); }
     .portfolio-session-body { padding:0 16px 16px; }
-    .session-card-title-wrap { min-width:0; flex:1; }
+    .session-card-header { flex-wrap:wrap; }
+    @media (max-width:420px) { .session-card-header .session-title { font-size:min(1rem, 8vw); } }
+    .session-card-title-wrap { min-width:0; flex:1 1 11rem; }
+    .session-score { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+    .session-practice { line-height:1.55; overflow-wrap:anywhere; }
+    .session-practice pre { white-space:pre-wrap; font:inherit; margin:8px 0; }
+    #writerName { display:block; margin:6px 0; overflow-wrap:anywhere; }
     .session-card-title, .session-date { display:block; overflow-wrap:anywhere; }
     .session-next-goal { display:block; margin-top:8px; font-size:14px; color:var(--muted); line-height:1.5; }
     .wft-image-preview-button:hover { background:transparent; transform:none; box-shadow:none; }
@@ -3516,6 +3525,7 @@
                         <!-- STUDENT SELECTOR -->
                         <div class="student-selector">
                             <label for="studentSelect">Select Student</label>
+                            <strong id="writerName" hidden></strong>
                             <p id="writerGrade"></p>
                             <select id="studentSelect" onchange="updateSelectedStudent()">
                                 <option value="" selected="selected">-- Choose a student --</option>
@@ -3925,18 +3935,18 @@
 <script src="js/app/feature-libraries.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="google-drive-migration.js?v=record-identity-20261012"></script>
 <script src="js/app/dialogs.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="js/app/storage-recovery.js?v=ui-ux-20261101-53d09d7"></script>
+<script src="js/app/storage-recovery.js?v=portfolio-20261221-4"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=records-20261221-1"></script>
-<script src="js/app/portfolio-export.js?v=ui-ux-20261101-53d09d7"></script>
+<script src="js/app/00-storage-sync-patches.js?v=portfolio-20261221-4"></script>
+<script src="js/app/portfolio-export.js?v=portfolio-20261221-4"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=records-20261221-1"></script>
-<script src="js/app/10-main-app.js?v=records-20261221-1"></script>
+<script src="js/app/writing-drafts.js?v=portfolio-20261221-4"></script>
+<script src="js/app/10-main-app.js?v=portfolio-20261221-4"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

@@ -161,7 +161,7 @@ function validateWftRequiredStorage(key, data) {
     var object = data && typeof data === 'object' && !Array.isArray(data);
     var valid = key === 'wft_students' ? Array.isArray(data) : object;
     if (valid && key === WFT_DELETIONS_STORAGE_KEY) {
-        ['deletedStudents', 'restoredStudents', 'deletedSessions'].forEach(function(field) {
+        ['deletedStudents', 'restoredStudents', 'deletedSessions', 'sessionMoves'].forEach(function(field) {
             if (!Object.prototype.hasOwnProperty.call(data, field)) return;
             var map = data[field];
             if (!map || typeof map !== 'object' || Array.isArray(map)) { valid = false; return; }

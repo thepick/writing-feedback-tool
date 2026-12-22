@@ -53,6 +53,9 @@ async function runSettingsDeletionScenarios() {
         syncWftDeletionsIfNeeded = stream === 'Deletions' ? deletionsSync : () => Promise.resolve(false);
         localStorage.setItem(WFT_DELETIONS_STORAGE_KEY, JSON.stringify({}));
         students = ['Test Student'];
+        // Start each case with its own persisted roster, including after the
+        // preceding cloud merge changed the list on disk.
+        localStorage.setItem('wft_students',JSON.stringify(students));
         document.getElementById('targetWordCount').value = '200';
         const initial = stream === 'Settings' ? getLocalSettingsSnapshot() : normalizeDeletionsData({ deletedSessions: { old: { sessionId: 'old', deletedAt: '2026-10-10T00:00:00Z' } }, records: [{ id: 'old', sessionId: 'old', deletedAt: '2026-10-10T00:00:00Z' }] });
         const key = stream === 'Settings' ? 'wft_settings' : WFT_DELETIONS_STORAGE_KEY;

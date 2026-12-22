@@ -321,19 +321,32 @@ function writingOwnerGeneration(name) {
     return draft ? draft.generation : '';
 }
 
-function pendingNeedsRecovery(pending) {
-    if (!pending) return false;
-    if (pending.detached) return true;
+function pendingRecoveryReason(pending) {
+    if (!pending) return '';
+    if (pending.detached) return 'owner';
     try {
         var name = pending.studentName;
-        if (pending.ownerGeneration != null && pending.ownerGeneration !== writingOwnerGeneration(name)) return true;
+        var roster = localStorage.getItem('wft_students');
+        if (roster !== null && !JSON.parse(roster).includes(name)) return 'owner';
+        if (pending.ownerGeneration != null && pending.ownerGeneration !== writingOwnerGeneration(name)) return 'owner';
         var deletions = getDeletionsData();
-        if (isStudentDeletedByTombstone(name, deletions)) return true;
-        // Older reports have no generation. A later re-add must not claim them by name.
+        if (isStudentDeletedByTombstone(name, deletions, true)) return 'owner';
         var restored = deletions.restoredStudents[getDeletedStudentKey(name)];
-        return !!(restored && pending.sessionData.createdAt
-            && Date.parse(restored.restoredAt) > Date.parse(pending.ownerConfirmedAt || pending.sessionData.createdAt));
-    } catch (e) { return true; }
+        if (restored && pending.sessionData.createdAt &&
+            Date.parse(restored.restoredAt) > Date.parse(pending.ownerConfirmedAt || pending.sessionData.createdAt)) return 'owner';
+        var source = pending.replaceSource;
+        if (source) {
+            var owner = source.sourceStudentName || source.studentName;
+            var id = source.sourceSessionId || source.sessionId;
+            var record = getLocalPortfolioSnapshot()[owner];
+            if (!record || findPortfolioSessionIndex(record.sessions, id) < 0) return 'source';
+        }
+        return '';
+    } catch (e) { return 'unreadable'; }
+}
+
+function pendingNeedsRecovery(pending) {
+    return !!pendingRecoveryReason(pending);
 }
 
 // Preserve embedded photos in the live copy and the existing quota fallback on disk.
@@ -362,11 +375,11 @@ function stageRosterReport(change, writes, removed) {
     var moves = rename && name === rename[0];
     var affected = removed.includes(name) || removed.includes(sourceOwner) || !change.students.length;
     var added = change.students.some(function(student) {
-        return getDeletedStudentKey(student) === getDeletedStudentKey(name) && !students.includes(student);
+        return getDeletedStudentKey(student) === getDeletedStudentKey(name) && !(change.priorRoster || students).includes(student);
     });
     if (!affected && !added) return;
     if (manualSyncInProgress) throw new Error('Finish the current save before changing the roster.');
-    if (pendingNeedsRecovery(pending) || !rename || (!moves && sourceOwner !== rename[0])) {
+    if (pendingRecoveryReason(pending) === 'owner' || !rename || (!moves && sourceOwner !== rename[0])) {
         stagePendingOwnerChange(change, writes, pending, { detached: true });
     } else {
         var patch = moves ? {

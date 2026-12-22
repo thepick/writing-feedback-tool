@@ -4201,15 +4201,15 @@ function getDeletionsFingerprint(deletions) {
 function getLocalSettingsSnapshot() {
     preflightWftRequiredStorage();
     var settings = readWftRequiredStorage('wft_settings');
-
+    // An older tab's in-memory list can lag behind the saved roster.
+    var rawRoster = readWftStudentChangeStorage('wft_students');
+    var roster = rawRoster !== null ? JSON.parse(rawRoster) : (typeof students !== 'undefined' ? students : null);
     try {
         updateSettingsFromForm(settings);
-        if (typeof students !== "undefined" && Array.isArray(students)) {
-            settings.students = applyDeletionsToStudents(students, getDeletionsData());
-        }
+        if (Array.isArray(roster)) settings.students = applyDeletionsToStudents(roster, getDeletionsData());
     } catch (e2) {
-        if (!settings.students && typeof students !== "undefined" && Array.isArray(students)) {
-            settings.students = applyDeletionsToStudents(students, getDeletionsData());
+        if (!settings.students && Array.isArray(roster)) {
+            settings.students = applyDeletionsToStudents(roster, getDeletionsData());
         }
     }
 
@@ -4368,7 +4368,7 @@ function getWftTombstoneTimeMs(record, fieldName) {
     return isNaN(parsed) ? 0 : parsed;
 }
 
-function isStudentDeletedByTombstone(studentName, deletions) {
+function isStudentDeletedByTombstone(studentName, deletions, normalized) {
     var name = String(studentName || "").trim();
     var clean;
     var key;
@@ -4378,7 +4378,7 @@ function isStudentDeletedByTombstone(studentName, deletions) {
     var restoredMs;
 
     if (!name) return false;
-    clean = normalizeDeletionsData(deletions || {});
+    clean = normalized ? deletions : normalizeDeletionsData(deletions || {});
     key = getDeletedStudentKey(name);
     deletedEntry = Object.prototype.hasOwnProperty.call(clean.deletedStudents, key) ? clean.deletedStudents[key] : null;
     if (!deletedEntry) return false;
@@ -4469,6 +4469,25 @@ function saveWftStudentChange(change) {
         wftStudentChangeRecovery = null;
     }
     preflightWftRequiredStorage();
+    // Do not publish a stale tab's roster. Rebase only disjoint additions.
+    var rosterRaw = localStorage.getItem('wft_students');
+    function rosterConflict() {
+        var error = new Error('The roster changed in another tab. Copy any unsaved writing, reload and check the roster before trying again.');
+        error.rosterConflict = true;
+        throw error;
+    }
+    if (Array.isArray(change.students) && rosterRaw !== null) {
+        var stored = JSON.parse(rosterRaw);
+        if (JSON.stringify(stored) !== JSON.stringify(students)) {
+            if (!change.addOnly || !students.every(function(name) { return stored.includes(name); })) rosterConflict();
+            var extra = stored.filter(function(name) { return !students.includes(name); });
+            if (extra.some(function(name) {
+                return change.students.some(function(next) { return next.toLowerCase() === name.toLowerCase(); });
+            })) rosterConflict();
+            change.students = change.students.concat(extra).sort(function(a, b) { return a.localeCompare(b); });
+            change.priorRoster = stored;
+        }
+    }
     var draftWrites = typeof prepareWritingDraftStudentChange === 'function' ? prepareWritingDraftStudentChange(change) : {};
     var keys = ['wft_portfolio', WFT_DELETIONS_STORAGE_KEY];
     var rosterChanged = Array.isArray(change.students);
@@ -4484,6 +4503,7 @@ function saveWftStudentChange(change) {
     var previous = {};
     keys = keys.concat(Object.keys(draftWrites));
     keys.forEach(function(key) { previous[key] = localStorage.getItem(key); });
+    if (rosterChanged && previous.wft_students !== rosterRaw) rosterConflict();
     var savedPortfolio;
     try {
         // Save writing before markers; publish sync changes only after every required write succeeds.
@@ -4554,6 +4574,7 @@ function applyDeletionsToStudents(studentList, deletions) {
 function applyDeletionsToPortfolio(portfolio, deletions) {
     var cleanPortfolio = normalizePortfolioShape(portfolio || {});
     var cleanDeletions = normalizeDeletionsData(deletions || {});
+    var moves = cleanDeletions.sessionMoves || {};
     var result = Object.create(null);
     var settings = getRawSettings() || {};
     var studentName;
@@ -4573,6 +4594,9 @@ function applyDeletionsToPortfolio(portfolio, deletions) {
         for (i = 0; i < sessions.length; i += 1) {
             var session = sessions[i];
             var sessionId = getSessionKey(session);
+            // The same ID under the corrected name must survive a stale download.
+            var move = moves[JSON.stringify([studentName, sessionId])];
+            if (move && move.to && move.to !== studentName) continue;
 
             var studentId = session.studentId || portfolio[studentName].studentId || (settings.studentIdMap && Object.prototype.hasOwnProperty.call(settings.studentIdMap, studentName) ? settings.studentIdMap[studentName] : '');
             if (!isStudentSessionDeleted(sessionId, studentId, cleanDeletions, session.updatedAt || session.createdAt, session.lamportClock, studentName)) {
@@ -4593,10 +4617,11 @@ function mergeWftDeletions(localDeletions, cloudDeletions) {
     var merged = Object.assign(Object.create(null), cloneWftJson(cloudClean), cloneWftJson(localClean), getEmptyDeletionsData());
     var recordsByKey = {};
 
-    ['deletedStudents', 'restoredStudents', 'deletedSessions'].forEach(function (collection) {
-        var timeField = collection === 'restoredStudents' ? 'restoredAt' : 'deletedAt';
+    if (localClean.sessionMoves || cloudClean.sessionMoves) merged.sessionMoves = {};
+    ['deletedStudents', 'restoredStudents', 'deletedSessions', 'sessionMoves'].forEach(function (collection) {
+        var timeField = collection === 'restoredStudents' ? 'restoredAt' : collection === 'sessionMoves' ? 'movedAt' : 'deletedAt';
         [cloudClean, localClean].forEach(function (source) {
-            Object.keys(source[collection]).forEach(function (key) {
+            Object.keys(source[collection] || {}).forEach(function (key) {
                 var incoming = source[collection][key];
                 var current = merged[collection][key];
                 if (!current || getWftTombstoneTimeMs(incoming, timeField) >= getWftTombstoneTimeMs(current, timeField)) {
@@ -5007,6 +5032,7 @@ function syncWftSettingsIfNeeded(reason) {
     wftSyncLog("[WFT Sync] settings sync start", reason);
     var localSettings = getLocalSettingsSnapshot();
     var localHash = getSettingsFingerprint(localSettings);
+    var storedRoster = localStorage.getItem('wft_students');
     var counterSnapshot = wftSyncState.localSettingsCounter;
     var hadPending = wftSyncState.pendingSettingsPush;
     wftSyncLog("[WFT Sync] settings local snapshot", { hash: localHash, counter: counterSnapshot, hadPending: hadPending, studentCount: localSettings && localSettings.students ? localSettings.students.length : 0 });
@@ -5058,7 +5084,8 @@ function syncWftSettingsIfNeeded(reason) {
                     // If the roster/settings changed while this Drive read was in flight,
                     // refresh the local snapshot before applying anything from the cloud.
                     // This prevents an older cloud copy from briefly overwriting a just-added student.
-                    if (wftSyncState.localSettingsCounter !== counterSnapshot) {
+                    if (wftSyncState.localSettingsCounter !== counterSnapshot ||
+                        storedRoster !== localStorage.getItem('wft_students')) {
                         localSettings = getLocalSettingsSnapshot();
                         localHash = getSettingsFingerprint(localSettings);
                         counterSnapshot = wftSyncState.localSettingsCounter;
@@ -5097,6 +5124,7 @@ function syncWftDeletionsIfNeeded(reason) {
     wftSyncLog("[WFT Sync] deletions sync start", reason);
     var localDeletions = getDeletionsData();
     var localHash = getDeletionsFingerprint(localDeletions);
+    var storedDeletions = localStorage.getItem(WFT_DELETIONS_STORAGE_KEY);
     var counterSnapshot = wftSyncState.localDeletionsCounter;
     var hadPending = wftSyncState.pendingDeletionsPush;
     var counts = getWftDeletionCounts(localDeletions);
@@ -5124,7 +5152,7 @@ function syncWftDeletionsIfNeeded(reason) {
             }
 
             if (!canonical) {
-                if (!hadPending && counts.students === 0 && counts.restores === 0 && counts.sessions === 0) {
+                if (!hadPending && counts.students === 0 && counts.restores === 0 && counts.sessions === 0 && !Object.keys(localDeletions.sessionMoves || {}).length) {
                     wftSyncLog("[WFT Sync][DELETIONS] decision", "skip-no-cloud-no-local-deletions", { localHash: localHash });
                     return false;
                 }
@@ -5142,7 +5170,8 @@ function syncWftDeletionsIfNeeded(reason) {
                 var merged = mergeWftDeletions(localDeletions, cloudDeletions || {});
                 var mergedHash;
 
-                if (wftSyncState.localDeletionsCounter !== counterSnapshot) {
+                if (wftSyncState.localDeletionsCounter !== counterSnapshot ||
+                    storedDeletions !== localStorage.getItem(WFT_DELETIONS_STORAGE_KEY)) {
                     localDeletions = getDeletionsData();
                     localHash = getDeletionsFingerprint(localDeletions);
                     counterSnapshot = wftSyncState.localDeletionsCounter;
@@ -5338,12 +5367,49 @@ function refreshPortfolioUiAfterCloudMerge() {
     }
 }
 
+function checkPortfolioOwnership(merged, sources, deletions) {
+    // Older corrections can predate the move log. Never guess which owner to keep.
+    var owners = Object.create(null);
+    Object.keys(merged).forEach(function(name) {
+        (merged[name].sessions || []).forEach(function(session) {
+            var id = session.id;
+            if (!id) return;
+            if (owners[id] && owners[id] !== name) {
+                throw new Error('The same writing appears under two student names. Check both portfolios and download a backup before syncing again.');
+            }
+            owners[id] = name;
+        });
+    });
+
+    // Drive can receive the move log before it receives the corrected portfolio.
+    // Preserve the last copy until the destination or a subsequent deletion arrives.
+    var moves = deletions.sessionMoves;
+    if (!moves) return;
+    sources.forEach(function(source) {
+        Object.keys(source).forEach(function(name) {
+            if (!source[name] || !Array.isArray(source[name].sessions)) return;
+            source[name].sessions.forEach(function(session) {
+                var id = getSessionKey(session);
+                var move = moves[JSON.stringify([name, id])];
+                if (!move || move.to === name || owners[id]) return;
+                if (isStudentDeletedByTombstone(move.to, deletions) ||
+                    isStudentSessionDeleted(id, session.studentId, deletions, session.updatedAt || session.createdAt, session.lamportClock, move.to)) return;
+                throw new Error('The corrected portfolio has not arrived yet. Sync the device that renamed the student, then retry here.');
+            });
+        });
+    });
+}
+
 function syncWftPortfolioIfNeeded(reason) {
     preflightWftRequiredStorage();
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) return Promise.reject(getWftStudentChangeRecoveryError());
     wftSyncLog("[WFT Sync] portfolio sync start", reason);
     var deletions = getDeletionsData();
-    var localPortfolio = applyDeletionsToPortfolio(getLocalPortfolioSnapshot(), deletions);
+    // Sync counters belong to one tab. A different tab may change the stored
+    // portfolio while this one is waiting for Drive.
+    var storedPortfolio = localStorage.getItem('wft_portfolio');
+    var original = getLocalPortfolioSnapshot();
+    var localPortfolio = applyDeletionsToPortfolio(original, deletions);
     var localHash = getPortfolioFingerprint(localPortfolio);
     var counterSnapshot = wftSyncState.localPortfolioCounter;
     var hadPending = wftSyncState.pendingPortfolioPush;
@@ -5352,7 +5418,8 @@ function syncWftPortfolioIfNeeded(reason) {
     function hasNewerLocalPortfolio() {
         preflightWftRequiredStorage();
         getLocalPortfolioSnapshot();
-        if (wftSyncState.localPortfolioCounter === counterSnapshot) return false;
+        if (wftSyncState.localPortfolioCounter === counterSnapshot &&
+            localStorage.getItem('wft_portfolio') === storedPortfolio) return false;
         // A slow Drive response must not overwrite or acknowledge a newer local save.
         wftSyncState.needsSyncAfterCurrent = true;
         return true;
@@ -5386,7 +5453,9 @@ function syncWftPortfolioIfNeeded(reason) {
                 }
 
                 wftSyncLog("[WFT Sync][PORTFOLIO] decision", "create-remote", { localHash: localHash });
-                return uploadWftJsonFilePromise(WFT_PORTFOLIO_FILENAME, applyDeletionsToPortfolio(localPortfolio, getDeletionsData())).then(function (fileId) {
+                var outgoing = applyDeletionsToPortfolio(localPortfolio, getDeletionsData());
+                checkPortfolioOwnership(outgoing, [original], getDeletionsData());
+                return uploadWftJsonFilePromise(WFT_PORTFOLIO_FILENAME, outgoing).then(function (fileId) {
                     wftSyncState.portfolioFileId = fileId || wftSyncState.portfolioFileId;
                     recordPortfolioSync(localHash);
                     return true;
@@ -5406,10 +5475,12 @@ function syncWftPortfolioIfNeeded(reason) {
                     cloudHash = getPortfolioFingerprint(cloudNormalized);
                     merged = mergeWftPortfolios(applyDeletionsToPortfolio(mergedFromDuplicates || localPortfolio, getDeletionsData()), cloudNormalized);
                     merged = applyDeletionsToPortfolio(merged, getDeletionsData());
+                    checkPortfolioOwnership(merged, [original, cloudPortfolio], getDeletionsData());
                     mergedHash = getPortfolioFingerprint(merged);
 
-                    if (mergedHash !== localHash) {
+                    if (mergedHash !== getPortfolioFingerprint(original)) {
                         savePortfolioLocalOnly(merged, "cloud-merge");
+                        storedPortfolio = localStorage.getItem('wft_portfolio');
                         refreshPortfolioUiAfterCloudMerge();
                     }
 
@@ -6280,11 +6351,11 @@ function mergePortfolioData(base, incoming) {
 }
 
 function scoreBadgeColor(score) {
-    if (score == null) return '#94a3b8';
-    if (score >= 80) return '#10b981';
-    if (score >= 65) return '#2563eb';
-    if (score >= 50) return '#f59e0b';
-    return '#ef4444';
+    if (score == null) return '#475569';
+    if (score >= 80) return '#04734f';
+    if (score >= 65) return '#1d4ed8';
+    if (score >= 50) return '#92400e';
+    return '#b91c1c';
 }
 
 function getRubricScoreColorClass(score) {
@@ -6591,14 +6662,36 @@ function removeStudentSession(studentName, sessionId) {
 
 async function deletePortfolioSession(studentName, sessionId) {
     if (!studentName || !sessionId) return;
-    if (!(await wftConfirm('Remove this piece of writing from the portfolio?', {
+    var record = getPortfolioData()[studentName];
+    var at = record && findPortfolioSessionIndex(record.sessions, sessionId);
+    var entry = record && record.sessions[at];
+    var pending = typeof getPendingPortfolioSync === 'function' && getPendingPortfolioSync();
+    var source = pending && pending.replaceSource;
+    var pendingRaw = typeof PENDING_PORTFOLIO_SYNC_KEY !== 'undefined' && localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY);
+    var linked = source && (source.sourceStudentName || source.studentName) === studentName &&
+        String(source.sourceSessionId || source.sessionId) === String(sessionId);
+    var description = entry && (entry.title || 'Untitled writing') + (entry.date ? ' (' + entry.date + ')' : '');
+    var message = 'Remove ' + (description || 'this piece of writing') + ' from the portfolio for ' + studentName + '?';
+    if (linked) message += ' A reassessment is waiting to replace this piece. If you remove it, review the reassessment in Writing Tool to keep it as a new entry or discard it.';
+    if (!(await wftConfirm(message, {
         title: 'Delete Portfolio Entry',
         confirmText: 'Remove Entry',
         danger: true
     }))) return;
     try {
+        if (typeof PENDING_PORTFOLIO_SYNC_KEY !== 'undefined' && pendingRaw !== localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY)) {
+            alert('A pending report changed. Reload and review the portfolio before removing this piece.');
+            return;
+        }
+        var latest = getPortfolioData()[studentName];
+        if (entry && (!latest || JSON.stringify(latest.sessions[findPortfolioSessionIndex(latest.sessions, sessionId)]) !== JSON.stringify(entry))) {
+            alert('This piece changed while you were reviewing it. Reopen the portfolio and check the entry.');
+            return;
+        }
         if (!removeStudentSession(studentName, sessionId)) {
             alert('This portfolio entry could not be found. Please refresh the portfolio before trying again.');
+        } else if (typeof updateSyncPortfolioButtonState === 'function') {
+            updateSyncPortfolioButtonState();
         }
     } catch (e) {
         wftDebugError('Portfolio entry removal failed:', e);
@@ -6877,13 +6970,18 @@ function refreshPortfolioDropdown() {
     if (!sel) return;
     var prev = sel.value;
     sel.innerHTML = '<option value="">-- Select a student to view progress --</option>';
-    students.forEach(function(name) {
+    var portfolio = getPortfolioData();
+    // Keep saved work reachable even if an older tab lost the roster entry.
+    var available = students.concat(Object.keys(portfolio).filter(function(name) {
+        return !students.includes(name) && portfolio[name] && Array.isArray(portfolio[name].sessions) && portfolio[name].sessions.length > 0;
+    }));
+    available.forEach(function(name) {
         var opt = document.createElement('option');
         opt.value = name;
-        opt.textContent = name;
+        opt.textContent = students.includes(name) ? name : name + ' (saved work only)';
         sel.appendChild(opt);
     });
-    if (prev && students.indexOf(prev) !== -1) {
+    if (prev && available.includes(prev)) {
         sel.value = prev;
     }
     updateExportSelectedStudentButton();
@@ -7201,6 +7299,14 @@ function renderWftPortfolioScoreStatHtml(label, score, trendHtml) {
     return '<div class="portfolio-stat-card"><div class="stat-label">' + label + '</div><div class="stat-value">' + (score != null ? score + '%' : 'Not scored') + '</div>' + trendHtml + '</div>';
 }
 
+function formatWftTrend(trend) {
+    if (trend == null) return '';
+    if (trend === 0) return 'No change from previous writing';
+    var change = Number(Math.abs(trend).toFixed(2));
+    var amount = change === 0 ? 'less than 0.01 percentage point' : change + (change === 1 ? ' percentage point' : ' percentage points');
+    return (trend > 0 ? 'Up ' : 'Down ') + amount + ' from previous writing';
+}
+
 function renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys) {
     function calculateTrend() {
         var prevOverall = getNumericAssessmentScore(prevSession && prevSession.overall);
@@ -7208,16 +7314,9 @@ function renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys) {
     }
 
     function renderTrendHtml() {
-        var trendHtml = '';
-        if (trend != null) {
-            // Remove binary subtraction noise while keeping hundredth-point score changes.
-            var change = Number(Math.abs(trend).toFixed(2));
-            var amount = change === 0 && trend !== 0 ? 'less than 0.01 percentage point' : change + (change === 1 ? ' percentage point' : ' percentage points');
-            if (trend > 0) trendHtml = '<div class="stat-trend trend-up">Up ' + amount + ' from previous writing</div>';
-            else if (trend < 0) trendHtml = '<div class="stat-trend trend-down">Down ' + amount + ' from previous writing</div>';
-            else trendHtml = '<div class="stat-trend trend-flat">No change from previous writing</div>';
-        }
-        return trendHtml;
+        if (trend == null) return '';
+        var direction = trend > 0 ? 'up' : trend < 0 ? 'down' : 'flat';
+        return '<div class="stat-trend trend-' + direction + '">' + formatWftTrend(trend) + '</div>';
     }
 
     var latestSession = sessions[sessions.length - 1];
@@ -7269,11 +7368,22 @@ function renderWftPortfolioSessionActionsHtml(name, sess, si) {
     + '</div>';
 }
 
+function practicePortfolioNote() {
+    return 'Practice only. Spelling and grammar were not checked.';
+}
+
+function renderPracticePortfolioContent(session) {
+    var text = session.originalText || '';
+    return '<div class="session-practice"><h5>Original Writing</h5><pre>' + escapeHtml(text) + '</pre>'
+        + '<p>' + practicePortfolioNote() + '</p><p><strong>' + escapeHtml(practiceRevisionQuestion(text)) + '</strong></p></div>';
+}
+
 function renderWftPortfolioSessionCardHtml(name, sess, si) {
     var scoreColor = scoreBadgeColor(getNumericAssessmentScore(sess.overall));
     var chipsHtml = '';
     var sessionId = sess.id || sess.createdAt || String(si);
-    getSessionCategoryKeys(sess).forEach(function(key) {
+    var practice = isPracticeNotebook(sess);
+    if (!practice) getSessionCategoryKeys(sess).forEach(function(key) {
         var value = getNumericAssessmentScore(sess.categoryScores && sess.categoryScores[key]);
         if (value == null) value = '-';
         var chipClass = getRubricScoreColorClass(value);
@@ -7296,16 +7406,16 @@ function renderWftPortfolioSessionCardHtml(name, sess, si) {
     return '<div class="session-card">'
         + '<details class="portfolio-session-details"><summary class="portfolio-session-summary">'
         + renderWftPortfolioSessionHeaderHtml(sess, scoreColor)
-        + '<span class="session-next-goal"><strong>Next goal:</strong> ' + escapeHtml(nextGoal) + '</span>'
+        + '<span class="session-next-goal">' + (practice ? 'Practice only' : '<strong>Next goal:</strong> ' + escapeHtml(nextGoal)) + '</span>'
         + '</summary><div class="portfolio-session-body">'
         + renderWftPortfolioSessionMetaHtml(sess)
-        + '<div class="session-chip-row">' + chipsHtml + '</div>'
+        + (practice ? renderPracticePortfolioContent(sess) : '<div class="session-chip-row">' + chipsHtml + '</div>'
         + detailedFeedbackButtonHtml
         + '<div class="session-artifact-grid">'
         + '<div class="session-artifact-box"><h5>Original Writing</h5><pre>' + escapeHtml(sess.originalText || '') + '</pre></div>'
         + '<div class="session-artifact-box"><h5>Corrected Writing</h5><div class="session-rich-html corrected-writing-html">' + getPortfolioCorrectedHtml(sess) + '</div></div>'
         + '<div class="session-artifact-box"><h5>Teacher Notes</h5><div class="session-rich-html">' + renderWftPortfolioTeacherNotesHtml(feedback) + '</div></div>'
-        + '</div>'
+        + '</div>')
         + imageStripHtml
         + '<div class="session-remove-action"><button type="button" class="btn-delete" data-student="' + escapeHtml(name) + '" data-session="' + escapeHtml(sessionId) + '" onclick="deletePortfolioSession(this.dataset.student, this.dataset.session)">Remove from Portfolio</button></div>'
         + '</div></details>'
@@ -8226,7 +8336,7 @@ function updateSyncPortfolioButtonState() {
     var activeStudent = getActivePortfolioStudentName();
     var currentSignature = getCurrentPortfolioSessionSignature();
     var ids = ['syncPortfolioBtnTop', 'syncPortfolioBtnBottom'];
-    var needsRecovery = pendingNeedsRecovery(pending);
+    var needsRecovery = pendingRecoveryReason(pending);
     for (var i = 0; i < ids.length; i++) {
         var btn = document.getElementById(ids[i]);
         if (!btn) continue;
@@ -8234,7 +8344,7 @@ function updateSyncPortfolioButtonState() {
         if (needsRecovery) {
             btn.disabled = true;
             btn.classList.remove('btn-ready', 'is-syncing', 'synced-done');
-            if (label) label.textContent = 'Review previous report first';
+            if (label) label.textContent = needsRecovery === 'source' ? 'Review reassessment first' : 'Review previous report first';
         } else if (isAnalyzing && !manualSyncInProgress) {
             btn.disabled = true;
         } else if ((pending || wftSyncState.pendingPortfolioPush) && !manualSyncInProgress) {
@@ -8267,7 +8377,7 @@ function updateSyncPortfolioButtonState() {
             if (label) label.textContent = 'Analyze First';
         }
     }
-    if (typeof refreshTeacherWorkflow === 'function') refreshTeacherWorkflow();
+    if (typeof refreshTeacherWorkflow === 'function') refreshTeacherWorkflow(needsRecovery);
 }
 
 function commitPendingPortfolioReplacement(pending) {

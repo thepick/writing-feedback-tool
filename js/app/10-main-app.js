@@ -155,10 +155,10 @@ function addStudent(copyName) {
     // Roster edits alone must not move unassigned writing or dismiss its report.
     var owner = !selectedStudent && (document.getElementById('studentWriting').value.trim() || selectedImages.length) ? '' : name;
     try {
-        saveWftStudentChange({ students: nextStudents, selectedStudent: owner, deletions: deletions });
+        saveWftStudentChange({ addOnly: true, students: nextStudents, selectedStudent: owner, deletions: deletions });
     } catch (e) {
         wftDebugError('Student addition failed:', e);
-        alert(e.wftStudentChangeRecovery ? e.message : 'The student could not be added. The student list has been kept. Please try again.');
+        alert(e.wftStudentChangeRecovery || e.rosterConflict ? e.message : 'The student could not be added. The student list has been kept. Please try again.');
         return;
     }
     renderStudentList();
@@ -175,12 +175,17 @@ function addStudent(copyName) {
 
 async function removeStudent(name) {
     if (!name) return;
-    if (!(await wftConfirm("Delete this student from the current class and portfolio? This student will not be restored from backups. A pending report will stay separate for review.", {
+    var ownerBefore = writingOwnerGeneration(name);
+    if (!(await wftConfirm("Delete “" + name + "” from the current class and portfolio? This student will not be restored from backups. A pending report will stay separate for review.", {
         title: "Delete Student",
         confirmText: "Delete Student",
         danger: true
     }))) return;
 
+    if (ownerBefore !== writingOwnerGeneration(name)) {
+        alert('The roster changed in another tab. Reload and review the student before deleting.');
+        return;
+    }
     var portfolio = getPortfolioData();
     var deletions = getDeletionsData();
     recordRemovedWriting(name, portfolio, deletions);
@@ -192,7 +197,7 @@ async function removeStudent(name) {
             selectedStudent: selectedStudent === name ? "" : selectedStudent });
     } catch (e) {
         wftDebugError('Student deletion failed while saving changes:', e);
-        alert(e.wftStudentChangeRecovery ? e.message : 'The student could not be deleted because the changes could not be saved. The student list and writing have been kept. Please try again.');
+        alert(e.wftStudentChangeRecovery || e.rosterConflict ? e.message : 'The student could not be deleted because the changes could not be saved. The student list and writing have been kept. Please try again.');
         return;
     }
     renderStudentList();
@@ -379,6 +384,7 @@ async function renameStudent(oldName) {
         return;
     }
 
+    var ownerBefore = writingOwnerGeneration(oldName);
     var inputValue = await wftTextInput("Enter the corrected student name.", {
         title: "Rename Student",
         label: "New student name",
@@ -414,6 +420,10 @@ async function renameStudent(oldName) {
         return;
     }
 
+    if (ownerBefore !== writingOwnerGeneration(oldName)) {
+        alert('The roster changed in another tab. Reload and review the student before renaming.');
+        return;
+    }
     // Dialogs yield to saves and sync; validate current state before staging the transaction.
     if (students.indexOf(oldName) === -1 || students.some(function(name) {
         return name !== oldName && String(name).toLowerCase() === newName.toLowerCase();
@@ -437,6 +447,21 @@ async function renameStudent(oldName) {
         }
         var deletions = getDeletionsData();
         clearStudentDeletion(newName, deletions);
+        // Keep exact owner/ID pairs in the synced change log. A later rename
+        // back must supersede the old marker even on a second device.
+        var moved = portfolio[newName];
+        if (moved && Array.isArray(moved.sessions)) {
+            var moves = deletions.sessionMoves || (deletions.sessionMoves = {});
+            moved.sessions.forEach(function(session) {
+                if (!session.id) return;
+                var from = JSON.stringify([oldName, String(session.id)]);
+                var to = JSON.stringify([newName, String(session.id)]);
+                var stamp = Math.max(Date.now(), (Date.parse(moves[from] && moves[from].movedAt) || 0) + 1,
+                    (Date.parse(moves[to] && moves[to].movedAt) || 0) + 1);
+                moves[from] = { to: newName, movedAt: new Date(stamp).toISOString() };
+                if (moves[to]) moves[to] = { to: newName, movedAt: moves[from].movedAt };
+            });
+        }
         if (String(oldName).toLowerCase() !== String(newName).toLowerCase()) {
             recordStudentDeletion(oldName, deletions);
         }
@@ -448,7 +473,7 @@ async function renameStudent(oldName) {
             students: nextStudents, selectedStudent: newName, draftRename: [oldName, newName] });
     } catch (e) {
         wftDebugError('Student rename failed while saving changes:', e);
-        alert(e.wftStudentChangeRecovery ? e.message : 'The student could not be renamed because the changes could not be saved. The original name and writing have been kept. If a report is pending, save it or resolve it before trying again.');
+        alert(e.wftStudentChangeRecovery || e.rosterConflict ? e.message : 'The student could not be renamed because the changes could not be saved. The original name and writing have been kept. If a report is pending, save it or resolve it before trying again.');
         return;
     }
     renderStudentList();
@@ -485,7 +510,7 @@ async function clearAllStudents() {
         saveWftStudentChange({ portfolio: {}, deletions: deletions, students: [], selectedStudent: "" });
     } catch (e) {
         wftDebugError('Clear student list failed while saving changes:', e);
-        alert(e.wftStudentChangeRecovery ? e.message : 'The student list could not be cleared because the changes could not be saved. The student list and writing have been kept. Please try again.');
+        alert(e.wftStudentChangeRecovery || e.rosterConflict ? e.message : 'The student list could not be cleared because the changes could not be saved. The student list and writing have been kept. Please try again.');
         return;
     }
     renderStudentList();
@@ -543,10 +568,10 @@ function importStudents(event) {
 
         nextStudents.sort(function(a, b) { return a.localeCompare(b); });
         try {
-            saveWftStudentChange({ students: nextStudents, selectedStudent: selectedStudent, deletions: deletions });
+            saveWftStudentChange({ addOnly: true, students: nextStudents, selectedStudent: selectedStudent, deletions: deletions });
         } catch (error) {
             wftDebugError('Student import failed:', error);
-            alert(error.wftStudentChangeRecovery ? error.message : 'The students could not be imported. The student list has been kept. Please try again.');
+            alert(error.wftStudentChangeRecovery || error.rosterConflict ? error.message : 'The students could not be imported. The student list has been kept. Please try again.');
             return;
         }
         renderStudentList();
@@ -1420,7 +1445,7 @@ async function resetCurrentClassData() {
         saveWftStudentChange({ portfolio: {}, deletions: deletions, students: [], selectedStudent: "" });
     } catch (e) {
         wftDebugError('[WFT Reset] Failed while saving changes:', e);
-        alert(e.wftStudentChangeRecovery ? e.message : 'The class could not be reset because the changes could not be saved. The student list and writing have been kept. Please try again.');
+        alert(e.wftStudentChangeRecovery || e.rosterConflict ? e.message : 'The class could not be reset because the changes could not be saved. The student list and writing have been kept. Please try again.');
         return;
     }
 
@@ -3713,6 +3738,7 @@ function summarizeStrengthForClosing(text) {
 }
 
 function buildEncouragingClosing(data) {
+    if (isPracticeNotebook(data)) return 'You put your idea into words. Now add a detail for your reader.';
     var text = document.getElementById("studentWriting") ? (document.getElementById("studentWriting").value || "") : "";
     var genreInfo = normalizeWritingGenreInfo((data && data.writingGenre) || (data && data.detailed && data.detailed.writingGenre) || currentWritingGenreInfo || detectWritingGenreInfo(text));
     var genre = genreInfo.safeReference || "piece of writing";
@@ -6019,18 +6045,21 @@ function printPortfolioNotebookSummary(studentName, sessionId) {
 
 async function resolvePreviousReport(restore) {
     var pending = getPendingPortfolioSync();
-    if (!pendingNeedsRecovery(pending) || manualSyncInProgress || isAnalyzing) return;
+    var reason = pendingRecoveryReason(pending);
+    if (!reason || reason === 'unreadable' || manualSyncInProgress || isAnalyzing) return;
+    var orphan = reason === 'source';
     try {
         var name = pending.studentName;
         var generation = writingOwnerGeneration(name);
         var raw = assertPendingOwner(pending);
-        var message = restore
-            ? 'Confirm that ' + name + ' is the original writer. This report will be ready to save as a separate entry. The current draft will stay unchanged.'
+        var message = restore && orphan
+            ? 'Keep this reassessment for ' + name + ' as a separate entry? The removed original will stay removed. Choose Save in Step 3 to finish.'
+            : restore ? 'Confirm that ' + name + ' is the original writer. This report will be ready to save as a separate entry. The current draft will stay unchanged.'
             : 'Discard the unsaved report for ' + name + ' and its pending photos? The current draft will stay unchanged.';
-        if (!await wftConfirm(message, { title: restore ? 'Same student?' : 'Discard previous report?',
-            confirmText: restore ? 'Yes, restore report' : 'Discard report', danger: !restore })) return;
+        if (!await wftConfirm(message, { title: restore ? (orphan ? 'Keep reassessment?' : 'Same student?') : 'Discard previous report?',
+            confirmText: restore ? (orphan ? 'Keep as new entry' : 'Yes, restore report') : 'Discard report', danger: !restore })) return;
         if (manualSyncInProgress || isAnalyzing || pending !== getPendingPortfolioSync() || raw !== assertPendingOwner(pending)
-            || generation !== writingOwnerGeneration(name)) throw new Error('Pending report changed');
+            || generation !== writingOwnerGeneration(name) || reason !== pendingRecoveryReason(pending)) throw new Error('Pending report changed');
         if (restore) {
             if (!students.includes(name) || !JSON.parse(localStorage.getItem('wft_students') || '[]').includes(name)
                 || isStudentDeletedByTombstone(name, getDeletionsData())) throw new Error('Roster changed');
@@ -6042,7 +6071,7 @@ async function resolvePreviousReport(restore) {
             pendingPortfolioSync = change.nextPending;
         } else clearPendingPortfolioSync();
         updateSyncPortfolioButtonState();
-        document.getElementById(restore ? 'reviewPendingButton' : 'studentWriting').focus();
+        document.getElementById(restore ? 'syncPortfolioBtnBottom' : 'studentWriting').focus();
     } catch (e) { reportAnalysisIssue(PENDING_CHANGED_NOTICE); }
 }
 
@@ -6183,7 +6212,7 @@ function showReportSettingsChanges(result, validTarget) {
     if (notice.textContent !== message) notice.textContent = message;
 }
 
-function refreshTeacherWorkflow() {
+function refreshTeacherWorkflow(checkedRecovery) {
     var validTarget = refreshWordTarget();
     var targetLabel = !isWordCountTargetEnabled() ? 'off' : validTarget ? getTargetWordCountValue() + ' words' : 'needs correction';
     var context = (selectedStudent || 'Unassigned writing') + ' · Grade ' + getActiveGradeLevel()
@@ -6191,6 +6220,11 @@ function refreshTeacherWorkflow() {
         + ' · Target ' + targetLabel
         + ' · Grammar strictness ' + document.getElementById('grammarStrictness').value + '/5';
     document.getElementById('assessmentContext').textContent = context;
+    var fullName = document.getElementById('writerName');
+    if (fullName) {
+        fullName.hidden = !selectedStudent;
+        if (fullName.textContent !== selectedStudent) fullName.textContent = selectedStudent;
+    }
     document.getElementById('writerGrade').textContent = 'Grade ' + getActiveGradeLevel() + (wftStudentGradeLevelOverride ? ' override' : ' class default');
     document.getElementById('unassignedOptions').hidden = !!selectedStudent || !document.getElementById('studentWriting').value.trim();
     document.getElementById('assignWriting').textContent = students.length ? 'Assign this writing' : 'Add student and copy this draft';
@@ -6220,7 +6254,7 @@ function refreshTeacherWorkflow() {
     }
     document.getElementById('setupStudentAction').hidden = students.length > 0;
     document.getElementById('reportEmptyState').hidden = !!latestAnalysisData || !!pending;
-    var recovery = pendingNeedsRecovery(pending);
+    var recovery = typeof checkedRecovery === 'string' ? checkedRecovery : pendingRecoveryReason(pending);
     var sameReport = !!(pending && !recovery && latestAnalysisData && resultOwner === pending.studentName
         && pending.signature && pending.signature === getCurrentPortfolioSessionSignature());
     document.getElementById('pendingReview').hidden = !pending || sameReport;
@@ -6228,7 +6262,14 @@ function refreshTeacherWorkflow() {
         ? pending.studentName + ' has a report waiting to be saved' + reportTargetDescription(pending.sessionData) + '. Review it before saving or starting another analysis.' : '';
     document.getElementById('previousReportActions').hidden = !recovery;
     document.getElementById('restorePreviousReport').hidden = !recovery || !students.includes(pending.studentName);
-    if (recovery) {
+    document.getElementById('restorePreviousReport').textContent = recovery === 'source' ? 'Keep as new entry' : 'Restore for the same student';
+    if (recovery === 'source') {
+        document.getElementById('pendingOwner').textContent = 'The original entry for ' + pending.studentName +
+            ' is gone. Review the pending reassessment, then keep it as a new entry or discard it.';
+    } else if (recovery === 'unreadable') {
+        document.getElementById('previousReportActions').hidden = true;
+        document.getElementById('pendingOwner').textContent = 'Could not check the saved record. Keep this tab open and download an emergency backup in Settings.';
+    } else if (recovery) {
         document.getElementById('pendingOwner').textContent = 'Previous roster · ' + pending.studentName + reportTargetDescription(pending.sessionData)
             + '. This report is separate from the current roster. Review or print it before discarding. '
             + (students.includes(pending.studentName) ? 'Restore it only if this is the same student.' : 'To restore it, first add the original student by name.');

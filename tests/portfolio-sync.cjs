@@ -33,7 +33,7 @@ function setup({ files = [{ id: 'canonical' }], pending = true, findGate, downlo
         noteDuplicateWftFiles() {}, chooseCanonicalWftFile: entries => entries[0], setCachedWftDriveFileId() {},
         downloadWftJsonFilePromise: id => downloadGate ? downloadGate.wait() : Promise.resolve(clone(duplicates[id] || cloudPortfolio)),
         uploadWftJsonFilePromise: (name, data) => { uploads.push(clone(data)); return uploadGate ? uploadGate.wait() : Promise.resolve('uploaded'); },
-        localStorage: { setItem(key, value) { assert.equal(key, 'wft_portfolio'); if (failSave) throw new Error('Storage full'); local = JSON.parse(value); writes.push(clone(local)); } },
+        localStorage: { getItem() { return JSON.stringify(local); }, setItem(key, value) { assert.equal(key, 'wft_portfolio'); if (failSave) throw new Error('Storage full'); local = JSON.parse(value); writes.push(clone(local)); } },
         renderStudentPortfolio() {}, refreshPortfolioDropdown() {}, wftSyncLog() {}, wftDebugWarn() {}
     });
     return { app, state, writes, uploads, get local() { return local; }, recover() { failSave = false; }, edit() { local = portfolio('old', 'new'); state.localPortfolioCounter++; state.pendingPortfolioPush = true; } };
@@ -127,6 +127,20 @@ function setupTimestampConflict(localNewer) {
     failure.recover();
     await failure.app.syncWftPortfolioIfNeeded('recovery');
     assert.deepEqual(failure.uploads[0].Alice.sessions.map(s => s.id).sort(), ['cloud', 'old']);
+    const moved = { sessionMoves: { '["Alice","old"]': {to:'Alicia', movedAt:'2026-10-02'} } };
+    const incomplete = setup({deletions:moved,cloudPortfolio:portfolio('old')});
+    await assert.rejects(incomplete.app.syncWftPortfolioIfNeeded('partial'), /corrected portfolio has not arrived/);
+    assert.deepEqual(incomplete.local,portfolio('old'));
+    assert.deepEqual(incomplete.uploads,[]);
+    const corrected = { Alicia:portfolio('old').Alice };
+    const complete = setup({deletions:moved,localPortfolio:{...portfolio('old'),...corrected},cloudPortfolio:corrected});
+    await complete.app.syncWftPortfolioIfNeeded('completed');
+    assert.equal(complete.local.Alice.sessions.length,0);
+    assert.equal(complete.local.Alicia.sessions[0].id,'old');
+    const create = setup({files:[],deletions:moved,localPortfolio:{...portfolio('old'),...corrected}});
+    await create.app.syncWftPortfolioIfNeeded('first upload');
+    assert.equal(create.uploads[0].Alicia.sessions[0].id,'old');
+    assert.equal(create.uploads[0].Alice.sessions.length,0);
     const stable = setup();
     assert.equal(await stable.app.syncWftPortfolioIfNeeded('test'), true);
     assert.equal(stable.state.pendingPortfolioPush, false);
