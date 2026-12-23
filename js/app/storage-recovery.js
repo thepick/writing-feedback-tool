@@ -12,6 +12,55 @@ function wftWorkspacePrefix(id) {
     return id ? 'wft:account:' + encodeURIComponent(id) + ':' : '';
 }
 var wftStoragePrefix = wftWorkspacePrefix(wftWorkspaceId);
+var DRIVE_TOKEN_SESSION_KEY = "wft_drive_token_session_gmail_v1";
+
+// Check the owner before any roster, draft or IndexedDB initialization.
+// A signed-out page must never default to the original teacher's keys.
+function wftRetainedOwner() {
+    var owner = wftWorkspaceId || localStorage.getItem(WFT_PRIMARY_OWNER);
+    if (owner) return owner;
+    var receipt = JSON.parse(localStorage.getItem('wft_portfolio_upload') || 'null');
+    return receipt && receipt.account || '';
+}
+
+var wftWorkspaceLocked = true;
+var wftSignInOnly = (function() {
+    try {
+        wftWorkspaceLocked = !!wftRetainedOwner();
+        if (!wftWorkspaceLocked) return false;
+        var session = wftWorkspace.resume || JSON.parse(sessionStorage.getItem(wftStoragePrefix + DRIVE_TOKEN_SESSION_KEY) || 'null');
+        return !(session && (session.token || session.accessToken) && (session.expiresAt || session.tokenExpiresAt) > Date.now());
+    } catch (e) { return true; }
+})();
+if (wftSignInOnly) wftStoragePrefix = 'wft:locked:';
+
+function setWftWorkspaceLocked(locked) {
+    wftWorkspaceLocked = locked;
+    document.body.classList.toggle('workspace-locked', locked);
+    var gate = document.getElementById('workspaceGate');
+    if (!gate) return;
+    gate.hidden = !locked;
+    var localClass = document.getElementById('returnToLocalClass');
+    try { localClass.hidden = !wftWorkspaceId || !!localStorage.getItem(WFT_PRIMARY_OWNER); }
+    catch (e) { localClass.hidden = true; }
+    if (locked) {
+        // A different tab can claim this class while a roster dialog is open.
+        // Dismiss dialogs from the old view, including nested confirmations.
+        while (wftDialogStack.length) {
+            var entry = wftDialogStack[wftDialogStack.length - 1];
+            if (entry.onDismiss) entry.onDismiss();
+            if (entry === wftDialogStack[wftDialogStack.length - 1]) break;
+        }
+        gate.inert = false;
+        document.getElementById('workspaceSignIn').focus();
+    }
+}
+setWftWorkspaceLocked(wftWorkspaceLocked);
+window.addEventListener('storage', function(event) {
+    // Another tab may have connected a previously unclaimed local class.
+    if (!wftWorkspaceId && event.key === WFT_PRIMARY_OWNER && event.newValue &&
+        (!window.googleUser || googleUser.id !== event.newValue)) setWftWorkspaceLocked(true);
+});
 
 function wftScopedStorage(area) {
     function keys() {

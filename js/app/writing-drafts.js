@@ -327,6 +327,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('storage', function(event) {
         if (event.key && event.key !== wftStoragePrefix + 'wft_portfolio') return;
         wftSourcePresence = null;
+        reconcileSavedReport();
         var pending = getPendingPortfolioSync();
         if (pending && pending.replaceSource) updateSyncPortfolioButtonState();
     });
@@ -405,19 +406,61 @@ function stageRosterReport(change, writes, removed) {
     }
 }
 
+// Bulk actions also remove unassigned writing and drafts outside the roster.
+function classDraftOwners() {
+    var owners = new Set(students.concat('', wftWritingDraft ? wftWritingDraft.owner : ''));
+    for (var key of wftLocal.keys()) {
+        if (key.startsWith(WFT_WRITING_DRAFT_PREFIX)) owners.add(decodeURIComponent(key.slice(WFT_WRITING_DRAFT_PREFIX.length)));
+    }
+    return Array.from(owners).sort();
+}
+
+async function confirmClassDraftRemoval(message, options, commit) {
+    try {
+        var owners = classDraftOwners();
+        var reviewed = new Map(owners.map(function(name) { return [name, wftReadDraft(name).raw]; }));
+        if (!await wftConfirm(message, options)) return;
+
+        // Hold the same locks as the writers until the synchronous roster
+        // transaction finishes. Never wait behind a pending draft publication.
+        async function checkAndCommit(index) {
+            if (navigator.locks && index < owners.length) {
+                var name = owners[index];
+                return navigator.locks.request(wftStoragePrefix + wftWritingDraftKey(name), { ifAvailable: true }, function(lock) {
+                    if (!lock) return warn(name);
+                    return checkAndCommit(index + 1);
+                });
+            }
+            // A writer may have queued behind one of our earlier locks while
+            // we acquired the others. Let that draft publish before retrying.
+            if (navigator.locks) {
+                var pending = (await navigator.locks.query()).pending;
+                var prefix = wftStoragePrefix + WFT_WRITING_DRAFT_PREFIX;
+                var writer = pending.find(function(request) { return request.name.startsWith(prefix); });
+                if (writer) return warn(decodeURIComponent(writer.name.slice(prefix.length)));
+            }
+            for (var owner of new Set(owners.concat(classDraftOwners()))) {
+                if (!reviewed.has(owner) || reviewed.get(owner) !== wftReadDraft(owner).raw) return warn(owner);
+            }
+            commit();
+        }
+        function warn(name) {
+            alert((name ? 'The draft for ' + name : 'Unassigned writing') +
+                ' changed or is still saving. Review the writing before clearing the class.');
+        }
+        await checkAndCommit(0);
+    } catch (e) {
+        alert('The class drafts could not be checked. Keep this tab open and review the writing before trying again.');
+    }
+}
+
 // These writes participate in the existing roster transaction and rollback.
 function prepareWritingDraftStudentChange(change) {
     if (!Array.isArray(change.students) || !wftWritingDraft) return {};
     if (!wftSaveWritingDraft()) throw new Error('Current draft could not be preserved');
     var writes = {}, removed = students.filter(function(name) { return change.students.indexOf(name) === -1; });
     if (!change.students.length && !change.removeSingleStudent) {
-        removed.push('');
-        for (var key of wftLocal.keys()) {
-            if (key.indexOf(WFT_WRITING_DRAFT_PREFIX) !== 0) continue;
-            var owner = decodeURIComponent(key.slice(WFT_WRITING_DRAFT_PREFIX.length));
-            if (removed.indexOf(owner) === -1) removed.push(owner);
-        }
-        if (removed.indexOf(wftWritingDraft.owner) === -1) removed.push(wftWritingDraft.owner);
+        removed = classDraftOwners();
     }
     if (change.draftRename) {
         var oldName = change.draftRename[0], newName = change.draftRename[1];

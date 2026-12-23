@@ -722,6 +722,7 @@ function suggestSchoolYear() {
 }
 
 function getActivePortfolioForExport() {
+    if (wftWorkspaceLocked) throw new Error('Sign in to open this class.');
     if (driveAccessToken) assertWftWorkspaceAccount();
     preflightWftRequiredStorage();
     var deletions = normalizeDeletionsData(readWftRequiredStorage(WFT_DELETIONS_STORAGE_KEY));

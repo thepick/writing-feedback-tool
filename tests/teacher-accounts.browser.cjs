@@ -45,6 +45,7 @@ function pass(name) {
         await context.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
             if (window !== window.top || location.origin !== 'http://127.0.0.1:8765') return;
             const profile = id=>({id,name:'Teacher '+id,email:id+'@example.test'});
+            window.originalEnsure = GoogleDriveMigration.ensure;
             GoogleDriveMigration.ensure = async (_,id)=>({user:profile(id)});
             fetch = async (url,options)=>String(url).includes('/userinfo')
                 ? Response.json(profile(options.headers.Authorization.slice(7))) : Response.json({});
@@ -68,11 +69,16 @@ function pass(name) {
     const logout = async ()=>{
         await p.evaluate(()=>handleGoogleSignOut());
         await p.waitForFunction(()=>!driveAccessToken);
+        assert.ok(await el('workspaceGate').isVisible());
+        assert.ok(!await el('portfolioTabBtn').isVisible());
+        assert.ok(await p.evaluate(()=>{try { getActivePortfolioForExport();return false; } catch(e) {return /Sign in/.test(e.message);} }));
     };
     const switchTo = async id=>{
         await logout();
         await p.reload();
         await ready();
+        assert.ok(await el('workspaceGate').isVisible());
+        assert.deepEqual(await p.evaluate(()=>[students,studentWriting.value,Object.keys(getPortfolioData())]),[[],'',[]]);
         await login(id);
         await p.getByText('Switch Google accounts?',{exact:true}).waitFor();
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),320);
@@ -105,7 +111,19 @@ function pass(name) {
     const sync = ()=>p.evaluate(()=>syncWftNow('manual',{immediate:true}));
     try {
         await p.goto(url);await ready();
-        await admin();await add(nora);await add(mia);
+        if(process.env.WFT_AUDIT_IMAGES) await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'first7.png')});
+        assert.ok(await el('setupStudentAction').isVisible());
+        assert.ok(!await el('studentSelect').isVisible());
+        assert.equal(await p.getByText('Add them in Teacher Admin').isVisible(),false);
+        await click('setupStudentAction');
+        assert.equal(await p.evaluate(()=>document.activeElement.id),'studentNameInput');
+        await add(nora);await add(mia);
+        await analyze(nora,'I found a red rock.');
+        assert.equal(await el('practicePrompt').innerText(),'Where did you find the rock?');
+        assert.doesNotMatch(await el('reportContent').innerText(),/Your Writing Strength|Grow Goal|Overall score/i);
+        assert.ok(await el('studentSelect').isVisible());
+        if(process.env.WFT_AUDIT_IMAGES) await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'practice7.png')});
+        pass('First use offers one roster action and practice leads with the original and one revision question');
         await login('A');
         await p.getByText('Connect this class to Google Drive?',{exact:true}).waitFor();
         await p.keyboard.press('Escape');
@@ -114,6 +132,17 @@ function pass(name) {
         assert.equal(await p.evaluate(()=>localStorage.getItem(WFT_PRIMARY_OWNER)),null);
         // Simulate pre-upgrade data with no active receipt or saved owner.
         assert.ok(await p.evaluate(()=>wftLocal.keys().includes('wft_students')));
+        await el('imageUploadInput').setInputFiles(path.join(root,'apple-touch-icon.png'));
+        await p.waitForFunction(()=>selectedImages.length && !isPreparingImages);
+        await login('B');await p.locator('.wft-confirm-alternative').click();
+        await p.getByText('Finish photo changes first',{exact:true}).waitFor();
+        const bounds = await p.locator('.wft-confirm-dialog').boundingBox();
+        assert.ok(bounds.y>=0 && bounds.y+bounds.height<=840 && bounds.width<=320);
+        if(process.env.WFT_AUDIT_IMAGES) await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'photos7.png')});
+        await ok();
+        assert.ok(await p.evaluate(()=>ocrPanel.open && selectedImages.length===1 && document.activeElement===ocrPanel.querySelector('summary')));
+        await p.reload();await ready();
+        pass('A blocked account switch explains the photo issue in view and returns focus to the photos');
         await login('B');
         await p.getByText('Connect this class to Google Drive?',{exact:true}).waitFor();
         assert.match(await p.locator('.wft-confirm-body').innerText(),/Nora Moss/);
@@ -126,7 +155,29 @@ function pass(name) {
         await ready();
         assert.deepEqual(await p.evaluate(()=>students.slice().sort()),[mia,nora]);
         pass('An unassigned legacy class can stay local while another account opens separately');
+        const rosterTab = await context.newPage();
+        await rosterTab.goto(url);
+        await rosterTab.locator('#adminTabBtn').click();
+        if (!await rosterTab.locator('#studentNameInput').isVisible()) await rosterTab.locator('#toggleRosterBtn').click();
+        await rosterTab.getByRole('button',{name:'Manage Student'}).click();
+        await rosterTab.locator('#wftManageStudentSelect').waitFor();
         await login('A');await ok();await connected('A');
+        await rosterTab.locator('#workspaceGate').waitFor();
+        assert.equal(await rosterTab.locator('#wftManageStudentSelect').count(),0);
+        assert.doesNotMatch(await rosterTab.locator('body').innerText(),/Nora Moss|Mia Reed/);
+        await rosterTab.close();
+        pass('Connecting a class in another tab dismisses an open roster dialog and locks the original view');
+        assert.match(await el('pendingOwner').innerText(),/Created while signed out/);
+        await click('syncPortfolioBtnBottom');
+        assert.match(await p.locator('.wft-confirm-body').innerText(),/Nora Moss.*A@example.test[\s\S]*red rock/);
+        if(process.env.WFT_AUDIT_IMAGES) await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'review7.png')});
+        await p.keyboard.press('Escape');
+        assert.ok(!JSON.stringify(accounts.A).includes('red rock'));
+        assert.ok(await p.evaluate(()=>getPendingPortfolioSync()?.createdWhileSignedOut));
+        await click('syncPortfolioBtnBottom');await ok();
+        await p.waitForFunction(()=>!manualSyncInProgress && !getPendingPortfolioSync());
+        assert.ok(JSON.stringify(accounts.A).includes('red rock'));
+        pass('Signed-out work needs explicit confirmation of excerpt, student and destination account before saving');
         await analyze(nora,'Nora saw a brown owl.');await save();
         await admin();await remove(mia);await ok();
         await p.waitForFunction(n=>!students.includes(n),mia);
@@ -141,6 +192,30 @@ function pass(name) {
         assert.ok(!JSON.stringify(accounts.B).includes('brown owl'));
         assert.ok(!await p.evaluate(()=>wftLocal.keys().some(k=>wftLocal.getItem(k).includes('brown owl'))));
         pass('A synced student deletion cannot hide a namesake on the next account');
+        const fresh = await context.newPage();
+        await fresh.goto(url);
+        await fresh.locator('#workspaceGate').waitFor();
+        assert.deepEqual(await fresh.evaluate(()=>[students,studentWriting.value,Object.keys(getPortfolioData())]),[[],'',[]]);
+        assert.equal(await fresh.locator('#exportSelectedStudentBtn').isVisible(),false);
+        assert.equal(await fresh.locator('#studentWriting').isVisible(),false);
+        if(process.env.WFT_AUDIT_IMAGES) await fresh.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'locked.png')});
+        // Use the real account recovery dialog, with empty simulated Google
+        // file lists, to verify it remains usable in front of the locked view.
+        await fresh.evaluate(()=>{
+            GoogleDriveMigration.ensure = window.originalEnsure;
+            fetch = async url=>Response.json(String(url).includes('/userinfo')
+                ? {id:'C',email:'teacher-c@example.test'} : {files:[]});
+            finishWftGoogleSignInWithAccessToken('C',3600,'','test');
+        });
+        const recovery = fresh.getByRole('dialog',{name:'Keep your saved Google progress'});
+        await recovery.waitFor();
+        assert.ok(await recovery.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+        if (process.env.WFT_AUDIT_IMAGES) await fresh.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'recovery7.png')});
+        await recovery.getByRole('button',{name:'Cancel sign-in'}).click();
+        assert.ok(await fresh.locator('#workspaceSignIn').isVisible());
+        assert.doesNotMatch(await fresh.locator('body').innerText(),/Nora Moss|Mia Reed/);
+        await fresh.close();
+        pass('Fresh tabs and signed-out linked classes cannot display, edit or export either teacher’s records');
         await portfolio(nora);
         const [download] = await Promise.all([p.waitForEvent('download'),click('exportSelectedStudentBtn')]);
         const files = await JSZip.loadAsync(fs.readFileSync(await download.path()));
@@ -179,6 +254,8 @@ function pass(name) {
         pass('Supplied student IDs survive normalization and conflicting IDs stop merges and deletions');
         await admin();await add(mia);
         const q = await context.newPage();await q.goto(url);
+        await Promise.all([q.waitForEvent('load'),q.evaluate(()=>finishWftGoogleSignInWithAccessToken('A',3600,'','test'))]);
+        await q.waitForFunction(()=>googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
         await q.locator('#toolTabBtn').click();await q.locator('#studentSelect').selectOption(mia);
         await remove(mia);
         await p.locator('.wft-confirm-body').waitFor();
@@ -205,6 +282,38 @@ function pass(name) {
         await q.reload();await q.locator('#studentSelect').selectOption(mia);
         assert.equal(await q.locator('#studentWriting').inputValue(),'The comet had a tail.');
         assert.ok(await p.evaluate(n=>students.includes(n),mia));
+        // Pause the last lock request so a different tab can queue a write
+        // for an earlier student while the bulk transaction holds that lock.
+        await p.locator('button[onclick*="clearAllStudents()"]').first().click();
+        await p.evaluate(n=>{
+            const real = navigator.locks.request.bind(navigator.locks);
+            navigator.locks.request = (key,...args)=>key===wftStoragePrefix+wftWritingDraftKey(n)
+                ? new Promise(resolve=>{window.finishLocks=()=>{
+                    navigator.locks.request=real;
+                    resolve(real(key,...args));
+                };}) : real(key,...args);
+        },nora);
+        await ok();await p.waitForFunction(()=>window.finishLocks);
+        await q.locator('#studentWriting').fill('The whale crossed the bay.');
+        await q.waitForFunction(async n=>(await navigator.locks.query()).pending.some(x=>x.name===wftStoragePrefix+wftWritingDraftKey(n)),mia);
+        await Promise.all([p.waitForEvent('dialog'),p.evaluate(()=>{finishLocks();})]);
+        assert.match(dialogs.at(-1),/Mia Reed.*still saving/);
+        await p.waitForFunction(n=>wftReadDraft(n).record.current.text==='The whale crossed the bay.',mia);
+        pass('Clear waits for review when another tab queues a draft during lock acquisition');
+        for (const action of ['clearAllStudents','resetCurrentClassData']) {
+            await p.locator('button[onclick*="'+action+'()"]').first().click();
+            await p.locator('.wft-confirm-body').waitFor();
+            await q.locator('#studentSelect').selectOption(nora);
+            const writing = action==='clearAllStudents' ? 'The silver fish landed.' : 'The fish swam away.';
+            await q.locator('#studentWriting').fill(writing);
+            await p.waitForFunction(([n,t])=>wftReadDraft(n).record.current.text===t,[nora,writing]);
+            await Promise.all([p.waitForEvent('dialog'),ok()]);
+            assert.match(dialogs.at(-1),/Nora Moss.*changed or is still saving/);
+            assert.ok(await p.evaluate(n=>students.includes(n),nora));
+            await q.reload();await q.locator('#studentSelect').selectOption(nora);
+            assert.equal(await q.locator('#studentWriting').inputValue(),writing);
+        }
+        pass('Both bulk confirmations protect newer drafts for a different student across reload');
         await q.close();
         await p.reload();await connected('A');
         pass('Deletion stops for a queued draft write with both tabs on the same student');
@@ -219,6 +328,7 @@ function pass(name) {
         },mia);
         assert.match(archive.csv,/Assessment Status/);
         assert.match(archive.csv,/Practice only/);
+        assert.match(archive.summary,/Practice only/);
         for (const text of Object.values(archive)) assert.match(text,/What detail would help your reader picture this/);
         assert.doesNotMatch(archive.csv,/Add one detail about my idea/);
         pass('Practice status and prompt agree in both school-year archive formats');
@@ -231,7 +341,7 @@ function pass(name) {
         },mia);
         for (const text of mixed) {
             assert.doesNotMatch(text,/Old strength|Old goal/);
-            assert.ok(['Current strength','Older advice','Current goal'].every(x=>text.includes(x)));
+            assert.ok(['Current strength','Older advice','Current goal'].every(x=>text.split(x).length===2));
         }
         pass('Current and legacy fields resolve once per coaching item with fallback');
 
@@ -249,6 +359,24 @@ function pass(name) {
             await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'removed.png')});
         }
         pass('Deletion sync cannot mark the removed practice saved or restore the entry');
+
+        await analyze(mia,'I found a red boat.');await save();
+        assert.match(await el('reportWriter').innerText(),/Saved/);
+        const other = await context.newPage();await other.goto(url);
+        await Promise.all([other.waitForEvent('load'),other.evaluate(()=>finishWftGoogleSignInWithAccessToken('A',3600,'','test'))]);
+        await other.waitForFunction(()=>googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await other.locator('#portfolioTabBtn').click();
+        await other.locator('#portfolioStudentSelect').selectOption(mia);
+        await other.locator('.session-card summary').first().click();
+        await other.locator('.session-card .btn-delete').first().click();await other.locator('.wft-confirm-ok').click();
+        await p.waitForFunction(()=>reportWriter.textContent.includes('Removed from portfolio'));
+        assert.equal(await other.evaluate(()=>syncWftNow('manual',{immediate:true})),true);
+        assert.equal(await sync(),true);
+        assert.match(await el('syncPortfolioBtnBottom').innerText(),/Removed from portfolio/);
+        assert.equal(await el('studentWriting').inputValue(),'I found a red boat.');
+        assert.equal(accounts.A['wft-portfolio.json'][mia].sessions.length,0);
+        await other.close();
+        pass('Cross-tab removal invalidates both saved labels, keeps the draft and survives another sync');
 
         const cloud = accounts.A['wft-portfolio.json'];
         cloud['Nora Moon'] = cloud[nora];delete cloud[nora];

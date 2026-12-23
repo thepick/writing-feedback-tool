@@ -111,11 +111,13 @@ function wftConfirm(message, options) {
             return;
         }
 
+        if (window.wftWorkspaceLocked && !options.workspaceAccess) return resolve(false);
         ensureWftConfirmStyles();
         var suffix = document.getElementById('wftConfirmTitle') ? '-' + (++wftDialogSequence) : '';
 
         var backdrop = document.createElement('div');
         backdrop.className = 'wft-confirm-backdrop';
+        if (options.workspaceAccess) backdrop.classList.add('workspace-access');
         backdrop.setAttribute('role', 'presentation');
 
         var dialog = document.createElement('div');

@@ -111,6 +111,10 @@ function populateStudentDropdown() {
     var select = document.getElementById("studentSelect");
     if (!select) return;
     var currentValue = select.value || selectedStudent || "";
+    // A recovered draft can still have an owner when the roster is empty.
+    var showChoice = !!(students.length || currentValue);
+    document.getElementById('firstStudent').hidden = showChoice;
+    document.getElementById('studentChoice').hidden = !showChoice;
     select.innerHTML = '<option value="">-- Choose a student --</option>';
     students.forEach(function(name) {
         var option = document.createElement("option");
@@ -548,11 +552,14 @@ async function renameStudent(oldName) {
 
 async function clearAllStudents() {
     if (!students.length) return;
-    if (!(await wftConfirm("Delete the class roster and active portfolio? This removes every student, saved writing, and unsubmitted text draft from the current class. Copy any drafts you need first. A pending report will stay separate for review.", {
+    return confirmClassDraftRemoval("Delete the class roster and active portfolio? This removes every student, saved writing, and unsubmitted text draft from the current class. Copy any drafts you need first. A pending report will stay separate for review.", {
         title: "Clear Student List",
         confirmText: "Clear All",
         danger: true
-    }))) return;
+    }, clearReviewedStudentList);
+}
+
+function clearReviewedStudentList() {
     var deletions = getDeletionsData();
     recordRemovedClass(getPortfolioData(), deletions);
     try {
@@ -1480,14 +1487,14 @@ async function moveDuplicateSyncFilesToBackup() {
 }
 
 async function resetCurrentClassData() {
-    if (!(await wftConfirm("Reset the current class? This clears the student list, active portfolio, and unsubmitted text drafts. Copy drafts and save an archive or backup first.\n\nA pending report will stay separate for review. This does not create an archive.", {
+    return confirmClassDraftRemoval("Reset the current class? This clears the student list, active portfolio, and unsubmitted text drafts. Copy drafts and save an archive or backup first.\n\nA pending report will stay separate for review. This does not create an archive.", {
         title: "Reset Current Class",
         confirmText: "Reset Class",
         danger: true
-    }))) {
-        return;
-    }
+    }, resetReviewedClass);
+}
 
+function resetReviewedClass() {
     var deletions = getDeletionsData();
     recordRemovedClass(getPortfolioData(), deletions);
     try {
@@ -6308,14 +6315,13 @@ function refreshTeacherWorkflow(checkedRecovery) {
         if (analyze.textContent !== label) analyze.textContent = label;
         analyze.setAttribute('data-default-label', label);
     }
-    document.getElementById('setupStudentAction').hidden = students.length > 0;
     document.getElementById('reportEmptyState').hidden = !!latestAnalysisData || !!pending;
     var recovery = typeof checkedRecovery === 'string' ? checkedRecovery : pendingRecoveryReason(pending, true);
     var sameReport = !!(pending && !recovery && latestAnalysisData && resultOwner === pending.studentName
         && pending.signature && pending.signature === getCurrentPortfolioSessionSignature());
     document.getElementById('pendingReview').hidden = !pending || sameReport;
     document.getElementById('pendingOwner').textContent = pending
-        ? pending.studentName + ' has a report waiting to be saved' + reportTargetDescription(pending.sessionData) + '. Review it before saving or starting another analysis.' : '';
+        ? pending.studentName + ' has a report waiting to be saved' + reportTargetDescription(pending.sessionData) + '. ' + pendingOriginNote(pending) + ' Review it before saving or starting another analysis.' : '';
     document.getElementById('previousReportActions').hidden = !recovery;
     document.getElementById('restorePreviousReport').hidden = !recovery || !students.includes(pending.studentName);
     document.getElementById('restorePreviousReport').textContent = recovery === 'source' ? 'Keep as new entry' : 'Restore for the same student';
@@ -6334,6 +6340,7 @@ function refreshTeacherWorkflow(checkedRecovery) {
     var practice = !!isPracticeNotebook(latestAnalysisData);
     var practicePanel = document.getElementById('practiceWriting');
     practicePanel.hidden = !practice;
+    document.getElementById('scoredOverview').hidden = practice;
     document.getElementById('scoredDetails').hidden = practice;
     var original = practice && latestAnalysisData.inputContext ? latestAnalysisData.inputContext.writingText : '';
     var practiceText = document.getElementById('practiceOriginal');
@@ -7142,9 +7149,9 @@ if (printNotebookBtnTopEl) printNotebookBtnTopEl.addEventListener("click", print
 var printNotebookBtnBottomEl = document.getElementById("printNotebookBtnBottom");
 if (printNotebookBtnBottomEl) printNotebookBtnBottomEl.addEventListener("click", printNotebookSummary);
 var syncPortfolioBtnTopEl = document.getElementById("syncPortfolioBtnTop");
-if (syncPortfolioBtnTopEl) syncPortfolioBtnTopEl.addEventListener("click", manualSaveToDrive);
+if (syncPortfolioBtnTopEl) syncPortfolioBtnTopEl.addEventListener("click", function() { manualSaveToDrive(); });
 var syncPortfolioBtnBottomEl = document.getElementById("syncPortfolioBtnBottom");
-if (syncPortfolioBtnBottomEl) syncPortfolioBtnBottomEl.addEventListener("click", manualSaveToDrive);
+if (syncPortfolioBtnBottomEl) syncPortfolioBtnBottomEl.addEventListener("click", function() { manualSaveToDrive(); });
 bindDesktopImageDrop();
 
 

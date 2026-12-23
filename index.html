@@ -3398,9 +3398,31 @@
         #detailedAssessment .notice-table :is(td, th) { white-space:normal; padding-inline:3px; }
         #assignWriting { white-space:normal; max-width:100%; }
     }
+    /* Google recovery uses a native dialog during sign-in. */
+    body.workspace-locked > :not(#workspaceGate):not(.workspace-access):not(dialog[open]) { display:none !important; }
+    body.workspace-locked > dialog[open] { max-inline-size:min(520px, 100% - 24px) !important; overflow-wrap:anywhere; margin:auto; }
+    body.workspace-locked > dialog[open] button { max-width:100%; white-space:normal; }
+    #workspaceGate { max-width:32rem; margin:clamp(16px,10vh,100px) auto; padding:24px; background:white; border-radius:12px; color:#1e293b; line-height:1.55; overflow-wrap:anywhere; }
+    #workspaceGate[hidden] { display:none; }
+    #workspaceGate h1 { font-size:1.45rem; line-height:1.25; }
+    #workspaceGate p { margin:12px 0; }
+    #workspaceGate button { min-height:44px; max-width:100%; white-space:normal; }
+    #workspaceGate button + button { margin-top:12px; border:1px solid #64748b; }
+    #workspaceStatus:empty { display:none; }
+    #firstStudent { display:flex; align-items:center; gap:8px 14px; flex-wrap:wrap; font-size:14px; color:#334155; }
+    #firstStudent span { flex:1 1 180px; }
+    #firstStudent button { min-height:44px; }
+    #setupReadiness .control-actions:has(> button:only-child[hidden]) { display:none; }
 </style></head>
 <body>
 
+<section id="workspaceGate" hidden aria-labelledby="workspaceTitle">
+    <h1 id="workspaceTitle">Open your writing class</h1>
+    <p>Sign in with the Google account you use for this class. Saved work stays on this device when you sign out.</p>
+    <button id="workspaceSignIn" type="button" class="primary-btn" onclick="handleGoogleSignIn()">Sign in with Google</button>
+    <button id="returnToLocalClass" type="button" class="btn-google-signin" hidden onclick="returnToLocalClass()">Open original local class</button>
+    <p id="workspaceStatus" role="status"></p>
+</section>
 <main class="app" id="mainApp">
     <!-- APP HEADER -->
     <div class="app-header">
@@ -3414,7 +3436,6 @@
                     <svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"></path><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"></path><path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"></path><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"></path></svg>
                     Sign in with Google
                 </button>
-                <button id="returnToLocalClass" type="button" class="btn-google-signin" hidden onclick="returnToLocalClass()">Open original local class</button>
             </div>
             <div id="googleUserInfoHeader" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;">
                 <img id="googleUserAvatarHeader" src="" width="28" height="28" alt="" style="border-radius:50%;display:none;" onerror="this.style.display='none'">
@@ -3440,7 +3461,6 @@
     <aside id="setupReadiness" aria-label="Getting started" class="setup-readiness">
         <div class="control-actions">
             <button id="setupAiAction" type="button" class="secondary-btn" onclick="openAiSetup()">Set up AI access</button>
-            <button id="setupStudentAction" type="button" class="secondary-btn" onclick="openRosterCreation()">Add first student</button>
         </div>
         <p>Full scoring and photo extraction require AI access. Short samples get practice feedback without a key. Select a student to attribute saved work. Drive is optional for analysis. Portfolio saving requires a Drive connection. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p>
         <details><summary>Help and privacy</summary><p>Short samples receive practice feedback without a key. Full scoring and photo extraction require AI access. Drive is optional for analysis. Portfolio saving requires a Drive connection. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p><p>Type or paste writing, or upload a photo and check the extracted text. Analyze, review the strength and goal, then preview or save. Writing and photos are sent to OpenRouter and the selected AI service only when you request analysis or extraction. Text drafts remain in this browser; reattach photos after reload.</p></details>
@@ -3534,6 +3554,11 @@
 
                         <!-- STUDENT SELECTOR -->
                         <div class="student-selector">
+                            <div id="firstStudent">
+                                <button id="setupStudentAction" type="button" class="secondary-btn" onclick="openRosterCreation()">Add first student</button>
+                                <span>Or practice without saving to a portfolio.</span>
+                            </div>
+                            <div id="studentChoice" hidden>
                             <label for="studentSelect">Select Student</label>
                             <strong id="writerName" hidden></strong>
                             <p id="writerGrade"></p>
@@ -3541,6 +3566,7 @@
                                 <option value="" selected="selected">-- Choose a student --</option>
                             </select>
                             <p class="helper-text">Do not see your students? <a href="#" onclick="switchTab('admin'); return false;">Add them in Teacher Admin</a>.</p>
+                            </div>
                         </div>
 
                         <!-- OCR PANEL -->
@@ -3654,6 +3680,7 @@
                                 <a href="#resultActions">Jump to save or print</a>
                                 <p id="reportSettingsNotice" role="status" hidden></p>
                             </div>
+                        <div id="scoredOverview">
                         <div class="section-title">Strength and revision goal</div>
                         <div id="growGoalBox" class="goal-box">No grow goal yet.</div>
                         <!-- TOP SCORE -->
@@ -3684,9 +3711,10 @@
                         </div>
 
 
+                        </div>
                         <div id="practiceWriting" hidden>
-                            <div class="section-title">Original writing</div>
-                            <p>Practice only. Spelling and grammar haven’t been checked.</p>
+                            <div class="section-title">Practice only</div>
+                            <p>Original writing · Spelling and grammar haven’t been checked.</p>
                             <div id="practiceOriginal" class="story-box"></div>
                             <p id="practicePrompt"></p>
                             <button type="button" id="revisePractice" class="secondary-btn">Revise writing</button>
@@ -3945,19 +3973,19 @@
 <!-- Modular app scripts extracted from the v9 single-file build. -->
 <script src="js/app/feature-libraries.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="google-drive-migration.js?v=record-identity-20261012"></script>
-<script src="js/app/dialogs.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="js/app/storage-recovery.js?v=accounts-20261222-6"></script>
+<script src="js/app/dialogs.js?v=class-access-20261222-7"></script>
+<script src="js/app/storage-recovery.js?v=class-access-20261222-7"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=accounts-20261222-6"></script>
-<script src="js/app/portfolio-export.js?v=accounts-20261222-6"></script>
+<script src="js/app/00-storage-sync-patches.js?v=class-access-20261222-7"></script>
+<script src="js/app/portfolio-export.js?v=class-access-20261222-7"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=accounts-20261222-6"></script>
-<script src="js/app/10-main-app.js?v=accounts-20261222-6"></script>
+<script src="js/app/writing-drafts.js?v=class-access-20261222-7"></script>
+<script src="js/app/10-main-app.js?v=class-access-20261222-7"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

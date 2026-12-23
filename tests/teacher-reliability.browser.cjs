@@ -15,6 +15,22 @@ function pass(name) {
     const browser = await chromium.launch({ channel:'msedge', headless:true });
     const context = await browser.newContext({viewport:{width:390,height:844}, reducedMotion:'reduce'});
     await context.route('**/*', route => localApp(route,root));
+    // These cases exercise an authorized teacher after reload or in a second
+    // tab. Restore that identity before installing each case's mock Drive.
+    await context.addInitScript(()=>{
+        if (location.origin !== 'http://127.0.0.1:8765') return;
+        const owner = localStorage.getItem('wft:primary-owner') || JSON.parse(localStorage.getItem('wft_portfolio_upload') || '{}').account;
+        if (owner !== 'test-user') return;
+        sessionStorage.setItem('wft_drive_token_session_gmail_v1', JSON.stringify({
+            accessToken:'simulated-no-network', tokenExpiresAt:Date.now()+600000
+        }));
+        document.addEventListener('DOMContentLoaded',()=>{
+            const original = fetch, sync = syncWftNow;
+            fetch = (url,opts)=>String(url).includes('/userinfo') ? Promise.resolve(Response.json({id:'test-user',name:'Test Teacher'})) : original(url,opts);
+            syncWftNow = (reason,opts)=>reason==='sign-in' ? Promise.resolve(true) : sync(reason,opts);
+            startWftSyncPolling = scheduleWftCloudSync = ()=>{};
+        });
+    });
     context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
     let p;
     const ready = () => p.waitForFunction(() => window.wftWritingDraft);
@@ -31,7 +47,10 @@ function pass(name) {
         await p.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
         await reload();
     }
-    async function reload() { await p.reload(); await ready(); }
+    async function reload() {
+        await p.reload(); await ready();
+        await p.waitForFunction(()=>!wftWorkspaceLocked);
+    }
     const el = id => p.locator('#'+id), click = id => el(id).click(), key = k => p.keyboard.press(k);
     const write = s => el('studentWriting').fill(s), settings = () => p.locator('.settings-gear-btn').click();
     const ok = () => p.locator('.wft-confirm-ok').click();
@@ -70,6 +89,7 @@ function pass(name) {
     async function save() {
         await signIn();
         await click('syncPortfolioBtnBottom');
+        if (await p.getByText('Check the student and account',{exact:true}).isVisible()) await ok();
         await p.waitForFunction(() => !manualSyncInProgress);
         assert.equal(await p.evaluate(() => getPendingPortfolioSync()), null);
     }
