@@ -14,11 +14,35 @@ function wftWorkspacePrefix(id) {
 var wftStoragePrefix = wftWorkspacePrefix(wftWorkspaceId);
 var DRIVE_TOKEN_SESSION_KEY = "wft_drive_token_session_gmail_v1";
 
+// A session belongs to the sign-out generation in which it was issued.
+// Keep this outside class data, including on a sign-in-only page.
+var WFT_SIGNOUT_PREFIX = 'wft:signout:';
+function wftSignOutKey(id) { return WFT_SIGNOUT_PREFIX + encodeURIComponent(id); }
+function wftGeneration(id) { return localStorage.getItem(wftSignOutKey(id)) || ''; }
+var wftSessionGeneration = '';
+function wftSessionCurrent() {
+    try { return wftGeneration(wftWorkspaceId) === wftSessionGeneration; }
+    catch (e) { return false; }
+}
+
 // Check the owner before any roster, draft or IndexedDB initialization.
 // A signed-out page must never default to the original teacher's keys.
+var WFT_UNKNOWN_OWNER = {};
+function wftDamagedReceipt(prefix) {
+    var raw = localStorage.getItem(prefix + 'wft_portfolio_upload');
+    if (raw === null) return false;
+    try {
+        var value = JSON.parse(raw);
+        return !value || typeof value !== 'object' || Array.isArray(value) ||
+            (value.account !== undefined && typeof value.account !== 'string') ||
+            (!value.account && (typeof value.revision !== 'string' || !value.revision));
+    } catch (e) { return true; }
+}
+
 function wftRetainedOwner() {
     var owner = wftWorkspaceId || localStorage.getItem(WFT_PRIMARY_OWNER);
     if (owner) return owner;
+    if (wftDamagedReceipt('')) return WFT_UNKNOWN_OWNER;
     var receipt = JSON.parse(localStorage.getItem('wft_portfolio_upload') || 'null');
     return receipt && receipt.account || '';
 }
@@ -26,10 +50,11 @@ function wftRetainedOwner() {
 var wftWorkspaceLocked = true;
 var wftSignInOnly = (function() {
     try {
+        wftSessionGeneration = wftGeneration(wftWorkspaceId);
         wftWorkspaceLocked = !!wftRetainedOwner();
         if (!wftWorkspaceLocked) return false;
         var session = wftWorkspace.resume || JSON.parse(sessionStorage.getItem(wftStoragePrefix + DRIVE_TOKEN_SESSION_KEY) || 'null');
-        return !(session && (session.token || session.accessToken) && (session.expiresAt || session.tokenExpiresAt) > Date.now());
+        return !(session && (session.generation || '') === wftSessionGeneration && (session.token || session.accessToken) && (session.expiresAt || session.tokenExpiresAt) > Date.now());
     } catch (e) { return true; }
 })();
 if (wftSignInOnly) wftStoragePrefix = 'wft:locked:';
@@ -40,10 +65,16 @@ function setWftWorkspaceLocked(locked) {
     var gate = document.getElementById('workspaceGate');
     if (!gate) return;
     gate.hidden = !locked;
+    document.getElementById('workspaceRetry').hidden = true;
+    document.getElementById('workspaceSignOut').hidden = true;
+    document.getElementById('workspaceSignIn').hidden = false;
     var localClass = document.getElementById('returnToLocalClass');
     try { localClass.hidden = !wftWorkspaceId || !!localStorage.getItem(WFT_PRIMARY_OWNER); }
     catch (e) { localClass.hidden = true; }
     if (locked) {
+        try {
+            document.getElementById('workspaceRecovery').hidden = !wftDamagedReceipt(wftWorkspacePrefix(wftWorkspaceId));
+        } catch (e) { /* Storage is unavailable. */ }
         // A different tab can claim this class while a roster dialog is open.
         // Dismiss dialogs from the old view, including nested confirmations.
         while (wftDialogStack.length) {

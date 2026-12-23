@@ -26,7 +26,7 @@ function setup(sessions, options = {}) {
         saveDeletionsData: data => { markers.push(...data.markers); data.markers.forEach(() => events.push('marker')); },
         // Required-read failures are exercised with the full native storage-integrity fixture.
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
-        wftLocal: { getItem: () => null }, WFT_DELETIONS_STORAGE_KEY: 'wft_deletions', wftSuppressDirtyMarks: true,
+        wftWorkspaceLocked: false, wftLocal: { getItem: () => null }, WFT_DELETIONS_STORAGE_KEY: 'wft_deletions', wftSuppressDirtyMarks: true,
         syncSavedPortfolioData() {},
         isPracticeNotebook: () => false,
         document: { getElementById: id => id === 'portfolioStudentSelect' ? { value: 'Alice' } : null },
@@ -39,6 +39,10 @@ function setup(sessions, options = {}) {
 (async () => {
     let test = setup([{ id: 'saved' }, { id: 'keep' }], { failSave: true });
     const before = test.stored;
+    test.app.wftWorkspaceLocked = true;
+    assert.throws(() => test.app.removeStudentSession('Alice', 'saved'), /Sign in/);
+    assert.equal(test.stored, before);
+    test.app.wftWorkspaceLocked = false;
     let error;
     try { await test.app.deletePortfolioSession('Alice', 'saved'); } catch (failure) { error = failure; }
     assert.equal(test.stored, before);

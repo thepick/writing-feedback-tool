@@ -722,7 +722,7 @@ function suggestSchoolYear() {
 }
 
 function getActivePortfolioForExport() {
-    if (wftWorkspaceLocked) throw new Error('Sign in to open this class.');
+    if (wftWorkspaceLocked || !wftSessionCurrent()) throw new Error('Sign in to open this class.');
     if (driveAccessToken) assertWftWorkspaceAccount();
     preflightWftRequiredStorage();
     var deletions = normalizeDeletionsData(readWftRequiredStorage(WFT_DELETIONS_STORAGE_KEY));
@@ -836,6 +836,7 @@ async function createSingleStudentArchiveZip(studentName, options) {
 }
 
 function downloadBlob(blob, fileName) {
+    if (wftWorkspaceLocked || !wftSessionCurrent()) throw new Error('Sign in to download this file.');
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
     a.href = url;
@@ -1084,7 +1085,7 @@ function exportSelectedStudentPortfolio() {
 
     var view = renderStudentPortfolio.view;
     function stillCurrent() {
-        if (!view || !view.hasSessions) return false;
+        if (wftWorkspaceLocked || !wftSessionCurrent() || !view || !view.hasSessions) return false;
         if (view.name !== studentName || select.value !== studentName ||
             view.generation !== writingOwnerGeneration(studentName)) return false;
         var current = wftLocal.getItem('wft_portfolio');

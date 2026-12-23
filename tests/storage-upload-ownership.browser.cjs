@@ -45,7 +45,7 @@ function initializeOwnershipState(){
 
 function checkFinalOwnership(scenario,snapshots,check,errors){
  if(scenario==='legacy-current')check('Direct legacy callback reports accepted file ID and successful status',snapshots.final.legacy.id==='accepted-1'&&!snapshots.final.legacy.error&&/^Synced/.test(snapshots.final.status));
- else if(scenario==='signout-current')check('Actual sign-out waits for uploads and keeps local portfolio',!snapshots.final.token&&!snapshots.final.active&&/Signed out/.test(snapshots.final.status)&&JSON.parse(snapshots.final.bytes).Synthetic.sessions[0].originalText==='Original synthetic writing');
+ else if(scenario==='signout-current')check('Actual sign-out locks immediately and keeps the portfolio after a late upload',!snapshots.final.token&&!snapshots.final.active&&/Signed out/.test(snapshots.final.status)&&JSON.parse(snapshots.final.bytes).Synthetic.sessions[0].originalText==='Original synthetic writing');
  else if(scenario==='newer-during-upload')check('Successful current snapshot cannot advertise synced over uncommitted pending writing',snapshots.final.result===true&&!snapshots.final.active&&!snapshots.final.dirty&&!snapshots.final.dot.split(' ').includes('synced')&&!/^Synced/.test(snapshots.final.status));
  else check('Current successful run clears its lock/dirty work and publishes Synced',!snapshots.final.active&&!snapshots.final.hasPromise&&!snapshots.final.dirty&&!snapshots.final.blocked&&/^Synced/.test(snapshots.final.status)&&(scenario==='signout-timeout-reconnect'||snapshots.final.result===true));
  if(scenario==='newer-during-upload')check('Uncommitted pending writing survives actual successful retry',snapshots.final.pending.sessionData.id==='pending-newer'&&JSON.parse(snapshots.final.bytes).Synthetic.sessions.some(s=>s.id==='newer')&&snapshots.final.counter===snapshots.final.syncedCounter);
@@ -162,13 +162,18 @@ function checkFinalOwnership(scenario,snapshots,check,errors){
   async function startScenario(){
   if(scenario==='legacy-current'){
    await page.evaluate(()=>saveFileToDrive(WFT_PORTFOLIO_FILENAME,localStorage.getItem('wft_portfolio'),'application/json',(err,id)=>{window.legacyResult={error:err&&err.message,id};}));
-  }else if(scenario==='signout-current'||scenario==='signout-timeout-reconnect'){
-   // The actual sign-out handler waits for syncAllToDrive; no lock/reset methods are replaced.
-   await page.evaluate(()=>handleGoogleSignOut());
   }else await page.evaluate(()=>{window.run=syncWftNow('manual',{immediate:true}).then(r=>{window.runResult=r;return r;});});
   }
   await startScenario();
   await waitHeld(1);
+  if(scenario.startsWith('signout-')){
+   // Sign out during a real, intercepted upload. No flush may hold the class open.
+   const locked=await page.evaluate(()=>{
+    handleGoogleSignOut();
+    return wftWorkspaceLocked && !driveAccessToken && !!wftLocal.getItem('wft_portfolio_upload');
+   });
+   assert.ok(locked,'Lock and preserve retry intent before any reply');
+  }
   async function finishScenario(){
   if(scenario==='retry-late-success'||scenario==='retry-late-error'){
    await page.clock.runFor(30001);await page.clock.runFor(500);await waitHeld(2);
@@ -179,14 +184,14 @@ function checkFinalOwnership(scenario,snapshots,check,errors){
    hold=false;await accept(held[1]);await page.waitForFunction(()=>window.runResult!==null);
   }else if(scenario==='signout-timeout-reconnect'){
    async function finishSignoutReconnect(){
-   for(let attempt=1;attempt<=3;attempt++){await page.clock.runFor(30001);if(attempt<3){await page.clock.runFor(attempt===1?500:1000);await waitHeld(attempt+1);}}
+   await page.clock.runFor(32000);
+   assert.equal(held.length,1,'Do not retry the signed-out connection');
    await page.waitForFunction(()=>!driveAccessToken);snapshots.signedOut=await capture();
-   check('Real sign-out disconnects after bounded V2 failure and retains writing',!snapshots.signedOut.token&&/Signed out/.test(snapshots.signedOut.status)&&JSON.parse(snapshots.signedOut.bytes).Synthetic.sessions[0].originalText==='Original synthetic writing');
-   await page.evaluate(()=>saveStudentSession('Synthetic',{id:'reconnected-writing',createdAt:'2026-10-12T00:02:00Z',originalText:'Writing saved while signed out',images:[]}));
-   await reconnect();await waitHeld(4);snapshots.reconnected=await capture();
+   check('Real sign-out stays locked through upload timeout and retains writing',!snapshots.signedOut.token&&/Signed out/.test(snapshots.signedOut.status)&&JSON.parse(snapshots.signedOut.bytes).Synthetic.sessions[0].originalText==='Original synthetic writing');
+   await reconnect();await waitHeld(2);snapshots.reconnected=await capture();
    await accept(held[0]);await page.waitForTimeout(100);snapshots.late=await capture();
    check('Old accepted reply cannot alter reconnecting account status/ownership',snapshots.late.status===snapshots.reconnected.status&&snapshots.late.dot===snapshots.reconnected.dot&&snapshots.late.active&&snapshots.late.hasPromise&&snapshots.late.token==='synthetic-token-B');
-   hold=false;await accept(held[3]);await page.waitForFunction(()=>!wftSyncState.isSyncing);
+   hold=false;await accept(held[1]);await page.waitForFunction(()=>!wftSyncState.isSyncing);
    }
    await finishSignoutReconnect();
   }else if(scenario==='newer-during-upload'){
@@ -202,7 +207,7 @@ function checkFinalOwnership(scenario,snapshots,check,errors){
   }else{
    hold=false;await accept(held[0]);
    if(scenario==='legacy-current')await page.waitForFunction(()=>window.legacyResult!==null);
-   else if(scenario==='signout-current')await page.waitForFunction(()=>!driveAccessToken);
+   else if(scenario==='signout-current')await page.waitForFunction(()=>!driveAccessToken && window.runResult!==null);
    else await page.waitForFunction(()=>window.runResult!==null);
   }
   }

@@ -3332,7 +3332,19 @@
     .left-col { position:static; max-height:none; overflow:visible; }
     .workflow-status { position:sticky; bottom:0; z-index:2; padding:10px 0; background:var(--panel); }
     .app .helper-text, .app .small-note, .app .session-meta, .textarea-overlay-btn, .settings-help-text { font-size:14px; line-height:1.5; }
-    #studentWriting { padding-top:44px; padding-bottom:80px; }
+    #studentWriting { padding-top:44px; padding-bottom:80px; scroll-margin-block:12px 88px; }
+    @media (min-width:641px) {
+        #studentWriting {
+            --editor-room: max(190px, calc(100dvh - 140px));
+            min-height:min(280px, var(--editor-room));
+            max-height:min(70dvh, var(--editor-room));
+            padding:14px;
+            overflow-y:auto;
+        }
+        .writing-box-wrap { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+        .writing-box-wrap .textarea-overlay-btn { position:static; z-index:auto; }
+        #studentWriting.zen-mode { min-height:min(600px, var(--editor-room)); max-height:var(--editor-room); }
+    }
     .textarea-overlay-btn { min-height:32px; }
     .admin-panel label, .settings-drawer-body label { text-transform:none; letter-spacing:normal; }
     .admin-panel label { font-size:14px !important; }
@@ -3403,7 +3415,7 @@
     body.workspace-locked > dialog[open] { max-inline-size:min(520px, 100% - 24px) !important; overflow-wrap:anywhere; margin:auto; }
     body.workspace-locked > dialog[open] button { max-width:100%; white-space:normal; }
     #workspaceGate { max-width:32rem; margin:clamp(16px,10vh,100px) auto; padding:24px; background:white; border-radius:12px; color:#1e293b; line-height:1.55; overflow-wrap:anywhere; }
-    #workspaceGate[hidden] { display:none; }
+    #workspaceGate[hidden], #workspaceGate button[hidden] { display:none; }
     #workspaceGate h1 { font-size:1.45rem; line-height:1.25; }
     #workspaceGate p { margin:12px 0; }
     #workspaceGate button { min-height:44px; max-width:100%; white-space:normal; }
@@ -3419,7 +3431,10 @@
 <section id="workspaceGate" hidden aria-labelledby="workspaceTitle">
     <h1 id="workspaceTitle">Open your writing class</h1>
     <p>Sign in with the Google account you use for this class. Saved work stays on this device when you sign out.</p>
+    <p id="workspaceRecovery" hidden>A damaged sync record is blocking this class. Your writing is still here. Sign in with the original account to check ownership. If it can’t be verified, you can open a separate class and keep this copy for recovery.</p>
     <button id="workspaceSignIn" type="button" class="primary-btn" onclick="handleGoogleSignIn()">Sign in with Google</button>
+    <button id="workspaceRetry" type="button" class="primary-btn" hidden onclick="retryWftVerification()">Retry verification</button>
+    <button id="workspaceSignOut" type="button" class="btn-google-signin" hidden onclick="handleGoogleSignOut()">Sign out on this device</button>
     <button id="returnToLocalClass" type="button" class="btn-google-signin" hidden onclick="returnToLocalClass()">Open original local class</button>
     <p id="workspaceStatus" role="status"></p>
 </section>
@@ -3973,19 +3988,19 @@
 <!-- Modular app scripts extracted from the v9 single-file build. -->
 <script src="js/app/feature-libraries.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="google-drive-migration.js?v=record-identity-20261012"></script>
-<script src="js/app/dialogs.js?v=class-access-20261222-7"></script>
-<script src="js/app/storage-recovery.js?v=class-access-20261222-7"></script>
+<script src="js/app/dialogs.js?v=class-session-20261223-8"></script>
+<script src="js/app/storage-recovery.js?v=class-session-20261223-8"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=class-access-20261222-7"></script>
-<script src="js/app/portfolio-export.js?v=class-access-20261222-7"></script>
+<script src="js/app/00-storage-sync-patches.js?v=class-session-20261223-8"></script>
+<script src="js/app/portfolio-export.js?v=class-session-20261223-8"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=class-access-20261222-7"></script>
-<script src="js/app/10-main-app.js?v=class-access-20261222-7"></script>
+<script src="js/app/writing-drafts.js?v=class-session-20261223-8"></script>
+<script src="js/app/10-main-app.js?v=class-session-20261223-8"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

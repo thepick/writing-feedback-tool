@@ -455,7 +455,7 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
         }
         await checkReloadRecovery();
         async function checkCallbackOwnership() {
-            for (const boundary of ['profile-body', 'profile-error', 'migration', 'migration-idb-open', 'queued-callback', 'signout-sync', 'popup']) for (const mode of ['sign-out', 'newer-B', 'away-and-back-A']) await run('ownership ' + boundary + ' / ' + mode, async () => {
+            for (const boundary of ['profile-body', 'profile-error', 'migration', 'migration-idb-open', 'queued-callback', 'signout-revoke', 'popup']) for (const mode of ['sign-out', 'newer-B', 'away-and-back-A']) await run('ownership ' + boundary + ' / ' + mode, async () => {
                 const p = await pageFor();
                 async function observeOwnership({ boundary, mode }) {
                     function connect(token, name) { driveAccessToken = wftSyncState.accessToken = token; wftSyncState.signedIn = true; wftSyncState.tokenExpiresAt = Date.now() + 60000; googleUser = { name }; saveWftTokenSession(token, wftSyncState.tokenExpiresAt); showSignedInState(googleUser); }
@@ -488,7 +488,9 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                         GoogleDriveMigration.ensure = async () => ({ user: { name: 'Delayed synthetic A' } });
                         requestDriveAccess(() => callbacks++);
                     } else {
-                        syncAllToDrive = callback => { release = callback; }; handleGoogleSignOut();
+                        fetch = () => new Promise(resolve => { release = () => resolve(new Response('{}')); });
+                        syncAllToDrive = () => { throw new Error('Sign Out must not wait for a final upload'); };
+                        handleGoogleSignOut();
                     }
                     if (mode === 'sign-out') { syncAllToDrive = callback => callback(); handleGoogleSignOut(); }
                     else if (mode === 'newer-B') connect('synthetic-B', 'Synthetic B');

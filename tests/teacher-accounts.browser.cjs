@@ -43,12 +43,13 @@ function pass(name) {
         });
         // Keep the app's actual sign-in completion, reload, merge and save paths.
         await context.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
-            if (window !== window.top || location.origin !== 'http://127.0.0.1:8765') return;
+            if (document.readyState === 'loading' || window !== window.top || location.origin !== 'http://127.0.0.1:8765') return;
             const profile = id=>({id,name:'Teacher '+id,email:id+'@example.test'});
             window.originalEnsure = GoogleDriveMigration.ensure;
             GoogleDriveMigration.ensure = async (_,id)=>({user:profile(id)});
             fetch = async (url,options)=>String(url).includes('/userinfo')
-                ? Response.json(profile(options.headers.Authorization.slice(7))) : Response.json({});
+                ? (sessionStorage.failCheck ? Response.json({}, {status:503}) : Response.json(profile(options.headers.Authorization.slice(7))))
+                : Response.json({});
             stopWftSyncPolling();
             scheduleWftCloudSync = startWftSyncPolling = checkDuplicateSyncFilesStatus = ()=>{};
             ensureDriveFolderPromise = async ()=>'mockFolder';
@@ -65,7 +66,7 @@ function pass(name) {
     const ok = ()=>p.locator('.wft-confirm-ok').click();
     const ready = ()=>p.waitForFunction(()=>window.wftWritingDraft);
     const login = id=>p.evaluate(id=>finishWftGoogleSignInWithAccessToken(id,3600,'','test'),id);
-    const connected = id=>p.waitForFunction(id=>googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
+    const connected = id=>p.waitForFunction(id=>window.googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
     const logout = async ()=>{
         await p.evaluate(()=>handleGoogleSignOut());
         await p.waitForFunction(()=>!driveAccessToken);
@@ -156,7 +157,7 @@ function pass(name) {
         assert.deepEqual(await p.evaluate(()=>students.slice().sort()),[mia,nora]);
         pass('An unassigned legacy class can stay local while another account opens separately');
         const rosterTab = await context.newPage();
-        await rosterTab.goto(url);
+        await rosterTab.goto(url);await rosterTab.waitForFunction(()=>window.wftWritingDraft);
         await rosterTab.locator('#adminTabBtn').click();
         if (!await rosterTab.locator('#studentNameInput').isVisible()) await rosterTab.locator('#toggleRosterBtn').click();
         await rosterTab.getByRole('button',{name:'Manage Student'}).click();
@@ -193,7 +194,7 @@ function pass(name) {
         assert.ok(!await p.evaluate(()=>wftLocal.keys().some(k=>wftLocal.getItem(k).includes('brown owl'))));
         pass('A synced student deletion cannot hide a namesake on the next account');
         const fresh = await context.newPage();
-        await fresh.goto(url);
+        await fresh.goto(url);await fresh.waitForFunction(()=>window.wftWritingDraft);
         await fresh.locator('#workspaceGate').waitFor();
         assert.deepEqual(await fresh.evaluate(()=>[students,studentWriting.value,Object.keys(getPortfolioData())]),[[],'',[]]);
         assert.equal(await fresh.locator('#exportSelectedStudentBtn').isVisible(),false);
@@ -253,9 +254,9 @@ function pass(name) {
         assert.deepEqual(guards,[true,true]);
         pass('Supplied student IDs survive normalization and conflicting IDs stop merges and deletions');
         await admin();await add(mia);
-        const q = await context.newPage();await q.goto(url);
+        const q = await context.newPage();await q.goto(url);await q.waitForFunction(()=>window.wftWritingDraft);
         await Promise.all([q.waitForEvent('load'),q.evaluate(()=>finishWftGoogleSignInWithAccessToken('A',3600,'','test'))]);
-        await q.waitForFunction(()=>googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await q.waitForFunction(()=>window.googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
         await q.locator('#toolTabBtn').click();await q.locator('#studentSelect').selectOption(mia);
         await remove(mia);
         await p.locator('.wft-confirm-body').waitFor();
@@ -362,9 +363,9 @@ function pass(name) {
 
         await analyze(mia,'I found a red boat.');await save();
         assert.match(await el('reportWriter').innerText(),/Saved/);
-        const other = await context.newPage();await other.goto(url);
+        const other = await context.newPage();await other.goto(url);await other.waitForFunction(()=>window.wftWritingDraft);
         await Promise.all([other.waitForEvent('load'),other.evaluate(()=>finishWftGoogleSignInWithAccessToken('A',3600,'','test'))]);
-        await other.waitForFunction(()=>googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await other.waitForFunction(()=>window.googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
         await other.locator('#portfolioTabBtn').click();
         await other.locator('#portfolioStudentSelect').selectOption(mia);
         await other.locator('.session-card summary').first().click();
@@ -421,6 +422,200 @@ function pass(name) {
         assert.ok(accounts.B['wft-settings.json'].students.includes(nora));
         assert.match(await el('portfolioSaveStatus').textContent(),/different student/);
         pass('An ID mismatch stops the deletion before any write to Drive');
+        await device.close();
+
+        const isolated = await newDevice();
+        async function openTab() {
+            const tab = await isolated.newPage();
+            await tab.goto(url);
+            await tab.waitForFunction(()=>window.wftWritingDraft);
+            return tab;
+        }
+        const shot = async name=>{
+            if (process.env.WFT_AUDIT_IMAGES) await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,name+'.png')});
+        };
+        const write = async (tab,text)=>{
+            await tab.locator('#toolTabBtn').click();
+            await tab.locator('#studentSelect').selectOption(nora);
+            await tab.locator('#studentWriting').fill(text);
+            await tab.waitForFunction(([n,t])=>wftReadDraft(n).record?.current.text===t,[nora,text]);
+        };
+        const locked = async tab=>{
+            await tab.locator('#workspaceGate').waitFor();
+            assert.ok(!await tab.locator('#studentWriting').isVisible());
+            assert.ok(await tab.evaluate(()=>{
+                try { getActivePortfolioForExport();return false; }
+                catch(e) { return /Sign in/.test(e.message) && !driveAccessToken; }
+            }));
+        };
+        accounts.C = {}; accounts.D = {'wft-settings.json':{students:[nora]}};
+        p = await openTab();
+        await admin();await add(nora);await write(p,'I found a red rock.');
+        const writer = await openTab();
+        await login('C');
+        const prompt = p.locator('.wft-confirm-body');
+        await prompt.waitFor();
+        await write(writer,'A heron crossed the lake.');
+        await ok();
+        await p.getByText(/Local work changed in another tab/).waitFor();
+        assert.match(await prompt.innerText(),/heron crossed/);
+        assert.equal(await p.evaluate(()=>localStorage.getItem(WFT_PRIMARY_OWNER)),null);
+        await writer.locator('#analyzeBtn').click();
+        await writer.waitForFunction(()=>!isAnalyzing && latestAnalysisData);
+        await ok();
+        await p.getByText(/Report waiting to be saved for Nora Moss/).waitFor();
+        assert.ok(await p.locator('.wft-confirm-alternative').isVisible());
+        assert.equal(await p.evaluate(()=>localStorage.getItem(WFT_PRIMARY_OWNER)),null);
+        assert.equal(await el('studentWriting').inputValue(),'I found a red rock.');
+        await shot('changed');
+        await p.keyboard.press('Escape');
+        assert.deepEqual(accounts.C,{});
+        await p.close();p=writer;
+        await login('C');await ok();await connected('C');
+        assert.equal(await el('studentWriting').inputValue(),'A heron crossed the lake.');
+        pass('Draft-only and pending report changes each require a fresh decision for an unchanged roster');
+
+        await click('syncPortfolioBtnBottom');await ok();
+        await p.waitForFunction(()=>!manualSyncInProgress && !getPendingPortfolioSync());
+        await write(p,'We followed the heron.');
+        const peer=await openTab(), separate=await openTab();
+        await peer.evaluate(()=>finishWftGoogleSignInWithAccessToken('C',3600,'','test'));
+        await peer.waitForFunction(()=>window.googleUser?.id==='C' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await separate.evaluate(()=>finishWftGoogleSignInWithAccessToken('D',3600,'','test'));
+        await separate.locator('.wft-confirm-ok').click();
+        await separate.waitForFunction(()=>window.googleUser?.id==='D' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await analyze(nora,'We followed the heron.');
+        await el('studentWriting').fill('It flew past our boat.');
+        await click('analyzeBtn');await p.locator('.wft-confirm-body').waitFor();
+        await write(separate,'A green wave rose.');
+        await separate.locator('#analyzeBtn').click();
+        await separate.waitForFunction(()=>!isAnalyzing && latestAnalysisData);
+        await peer.evaluate(()=>requestWritingAnalysis());
+        assert.match(await peer.locator('#analysisError').textContent(),/Another analysis/);
+        await p.keyboard.press('Escape');
+        pass('An open report decision blocks only the same class');
+        await peer.locator('#portfolioTabBtn').click();
+        await peer.locator('#portfolioStudentSelect').selectOption(nora);
+        assert.ok(await peer.locator('#exportSelectedStudentBtn').isEnabled());
+        const stale=await peer.evaluate(()=>{
+            GoogleDriveMigration.ensure=()=>new Promise(resolve=>window.releaseLogin=()=>resolve({user:{id:'C'}}));
+            finishWftGoogleSignInWithAccessToken('C',3600,'','test');
+            return sessionStorage.getItem(DRIVE_TOKEN_SESSION_KEY);
+        });
+        await p.evaluate(()=>{
+            findWftFilesByNamePromise=()=>new Promise(resolve=>window.releaseLookup=()=>resolve([]));
+            syncWftNow('manual',{immediate:true});
+        });
+        await p.waitForFunction(()=>!!window.releaseLookup);
+        await isolated.setOffline(true);
+        await p.getByRole('button',{name:'Sign Out',exact:true}).click();
+        await locked(p);await locked(peer);
+        await peer.evaluate(()=>{releaseLogin();window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));});
+        await locked(peer);
+        assert.ok(await separate.evaluate(()=>googleUser.id==='D' && !wftWorkspaceLocked && !!driveAccessToken));
+        assert.ok(await p.evaluate(()=>!sessionStorage.getItem(DRIVE_TOKEN_SESSION_KEY)));
+        await isolated.setOffline(false);
+        await peer.evaluate(saved=>sessionStorage.setItem(DRIVE_TOKEN_SESSION_KEY,saved),stale);
+        await peer.reload();await peer.waitForFunction(()=>window.wftWritingDraft);await locked(peer);
+        await p.reload();await ready();await locked(p);
+        assert.equal(await el('studentWriting').inputValue(),'');
+        await login('C');await connected('C');
+        await click('toolTabBtn');
+        assert.equal(await el('studentWriting').inputValue(),'It flew past our boat.');
+        pass('Offline sign-out locks both tabs through delayed sign-in, an interrupted Drive lookup, wake and stale session restore, preserving drafts and the other account');
+        // A saved token may resolve to a different teacher. An outstanding
+        // switch cannot undo that teacher's sign-out in another tab.
+        await peer.evaluate(()=>sessionStorage.setItem(DRIVE_TOKEN_SESSION_KEY,JSON.stringify({
+            accessToken:'D',tokenExpiresAt:Date.now()+600000,generation:wftGeneration('')
+        })));
+        await peer.reload();
+        await peer.getByText('Switch Google accounts?',{exact:true}).waitFor();
+        await separate.getByRole('button',{name:'Sign Out',exact:true}).click();
+        await locked(separate);
+        await peer.locator('.wft-confirm-ok').click();
+        await peer.locator('#workspaceRetry').waitFor();
+        assert.ok(!await peer.locator('#studentWriting').isVisible());
+        assert.ok(await p.evaluate(()=>googleUser.id==='C' && !wftWorkspaceLocked));
+        pass('Saved verification cannot reopen a different account signed out during the switch');
+        await peer.close();await separate.close();
+
+        for (const retry of [true,false]) {
+            await p.evaluate(()=>sessionStorage.failCheck='1');
+            await p.reload();await el('workspaceRetry').waitFor();
+            assert.match(await el('workspaceStatus').innerText(),/session is still saved/);
+            assert.ok(!await el('studentWriting').isVisible());
+            await shot('retry');
+            await p.evaluate(()=>sessionStorage.removeItem('failCheck'));
+            if (retry) {await click('workspaceRetry');await connected('C');}
+            else {await click('workspaceSignOut');await locked(p);await p.reload();await ready();await locked(p);}
+        }
+        pass('Failed saved verification offers working retry and sign-out, including after reload');
+
+        const broken='{"disconnected":';
+        await p.evaluate(value=>localStorage.setItem('wft_portfolio_upload',value),broken);
+        await p.reload();await ready();await login('D');
+        await p.getByText('Switch Google accounts?',{exact:true}).waitFor();
+        await p.keyboard.press('Escape');await locked(p);
+        assert.equal(await p.evaluate(()=>localStorage.wft_portfolio_upload),broken);
+        const countBefore=writes.length;
+        await login('C');await p.getByText('Repair the sync record?',{exact:true}).waitFor();
+        await shot('repair');await ok();
+        await p.waitForFunction(()=>window.googleUser?.id==='C' && !wftWorkspaceLocked && !wftSyncState.isSyncing);
+        assert.equal(await el('studentWriting').inputValue(),'It flew past our boat.');
+        assert.ok(await p.evaluate(raw=>Object.keys(localStorage).some(k=>k.startsWith('wft:recovery:') && localStorage[k]===raw)
+            && JSON.parse(localStorage.wft_portfolio_upload).disconnected,broken));
+        assert.equal(writes.length,countBefore);
+        pass('Only the verified owner can repair a damaged receipt, with backup, draft retention and no automatic upload');
+        await isolated.close();
+
+        const local=await newDevice();
+        p=await local.newPage();await p.goto(url);await ready();
+        await admin();await add(nora);await click('toolTabBtn');await el('studentSelect').selectOption(nora);
+        for (const [width,height,size] of [[1366,768,100],[1280,720,100],[1440,900,100],[1024,768,100],[1024,440,200]]) {
+            await p.setViewportSize({width,height});
+            await p.evaluate(size=>{
+                document.documentElement.style.fontSize=size+'%';
+                studentWriting.style.fontSize=size===200?'30px':'';
+                scrollTo(0,0);document.querySelector('#ocrPanel summary').focus();
+            },size);
+            await p.waitForTimeout(320);
+            await p.keyboard.press('Tab');await p.keyboard.type('Hi');
+            await p.waitForFunction(()=>document.activeElement===studentWriting && studentWriting.getBoundingClientRect().top>=0
+                && studentWriting.parentElement.getBoundingClientRect().bottom<=document.querySelector('.workflow-status').getBoundingClientRect().top);
+            if (width===1366) await shot('typing');
+            await el('studentWriting').fill('Herons flew over the lake.\n'.repeat(40)+'The end.');
+            await p.keyboard.press('Control+End');
+            await p.waitForFunction(()=>studentWriting.selectionStart===studentWriting.value.length &&
+                studentWriting.scrollTop + studentWriting.clientHeight >= studentWriting.scrollHeight - 18 &&
+                studentWriting.parentElement.getBoundingClientRect().bottom<=document.querySelector('.workflow-status').getBoundingClientRect().top);
+            if (size===200) await shot('large');
+            await el('studentWriting').fill('');
+        }
+        pass('Keyboard focus and end of a long draft clear the Analyze bar at five sizes including enlarged text');
+        await p.setViewportSize({width:320,height:840});
+        await write(p,'Herons waited by the lake.');
+        for (const fault of ['{}',broken]) {
+            await p.evaluate(raw=>localStorage.setItem('wft_portfolio_upload',raw),fault);
+            await p.reload();await ready();await locked(p);
+            await el('workspaceRecovery').waitFor();
+        }
+        await p.evaluate(()=>sessionStorage.setItem(DRIVE_TOKEN_SESSION_KEY,JSON.stringify({
+            accessToken:'D',tokenExpiresAt:Date.now()+600000
+        })));
+        await p.reload();
+        await p.getByText('Keep the original class protected',{exact:true}).waitFor();
+        await p.keyboard.press('Escape');
+        await el('workspaceRetry').waitFor();
+        assert.ok(await el('workspaceSignOut').isVisible());
+        assert.ok(!await el('studentWriting').isVisible());
+        await click('workspaceRetry');
+        await p.getByText('Keep the original class protected',{exact:true}).waitFor();
+        await shot('unknown');
+        await ok();await connected('D');
+        assert.doesNotMatch(await p.locator('body').innerText(),/Herons waited/);
+        assert.equal(await p.evaluate(()=>localStorage.wft_portfolio_upload),broken);
+        assert.equal(await p.evaluate(n=>JSON.parse(localStorage.getItem(wftWritingDraftKey(n))).current.text,nora),'Herons waited by the lake.');
+        pass('Unknown ownership stays locked for truncated and parseable damage, with separate access that leaves original bytes alone');
     } finally {
         if(process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT,JSON.stringify({cases,errors}));
         await browser.close();

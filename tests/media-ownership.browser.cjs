@@ -213,7 +213,7 @@ function assertSavedMediaScenario(scenario, result) {
 function assertPendingMediaScenario(scenario, result) {
     if (scenario === 'pending-signout-during-flush') {
         assert.equal(result.pending, null); assert.equal(result.synced, false); assert.equal(result.portfolio.Alice.sessions.length, 1);
-        assert.equal(result.flushes, 2); assert.match(result.status, /Signed out/);
+        assert.equal(result.flushes, 1, 'Sign-out must not launch a second flush'); assert.match(result.status, /Signed out/);
     } else if (scenario === 'pending-happy' || scenario === 'pending-student-switch' || scenario === 'pending-retry' || scenario === 'pending-clear-retry') {
         assert.equal(result.pending, null); assert.equal(result.synced, true); assert.equal(result.flushes, 1);
         assert.equal(result.portfolio.Alice.sessions[0].images[0].driveFileId, scenario === 'pending-retry' ? 'retry-file' : 'uploaded-file');
@@ -266,7 +266,11 @@ function assertRetainedPendingMedia(scenario, result) {
     if (scenario === 'pending-replacement' || scenario === 'pending-analysis-bob' || scenario === 'pending-new-during-flush') assert.equal(result.pending.studentName, 'Bob');
     if (scenario === 'pending-analysis-alice') assert.equal(result.pending.studentName, 'Alice');
     if (scenario === 'pending-analysis-alice' || scenario === 'pending-analysis-bob') assert.match(result.pending.sessionData.originalText, /blue bird/);
-    if (scenario !== 'pending-new-during-flush') assert.equal(result.flushes, ['pending-class-reset', 'pending-access-change'].includes(scenario) ? 1 : 0);
+    if (scenario === 'pending-access-change') {
+        assert.ok(result.pending.sessionData.images[0].dataUrl, 'Signing out keeps the pending photo locally');
+        assert.match(result.status, /Signed out/);
+    }
+    if (scenario !== 'pending-new-during-flush') assert.equal(result.flushes, scenario === 'pending-class-reset' ? 1 : 0);
     if (scenario === 'pending-upload-failure') assert.ok(result.pending.sessionData.images[0].dataUrl);
     if (scenario === 'pending-corrupt') assert.equal(result.raw, '{broken');
 }

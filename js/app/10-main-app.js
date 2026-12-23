@@ -6881,7 +6881,7 @@ async function requestWritingAnalysis() {
         await analyzeWriting({ pending: pending, stored: stored });
     }
     try {
-        if (navigator.locks) await navigator.locks.request('wft-report-analysis', { ifAvailable: true }, run);
+        if (navigator.locks) await navigator.locks.request(wftStoragePrefix + 'wft-report-analysis', { ifAvailable: true }, run);
         else await run(true);
     } catch (e) {
         reportAnalysisIssue(PENDING_CHANGED_NOTICE);
@@ -7164,6 +7164,20 @@ window.addEventListener("load", function() {
     var ta = document.getElementById("studentWriting");
     initializeWritingDrafts();
     ta.setSelectionRange(ta.value.length, ta.value.length);
+    function revealEditor() {
+        requestAnimationFrame(function() {
+            if (document.activeElement !== ta) return;
+            var bar = document.querySelector('.workflow-status');
+            if (getComputedStyle(bar).position !== 'sticky') return;
+            var box = ta.parentElement.getBoundingClientRect();
+            var bottom = Math.min(innerHeight, bar.getBoundingClientRect().top) - 12;
+            if (box.bottom > bottom || box.top < 0) {
+                window.scrollBy({ top: Math.min(box.top - 12, box.bottom - bottom), behavior: 'instant' });
+            }
+        });
+    }
+    ta.addEventListener('focus', revealEditor);
+    ta.addEventListener('input', revealEditor);
     restoreWftOAuthDraftAfterRedirect();
     syncOcrPanelTitle();
     pendingPortfolioSync = loadPendingPortfolioSyncFromStorage();
