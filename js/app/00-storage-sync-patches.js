@@ -1650,41 +1650,54 @@ function checkIndexedDbAvailable() {
 }
 
 async function clearWftLocalCache() {
-    if (!(await wftConfirm("Clear all local cache (IndexedDB and localStorage portfolio)?\n\nLocal-only writing and photos that have not been synced to Drive will be deleted. Download Emergency Backup and verify it contains what you need before clearing.\n\nThis will NOT delete your Google Drive data. You can reload synced data from Drive after clearing. Pending writing awaiting upload is kept.", {
-        title: "Clear Local Cache",
-        confirmText: "Clear Cache",
-        danger: true
-    }))) {
-        return;
+    var previous, localMutationStarted = false, clearingStarted = false;
+    var auth = captureWftGoogleAuthOperation();
+    var watched = ['wft_portfolio', 'wft_storage_meta', 'wft_portfolio_upload', PENDING_PORTFOLIO_SYNC_KEY, 'wft_deletions'];
+    function assertReviewed() {
+        if (wftWorkspaceLocked || !isCurrentWftGoogleAuthOperation(auth) ||
+            watched.some(function(key) { return wftLocal.getItem(key) !== previous[key]; })) {
+            throw new Error('The class or its saved work changed. Review the latest work before clearing the cache.');
+        }
     }
-
-    var previous, localMutationStarted = false;
     try {
+        previous = {};
+        watched.forEach(function(key) { previous[key] = wftLocal.getItem(key); });
+        var decision = await wftConfirm('Clear the local portfolio and cached photos? Drive files stay on Drive.\n\n' +
+            'This deletes local-only portfolio entries and photos, including unsynced saves waiting for Drive. Drafts and reports still waiting for you to press Save are kept.\n\n' +
+            'Check every open tab. Download and verify an Emergency Backup before clearing.', {
+            title: 'Clear Local Cache', confirmText: 'Clear Cache', alternativeText: 'Download Emergency Backup', danger: true
+        });
+        if (decision === 'alternative' && !wftWorkspaceLocked) return downloadWftEmergencyBackup();
+        if (decision !== true) return;
+        assertReviewed();
         if (wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
         preflightWftRequiredStorage();
         getLocalPortfolioSnapshot();
-        previous = { wft_portfolio: wftLocal.getItem("wft_portfolio"), wft_storage_meta: wftLocal.getItem("wft_storage_meta") };
-        if (typeof WftIndexedDb !== "undefined" && WftIndexedDb.clearAll) await WftIndexedDb.clearAll();
-        if (wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
-        if (Object.keys(previous).some(function(key) { return wftLocal.getItem(key) !== previous[key]; })) {
-            throw new Error("Local writing or storage state changed while clearing. Review it before retrying.");
+        if (typeof WftIndexedDb !== 'undefined' && WftIndexedDb.clearAll) {
+            await WftIndexedDb.clearAll(function() { assertReviewed(); clearingStarted = true; });
         }
+        if (wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
+        assertReviewed();
         localMutationStarted = true;
         wftLocal.removeItem("wft_portfolio");
         wftLocal.removeItem("wft_storage_meta");
         wftDebugLog("[StorageHealth] Local cache cleared");
     } catch (e) {
-        if (localMutationStarted && !restoreWftStudentChangeStorage(previous)) {
-            wftStudentChangeRecovery = previous;
+        var rollback = localMutationStarted && { wft_portfolio: previous.wft_portfolio, wft_storage_meta: previous.wft_storage_meta };
+        if (rollback && !restoreWftStudentChangeStorage(rollback)) {
+            wftStudentChangeRecovery = rollback;
             e = getWftStudentChangeRecoveryError();
         }
         wftDebugWarn("[StorageHealth] Failed to clear localStorage:", e);
-        alert("Local cache could not be completely cleared. Some cache data may already have been removed. " + e.message + " Keep this tab open and retry when browser storage is working.");
+        alert((clearingStarted || localMutationStarted
+            ? 'Local cache could not be completely cleared. Some cache data may already have been removed. '
+            : 'Local cache could not be cleared. ') + e.message);
         return false;
     }
 
+    reconcileSavedReport();
     refreshStorageHealthUI();
-    alert("Local cache cleared. Sign in to Google Drive and reload portfolio index.");
+    alert("Local cache cleared. Sync with Google Drive to restore saved entries.");
     return true;
 }
 
@@ -1915,9 +1928,10 @@ var WftIndexedDb = {
         });
     },
 
-    clearAll: function() {
+    clearAll: function(beforeClear) {
         var self = this;
         return self.open().then(function(db) {
+            if (beforeClear) beforeClear();
             var storeNames = [];
             for (var sni = 0; sni < db.objectStoreNames.length; sni++) {
                 storeNames.push(db.objectStoreNames[sni]);
@@ -3004,6 +3018,19 @@ async function repairWftReceipt(info, operation, prefix) {
     return true;
 }
 
+// A linked session must start with a real marker. Missing storage cannot
+// double as a valid initial session after a failed sign-out write.
+function ensureWftGeneration(id) {
+    var current = wftGeneration(id);
+    if (!current) {
+        current = createWftId('session');
+        try { localStorage.setItem(wftSignOutKey(id), current); }
+        catch (e) { throw portfolioSyncProblem('Could not secure this session. Check browser storage and sign in again.'); }
+    }
+    if (id === wftWorkspaceId) wftSessionGeneration = current;
+    return current;
+}
+
 async function selectWftWorkspace(info, operation, token, expiresAt, changed) {
     if (!info || !info.id) throw portfolioSyncProblem('Drive account not verified. Sign in again.');
     var id = info.id;
@@ -3048,11 +3075,44 @@ async function selectWftWorkspace(info, operation, token, expiresAt, changed) {
         if (wftWorkspaceId || localStorage.getItem(WFT_PRIMARY_OWNER)) return;
         if (!owner && (separate || localStorage.getItem(separateKey))) return;
         if (!owner && (revision !== wftClassRevision() || summary !== wftLocalClassSummary())) return 'changed';
+        if (!owner && !wftSessionGeneration) {
+            var initial = ensureWftGeneration('');
+            if (operation.generations) operation.generations[wftSignOutKey('')] = initial;
+        }
         localStorage.setItem(WFT_PRIMARY_OWNER, owner || id);
         owner = wftRetainedOwner();
         if (!owner) throw new Error('Could not save class ownership. Check browser storage before signing in.');
     }
-    var result = navigator.locks ? await navigator.locks.request(WFT_PRIMARY_OWNER, claim) : claim();
+    // Unlinked draft writers hold this lock in shared mode until published.
+    var result;
+    if (navigator.locks && !owner && !separate && !hasSeparateClass) {
+        result = await navigator.locks.request(WFT_PRIMARY_OWNER, { ifAvailable: true }, function(lock) {
+            return lock ? claim() : 'waiting';
+        });
+        if (result === 'waiting') {
+            setDriveSyncStatus('syncing', 'Waiting for writing to finish saving in other tabs…');
+            // Other processes can deliver storage events after releasing a lock.
+            // A contended claim always needs fresh approval, even if this tab
+            // still sees the previous revision when it acquires the lock.
+            await navigator.locks.request(WFT_PRIMARY_OWNER, function() {});
+            if (isCurrentWftGoogleAuthOperation(operation) && revision === wftClassRevision()) {
+                await new Promise(function(resolve) {
+                    function finish(event) {
+                        if (event && event.key && !event.key.startsWith(WFT_WRITING_DRAFT_PREFIX)) return;
+                        window.removeEventListener('storage', finish);
+                        clearTimeout(timeout);
+                        resolve();
+                    }
+                    // A canceled or failed writer may never publish an event.
+                    var timeout = setTimeout(finish, 1500);
+                    window.addEventListener('storage', finish);
+                });
+            }
+            result = 'changed';
+        }
+    } else {
+        result = navigator.locks ? await navigator.locks.request(WFT_PRIMARY_OWNER, claim) : claim();
+    }
     if (result === 'changed' && isCurrentWftGoogleAuthOperation(operation)) {
         return selectWftWorkspace(info, operation, token, expiresAt, revision);
     }
@@ -3060,7 +3120,11 @@ async function selectWftWorkspace(info, operation, token, expiresAt, changed) {
     if (operation.generations && owner === id && wftSessionGeneration !== (operation.generations[wftSignOutKey(wftWorkspaceId)] || '')) {
         throw portfolioSyncProblem('This class was signed out in another tab. Sign in again.');
     }
-    if (!wftSignInOnly && owner === id && !separate && wftRetainedOwner() === id) return true;
+    if (!wftSignInOnly && owner === id && !separate && wftRetainedOwner() === id) {
+        ensureWftGeneration(wftWorkspaceId);
+        if (wftWritingDraft) wftWritingDraft.classOwner = id;
+        return true;
+    }
 
     if (selectedImages.length || isPreparingImages) {
         setDriveSyncStatus('error', 'Finish photo changes before switching accounts.');
@@ -3089,6 +3153,7 @@ async function selectWftWorkspace(info, operation, token, expiresAt, changed) {
     if (operation.generations && generation !== (operation.generations[wftSignOutKey(target)] || '')) {
         throw portfolioSyncProblem('This class was signed out in another tab. Sign in again.');
     }
+    if (!generation) generation = ensureWftGeneration(target);
     if (target) localStorage.setItem(separateKey, '1');
     if (wftSyncState.awaitingDriveIdentity && !clearWftTokenSession()) {
         throw portfolioSyncProblem('Could not disconnect this tab. Check browser storage before switching accounts.');
@@ -3104,7 +3169,7 @@ function resumeWftWorkspace() {
     delete wftWorkspace.resume;
     sessionStorage.setItem(WFT_WORKSPACE_KEY, JSON.stringify(wftWorkspace));
     var seconds = Math.floor((resume.expiresAt - Date.now()) / 1000);
-    if ((resume.generation || '') !== wftGeneration(wftWorkspaceId) || !Number.isFinite(seconds) || seconds < 60 || !isWftTokenPayloadValid(resume.token, resume.expiresAt)) {
+    if (!resume.generation || resume.generation !== wftGeneration(wftWorkspaceId) || !Number.isFinite(seconds) || seconds < 60 || !isWftTokenPayloadValid(resume.token, resume.expiresAt)) {
         setDriveSyncStatus('error', 'Session expired. Sign in again to load this class.');
         return true;
     }
@@ -3797,8 +3862,13 @@ function handleGoogleSignOut() {
             localStorage.setItem(wftSignOutKey(wftWorkspaceId), next);
             wftSessionGeneration = next;
         } catch (e) {
-            published = false;
-            try { if (wftSyncChannel) wftSyncChannel.postMessage({ type: 'sign-out' }); } catch (ignore) {}
+            // Deletion does not require free quota. Even a tab that missed
+            // the broadcast must reject its old session on return.
+            try {
+                localStorage.removeItem(wftSignOutKey(wftWorkspaceId));
+                wftSessionGeneration = '';
+            } catch (removeError) { published = false; }
+            try { if (!published && wftSyncChannel) wftSyncChannel.postMessage({ type: 'sign-out' }); } catch (ignore) {}
         }
     }
     var sessionCleared = disconnectWftTab(linked);
@@ -3808,7 +3878,11 @@ function handleGoogleSignOut() {
     setDriveSyncStatus(success ? '' : 'error', success
         ? 'Signed out - local data kept on this device'
         : 'This tab is disconnected. Retry Sign Out before reloading and check other open tabs. Saved work is still on this device.');
-    if (!success && linked) showWftSessionActions(false);
+    if (!success && linked) {
+        showWftSessionActions(false);
+        document.getElementById('workspaceSignOut').textContent = 'Retry sign-out';
+        document.getElementById('workspaceSignIn').hidden = true;
+    }
     if (token) {
         fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(token), {
             method: "POST",
@@ -5915,6 +5989,7 @@ function syncWftPortfolioIfNeeded(reason) {
 
                     if (mergedHash !== getPortfolioFingerprint(original)) {
                         savePortfolioLocalOnly(merged, "cloud-merge");
+                        reconcileSavedReport();
                         storedPortfolio = wftLocal.getItem('wft_portfolio');
                         refreshPortfolioUiAfterCloudMerge();
                     }
@@ -6375,6 +6450,11 @@ function saveWftTokenSession(token, expiresAt) {
     }
 }
 
+function matchesWftSession(saved) {
+    var generation = wftGeneration(wftWorkspaceId);
+    return saved && (saved.generation || '') === generation && (!!generation || !wftRetainedOwner());
+}
+
 function restoreWftTokenSession() {
     if (wftTokenSessionBlocked) return false;
     var raw;
@@ -6385,7 +6465,7 @@ function restoreWftTokenSession() {
         if (!raw) return false;
 
         saved = JSON.parse(raw);
-        if (!saved || (saved.generation || '') !== wftGeneration(wftWorkspaceId) || !isWftTokenPayloadValid(saved.accessToken, saved.tokenExpiresAt)) {
+        if (!matchesWftSession(saved) || !isWftTokenPayloadValid(saved.accessToken, saved.tokenExpiresAt)) {
             clearWftTokenSession();
             return false;
         }
@@ -6417,7 +6497,7 @@ function getWftSessionTokenExpiry() {
         var raw = wftTab.getItem(DRIVE_TOKEN_SESSION_KEY);
         if (!raw) return 0;
         var saved = JSON.parse(raw);
-        return saved && (saved.generation || '') === wftGeneration(wftWorkspaceId) && isWftTokenPayloadValid(saved.accessToken, saved.tokenExpiresAt) ? saved.tokenExpiresAt : 0;
+        return matchesWftSession(saved) && isWftTokenPayloadValid(saved.accessToken, saved.tokenExpiresAt) ? saved.tokenExpiresAt : 0;
     } catch (e) {
         return 0;
     }
@@ -7132,12 +7212,19 @@ function sameStoredStudent(name, before, after) {
 
 function reconcileSavedReport() {
     var report = typeof latestAnalysisData !== 'undefined' && latestAnalysisData;
-    if (!report || !report.portfolioSessionId || report.removedFromPortfolio ||
-        report.portfolioSessionId !== lastSyncedPortfolioSessionSignature) return;
+    if (!report || !report.portfolioSessionId || report.portfolioSessionId !== lastSyncedPortfolioSessionSignature) return;
     try {
-        var record = getLocalPortfolioSnapshot()[report.inputContext.studentName];
-        if (record && record.sessions.some(function(entry) { return entry.id === report.portfolioSessionId; })) return;
-        report.removedFromPortfolio = true;
+        var name = report.inputContext.studentName;
+        var record = getLocalPortfolioSnapshot()[name];
+        var present = record && record.sessions.some(function(entry) { return entry.id === report.portfolioSessionId; });
+        // A cache clear is not a teacher deletion. Reconcile both directions
+        // when a sync or another tab brings the exact session back.
+        var removed = !present && isStudentSessionDeleted(report.portfolioSessionId, record && record.studentId,
+            getDeletionsData(), null, null, name);
+        var missing = !present && !removed;
+        if (!!report.removedFromPortfolio === removed && !!report.cacheMissing === missing) return;
+        report.removedFromPortfolio = removed;
+        report.cacheMissing = missing;
         updateSyncPortfolioButtonState();
     } catch (e) { wftDebugWarn('Could not verify the displayed report.', e); }
 }
@@ -8670,8 +8757,10 @@ function checkExpandBtnVisibility() {
     var ta = document.getElementById('studentWriting');
     var btn = document.getElementById('expandTextBtn');
     if (!ta || !btn) return;
-    if (zenModeActive) { btn.style.display = 'block'; return; }
-    btn.style.display = (ta.scrollHeight > ta.clientHeight + 2) ? 'block' : 'none';
+    var mobile = window.matchMedia('(max-width:640px)').matches;
+    document.getElementById('jumpToAnalyze').hidden = !mobile || !ta.value.trim() || ta.offsetHeight < innerHeight * 0.8;
+    var canGrow = !mobile && innerHeight - 140 > ta.offsetHeight + 8;
+    btn.style.display = zenModeActive || (canGrow && ta.scrollHeight > ta.clientHeight + 2) ? 'block' : 'none';
 }
 
 /* =============================================
@@ -8947,6 +9036,11 @@ function updateSyncPortfolioButtonState() {
             if (label) label.textContent = needsRecovery === 'source' ? 'Review reassessment first' : 'Review previous report first';
         } else if (isAnalyzing && !manualSyncInProgress) {
             btn.disabled = true;
+        } else if (!pending && !wftSyncState.pendingPortfolioPush && !wftSyncState.portfolioNeedsApproval &&
+            hasAnalysis && latestAnalysisData.cacheMissing && !manualSyncInProgress) {
+            btn.classList.remove('synced-done', 'is-syncing', 'btn-ready');
+            btn.disabled = true;
+            if (label) label.textContent = 'Portfolio copy unavailable';
         } else if ((pending || wftSyncState.pendingPortfolioPush || wftSyncState.portfolioNeedsApproval) && !manualSyncInProgress) {
             btn.classList.remove('synced-done', 'is-syncing');
             btn.classList.add('btn-ready');

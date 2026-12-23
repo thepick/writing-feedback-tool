@@ -490,6 +490,8 @@ function pass(name) {
         await write(separate,'A green wave rose.');
         await separate.locator('#analyzeBtn').click();
         await separate.waitForFunction(()=>!isAnalyzing && latestAnalysisData);
+        const [otherPreview] = await Promise.all([separate.waitForEvent('popup'),separate.locator('#printNotebookBtnBottom').click()]);
+        await otherPreview.waitForFunction(n=>document.body.innerText.includes(n),nora);
         await peer.evaluate(()=>requestWritingAnalysis());
         assert.match(await peer.locator('#analysisError').textContent(),/Another analysis/);
         await p.keyboard.press('Escape');
@@ -514,6 +516,8 @@ function pass(name) {
         await locked(peer);
         assert.ok(await separate.evaluate(()=>googleUser.id==='D' && !wftWorkspaceLocked && !!driveAccessToken));
         assert.ok(await p.evaluate(()=>!sessionStorage.getItem(DRIVE_TOKEN_SESSION_KEY)));
+        assert.match(await otherPreview.locator('body').innerText(),/Nora Moss/);
+        await otherPreview.close();
         await isolated.setOffline(false);
         await peer.evaluate(saved=>sessionStorage.setItem(DRIVE_TOKEN_SESSION_KEY,saved),stale);
         await peer.reload();await peer.waitForFunction(()=>window.wftWritingDraft);await locked(peer);
@@ -599,9 +603,12 @@ function pass(name) {
             await p.reload();await ready();await locked(p);
             await el('workspaceRecovery').waitFor();
         }
-        await p.evaluate(()=>sessionStorage.setItem(DRIVE_TOKEN_SESSION_KEY,JSON.stringify({
-            accessToken:'D',tokenExpiresAt:Date.now()+600000
-        })));
+        await p.evaluate(()=>{
+            localStorage.setItem(wftSignOutKey(''),'fixture');
+            sessionStorage.setItem(DRIVE_TOKEN_SESSION_KEY,JSON.stringify({
+                accessToken:'D',tokenExpiresAt:Date.now()+600000,generation:'fixture'
+            }));
+        });
         await p.reload();
         await p.getByText('Keep the original class protected',{exact:true}).waitFor();
         await p.keyboard.press('Escape');
@@ -616,6 +623,184 @@ function pass(name) {
         assert.equal(await p.evaluate(()=>localStorage.wft_portfolio_upload),broken);
         assert.equal(await p.evaluate(n=>JSON.parse(localStorage.getItem(wftWritingDraftKey(n))).current.text,nora),'Herons waited by the lake.');
         pass('Unknown ownership stays locked for truncated and parseable damage, with separate access that leaves original bytes alone');
+        await local.close();
+
+        const shared = await newDevice();
+        async function classTab(id) {
+            const tab = await shared.newPage();
+            await tab.goto(url);
+            await tab.waitForFunction(()=>window.wftWritingDraft);
+            if (id) {
+                await tab.evaluate(id=>finishWftGoogleSignInWithAccessToken(id,3600,'','test'),id);
+                await tab.waitForFunction(id=>window.googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
+            }
+            return tab;
+        }
+        accounts.E = {};
+        p = await classTab();
+        await p.setViewportSize({width:1280,height:720});
+        await admin();await add(nora);await add(mia);
+        const long = Array.from({length:53},(_,i)=>'Line '+(i+1)+'. The logs floated over the dam.').join('\n');
+        await write(p,long);
+        await el('studentWriting').press('Control+End');
+        await el('expandTextBtn').focus();await p.keyboard.press('Enter');
+        await p.waitForFunction(()=>{
+            const b = expandTextBtn.getBoundingClientRect();
+            return document.activeElement===expandTextBtn && expandTextBtn.innerText==='Collapse'
+                && studentWriting.getBoundingClientRect().bottom<=document.querySelector('.workflow-status').getBoundingClientRect().top
+                && document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===expandTextBtn;
+        });
+        await shot('expanded');
+        await p.keyboard.press('Enter');
+        await p.waitForFunction(()=>expandTextBtn.innerText==='Expand' && expandTextBtn.offsetWidth>0);
+        await p.setViewportSize({width:1024,height:440});
+        await el('expandTextBtn').waitFor({state:'hidden'});
+        pass('Expanded draft and Collapse stay above Analyze, short windows omit Expand');
+
+        const mobileDraft = 'The river flowed around a rock as we climbed a hill to see the town. '.repeat(20).trim();
+        assert.equal(mobileDraft.split(' ').length,300);
+        await write(p,mobileDraft);
+        await click('adminTabBtn');
+        await p.setViewportSize({width:390,height:844});
+        await click('toolTabBtn');
+        await el('jumpToAnalyze').waitFor();
+        await el('jumpToAnalyze').evaluate(a=>a.scrollIntoView());
+        await el('jumpToAnalyze').focus();await shot('jump');
+        const initialY = await p.evaluate(()=>scrollY);
+        await p.keyboard.press('Enter');
+        await p.waitForFunction(()=>document.activeElement===analyzeBtn && analyzeBtn.getBoundingClientRect().bottom<=innerHeight);
+        await p.goBack();
+        await p.waitForFunction(y=>Math.abs(scrollY-y)<3,initialY);
+        assert.equal(await el('studentWriting').inputValue(),mobileDraft);
+        assert.ok(await p.evaluate(()=>!isAnalyzing && !latestAnalysisData));
+        await write(p,'The rock was brick red.');
+        assert.ok(!await el('jumpToAnalyze').isVisible());
+        pass('Returning to a long mobile draft exposes a keyboard shortcut to Analyze without running it');
+
+        const queuedWriter = await classTab();
+        await queuedWriter.locator('#toolTabBtn').click();
+        await queuedWriter.locator('#studentSelect').selectOption(nora);
+        await login('E');await p.locator('.wft-confirm-body').waitFor();
+        await queuedWriter.evaluate(n=>new Promise(resolve=>{
+            navigator.locks.request(wftStoragePrefix+wftWritingDraftKey(n),()=>new Promise(release=>{
+                window.releaseDraft = release;resolve();
+            }));
+        }),nora);
+        await queuedWriter.locator('#studentWriting').fill('A bright heron stalked along the stream.');
+        await queuedWriter.waitForFunction(async n=>(await navigator.locks.query()).pending.some(l=>l.name===wftWritingDraftKey(n)),nora);
+        await ok();
+        await p.waitForFunction(async ()=>(await navigator.locks.query()).pending.some(l=>l.name===WFT_PRIMARY_OWNER));
+        assert.equal(await p.evaluate(()=>localStorage.getItem(WFT_PRIMARY_OWNER)),null);
+        await queuedWriter.evaluate(()=>releaseDraft());
+        await p.getByText(/Local work changed in another tab/).waitFor();
+        assert.match(await p.locator('.wft-confirm-body').innerText(),/bright heron/);
+        await shot('queued');
+        await ok();await connected('E');await locked(queuedWriter);
+        assert.deepEqual(await p.evaluate(n=>[wftReadDraftJournal(n).current.text,wftReadDraft(n).record.current.text],nora),
+            ['The rock was brick red.','A bright heron stalked along the stream.']);
+        await queuedWriter.close();
+        pass('Connecting waits for a queued save and requests review of the newly published draft');
+
+        await analyze(nora,'A bright heron stalked along the stream.');await save();
+        assert.match(await p.locator('#reportTools a[href="#resultActions"]').innerText(),/save or print/);
+        const cacheTab = await classTab('E');
+        const clearCache = cacheTab.locator('#btnClearLocalCache');
+        await cacheTab.locator('.settings-gear-btn').first().click();
+        await cacheTab.locator('#advancedStorageDiagnostics summary').click();
+        await clearCache.click();
+        await cacheTab.locator('.wft-confirm-body').waitFor();
+        assert.match(await cacheTab.locator('.wft-confirm-body').innerText(),/unsynced saves/);
+        await analyze(mia,'Mia found a blue shell.');
+        await p.evaluate(()=>{
+            window.realUpload=uploadWftJsonFilePromise;
+            uploadWftJsonFilePromise=async()=>{throw new Error('Simulated offline upload');};
+        });
+        await save();
+        const localCopy = await p.evaluate(()=>localStorage.wft_portfolio);
+        assert.match(localCopy,/blue shell/);
+        assert.doesNotMatch(JSON.stringify(accounts.E),/blue shell/);
+        const warning = cacheTab.waitForEvent('dialog');
+        await cacheTab.locator('.wft-confirm-ok').click();
+        assert.match((await warning).message(),/saved work changed/);
+        assert.equal(await p.evaluate(()=>localStorage.wft_portfolio),localCopy);
+        assert.ok(await p.evaluate(()=>!!localStorage.wft_portfolio_upload));
+        pass('A new unsynced session blocks stale Clear Local Cache approval and keeps its upload receipt');
+        await cacheTab.reload();
+        await cacheTab.waitForFunction(()=>window.googleUser?.id==='E' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        assert.match(await cacheTab.evaluate(()=>localStorage.wft_portfolio),/blue shell/);
+        await cacheTab.locator('.settings-gear-btn').first().click();
+        await cacheTab.locator('#advancedStorageDiagnostics summary').click();
+        await p.evaluate(()=>{uploadWftJsonFilePromise=realUpload;});
+        assert.equal(await sync(),true);
+        assert.match(JSON.stringify(accounts.E['wft-portfolio.json']),/blue shell/);
+        await clearCache.click();await cacheTab.locator('.wft-confirm-ok').click();
+        await p.waitForFunction(()=>reportWriter.innerText.includes('unavailable'));
+        assert.doesNotMatch(await el('reportWriter').innerText(),/Removed/);
+        await shot('missing');
+        assert.equal(await sync(),true);
+        await p.waitForFunction(()=>reportWriter.innerText.includes('Saved'));
+        assert.match(await p.evaluate(()=>localStorage.wft_portfolio),/blue shell/);
+        await portfolio(mia);
+        const [restoredDownload]=await Promise.all([p.waitForEvent('download'),click('exportSelectedStudentBtn')]);
+        const restoredZip=await JSZip.loadAsync(fs.readFileSync(await restoredDownload.path()));
+        const restoredFiles=await Promise.all(Object.values(restoredZip.files).filter(file=>!file.dir).map(file=>file.async('string')));
+        assert.match(restoredFiles.join(' '),/blue shell/);
+        await click('toolTabBtn');
+        pass('Drive restoration restores Saved and the exported report after cache clearing');
+
+        async function preview(open, name) {
+            const [tab]=await Promise.all([p.waitForEvent('popup'),open()]);
+            await tab.waitForLoadState();
+            await tab.waitForFunction(n=>document.body.innerText.includes(n),name);
+            assert.ok(await tab.evaluate(()=>!window.opener));
+            return tab;
+        }
+        const currentPreview=await preview(()=>click('printNotebookBtnBottom'),mia);
+        await portfolio(nora);await p.locator('.session-card summary').first().click();
+        const savedPreview=await preview(()=>p.locator('.btn-reprint').first().click(),nora);
+        await analyze(mia,'Mia met a turtle.');await p.reload();await connected('E');await click('toolTabBtn');
+        const pendingPreview=await preview(()=>click('reviewPendingButton'),mia);
+        for (const tab of [currentPreview,savedPreview,pendingPreview]) {
+            await tab.emulateMedia({media:'print'});
+            assert.ok(await tab.evaluate(()=>document.body.innerText.trim().length>0));
+        }
+        await p.close();
+        p=await classTab('E');
+        const away=await classTab('E');
+        assert.ok(await away.evaluate(()=>!!wftSessionGeneration));
+        await away.goto('about:blank');
+        await p.evaluate(()=>{
+            const set=Storage.prototype.setItem;
+            Storage.prototype.setItem=function(k,v){
+                if(this===localStorage && k.startsWith('wft:signout:')) throw new DOMException('Full','QuotaExceededError');
+                return set.call(this,k,v);
+            };
+        });
+        const closed=[currentPreview,savedPreview,pendingPreview].map(tab=>tab.waitForEvent('close'));
+        await p.getByRole('button',{name:'Sign Out',exact:true}).click();
+        await locked(p);await Promise.all(closed);
+        pass('Sign-out closes current, saved and pending previews even after closing the original tab');
+        assert.equal(await p.evaluate(()=>localStorage.getItem(wftSignOutKey(''))),null);
+        await away.goto(url);await away.waitForFunction(()=>window.wftWritingDraft);await locked(away);
+        await away.evaluate(()=>sessionStorage.setItem(DRIVE_TOKEN_SESSION_KEY,JSON.stringify({
+            accessToken:'E',tokenExpiresAt:Date.now()+600000
+        })));
+        await away.reload();await away.waitForFunction(()=>window.wftWritingDraft);await locked(away);
+        pass('Quota-limited sign-out invalidates away tabs and linked sessions missing a generation');
+        await shared.close();
+
+        const practice = await newDevice();
+        p=await practice.newPage();await p.goto(url);await ready();
+        await el('studentWriting').fill('A fox rested by the creek.');await click('analyzeBtn');
+        await p.waitForFunction(()=>!isAnalyzing && latestAnalysisData && !reportContent.hidden);
+        const jump=p.locator('#reportTools a[href="#resultActions"]');
+        assert.equal(await jump.innerText(),'Jump to print');
+        await jump.press('Enter');await p.waitForFunction(()=>document.activeElement===resultActions);
+        assert.ok(await el('printNotebookBtnBottom').isVisible());
+        assert.ok(await el('syncPortfolioBtnBottom').isDisabled());
+        await shot('unassigned');
+        pass('Unassigned report link names the available Print action and moves focus there');
+        await practice.close();
     } finally {
         if(process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT,JSON.stringify({cases,errors}));
         await browser.close();

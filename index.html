@@ -3308,6 +3308,7 @@
     #googleSignInBtnHeader { flex-wrap:wrap; gap:8px; }
     .wft-confirm-body, .wft-confirm-actions button { overflow-wrap:anywhere; }
     .wft-confirm-actions button { max-width:100%; }
+    .wft-confirm-actions .wft-confirm-alternative:hover, .wft-confirm-actions .wft-confirm-cancel:hover { background:#cbd5e1; color:#0f172a; }
     #writerName { display:block; margin:6px 0; overflow-wrap:anywhere; }
     .session-card-title, .session-date { display:block; overflow-wrap:anywhere; }
     .practice-excerpt { display:block; margin-top:4px; overflow-wrap:anywhere; }
@@ -3332,10 +3333,14 @@
     .left-col { position:static; max-height:none; overflow:visible; }
     .workflow-status { position:sticky; bottom:0; z-index:2; padding:10px 0; background:var(--panel); }
     .app .helper-text, .app .small-note, .app .session-meta, .textarea-overlay-btn, .settings-help-text { font-size:14px; line-height:1.5; }
+    .editor-label { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 8px; }
+    #jumpToAnalyze { color:var(--primary-color); font-size:14px; padding:10px 0; }
+    #analyzeBtn { scroll-margin-block:20px; }
     #studentWriting { padding-top:44px; padding-bottom:80px; scroll-margin-block:12px 88px; }
     @media (min-width:641px) {
         #studentWriting {
             --editor-room: max(190px, calc(100dvh - 140px));
+            transition:none;
             min-height:min(280px, var(--editor-room));
             max-height:min(70dvh, var(--editor-room));
             padding:14px;
@@ -3606,7 +3611,10 @@
                         </details>
 
                         <!-- WRITING TEXTAREA -->
-                        <label for="studentWriting">Student writing</label>
+                        <div class="editor-label">
+                            <label for="studentWriting">Student writing</label>
+                            <a id="jumpToAnalyze" href="#analyzeBtn" hidden>Jump to Analyze</a>
+                        </div>
                         <div class="writing-box-wrap">
                             <textarea id="studentWriting" placeholder="Paste student writing here..."></textarea>
                             <button type="button" class="textarea-overlay-btn" id="clearTextBtn" onclick="clearWritingArea()" title="Clear text">Clear text</button>
@@ -3988,19 +3996,19 @@
 <!-- Modular app scripts extracted from the v9 single-file build. -->
 <script src="js/app/feature-libraries.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="google-drive-migration.js?v=record-identity-20261012"></script>
-<script src="js/app/dialogs.js?v=class-session-20261223-8"></script>
-<script src="js/app/storage-recovery.js?v=class-session-20261223-8"></script>
+<script src="js/app/dialogs.js?v=class-review-20261223-9"></script>
+<script src="js/app/storage-recovery.js?v=class-review-20261223-9"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=class-session-20261223-8"></script>
-<script src="js/app/portfolio-export.js?v=class-session-20261223-8"></script>
+<script src="js/app/00-storage-sync-patches.js?v=class-review-20261223-9"></script>
+<script src="js/app/portfolio-export.js?v=class-review-20261223-9"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/writing-drafts.js?v=class-session-20261223-8"></script>
-<script src="js/app/10-main-app.js?v=class-session-20261223-8"></script>
+<script src="js/app/writing-drafts.js?v=class-review-20261223-9"></script>
+<script src="js/app/10-main-app.js?v=class-review-20261223-9"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 

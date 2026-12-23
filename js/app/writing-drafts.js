@@ -95,6 +95,7 @@ function wftLoadWritingDraft(owner, clearPhotos) {
     var state = { owner: owner || '', undo: null, recovery: null, blocked: false, serial: 0, writer: createWftId('draft-tab') };
     wftWritingDraft = state;
     try {
+        state.classOwner = wftRetainedOwner();
         var stored = wftReadDraft(state.owner);
         state.raw = stored.raw;
         state.generation = stored.record ? stored.record.generation : '';
@@ -167,7 +168,11 @@ function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
         return true;
     }
     var expected = state.raw, generation = state.generation;
-    navigator.locks.request(wftStoragePrefix + wftWritingDraftKey(state.owner), function() {
+    var ownerAtQueue = state.classOwner;
+    function publish() {
+        // Never publish into a newly linked class if a save raced its claim.
+        // The original tab journal remains available for recovery.
+        if (ownerAtQueue !== wftRetainedOwner()) throw new Error('Class changed during draft save');
         var stored = wftReadDraft(state.owner), record = stored.record;
         if ((record ? record.generation : '') !== generation) throw new Error('Draft owner changed');
         if (record && record.unresolvedConflict && !resolveConflict) state.conflicted = true;
@@ -196,7 +201,15 @@ function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
             : recovery ? 'Text draft saved in this browser. A previous draft is available. Photos need reattaching after reload or student changes.'
             : 'Text draft saved in this browser. Photos need reattaching after reload or student changes.');
         else wftDraftStatus(wftWritingDraftStatusMessage);
-    }).catch(function() {
+    }
+    function saveSharedDraft() {
+        return navigator.locks.request(wftStoragePrefix + wftWritingDraftKey(state.owner), publish);
+    }
+    // First-time linking takes this lock exclusively. Earlier writers finish
+    // before review, later writers must still own the original class.
+    var save = ownerAtQueue ? saveSharedDraft()
+        : navigator.locks.request(WFT_PRIMARY_OWNER, { mode: 'shared' }, saveSharedDraft);
+    save.catch(function() {
         refreshWritingDraftJournalWarning(state.owner);
         if (wftWritingDraft === state && serial === state.serial) wftDraftStatus('Shared draft not saved. Text is in this tab’s recovery journal; keep this tab open or copy it.');
         else wftDraftStatus(wftWritingDraftStatusMessage);
@@ -325,7 +338,7 @@ function writingOwnerGeneration(name) {
 var wftSourcePresence = null;
 if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('storage', function(event) {
-        if (event.key && event.key !== wftStoragePrefix + 'wft_portfolio') return;
+        if (event.key && event.key !== wftStoragePrefix + 'wft_portfolio' && event.key !== wftStoragePrefix + WFT_DELETIONS_STORAGE_KEY) return;
         wftSourcePresence = null;
         reconcileSavedReport();
         var pending = getPendingPortfolioSync();

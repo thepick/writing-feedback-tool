@@ -54,7 +54,7 @@ var wftSignInOnly = (function() {
         wftWorkspaceLocked = !!wftRetainedOwner();
         if (!wftWorkspaceLocked) return false;
         var session = wftWorkspace.resume || JSON.parse(sessionStorage.getItem(wftStoragePrefix + DRIVE_TOKEN_SESSION_KEY) || 'null');
-        return !(session && (session.generation || '') === wftSessionGeneration && (session.token || session.accessToken) && (session.expiresAt || session.tokenExpiresAt) > Date.now());
+        return !(session && wftSessionGeneration && session.generation === wftSessionGeneration && (session.token || session.accessToken) && (session.expiresAt || session.tokenExpiresAt) > Date.now());
     } catch (e) { return true; }
 })();
 if (wftSignInOnly) wftStoragePrefix = 'wft:locked:';
@@ -65,8 +65,10 @@ function setWftWorkspaceLocked(locked) {
     var gate = document.getElementById('workspaceGate');
     if (!gate) return;
     gate.hidden = !locked;
+    if (!locked && typeof autoResizeStudentWriting === 'function') requestAnimationFrame(autoResizeStudentWriting);
     document.getElementById('workspaceRetry').hidden = true;
     document.getElementById('workspaceSignOut').hidden = true;
+    document.getElementById('workspaceSignOut').textContent = 'Sign out on this device';
     document.getElementById('workspaceSignIn').hidden = false;
     var localClass = document.getElementById('returnToLocalClass');
     try { localClass.hidden = !wftWorkspaceId || !!localStorage.getItem(WFT_PRIMARY_OWNER); }
@@ -428,6 +430,7 @@ function downloadWftEmergencyBackup(backup) {
         a.href = url;
         var ts = backup.timestamp.replace(/[:.]/g, "-");
         a.download = "wft-emergency-backup-" + ts + ".json";
+        if (wftWorkspaceLocked || !wftSessionCurrent()) throw new Error('Sign in to download this class.');
         document.body.appendChild(a);
         a.click();
         alert("Backup download started. Keep this tab open until you verify the file." + (backup.readErrors ? " Backup is incomplete: some local data could not be read. Verify the file and retry when browser storage is working." : ""));

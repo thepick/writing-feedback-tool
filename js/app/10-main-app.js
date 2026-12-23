@@ -56,6 +56,7 @@ function switchTab(tab) {
         toolShell.classList.remove("hidden");
         toolShell.classList.add("active");
         toolBtn.classList.add("active");
+        requestAnimationFrame(autoResizeStudentWriting);
     }
     [toolBtn, portfolioBtn, adminBtn].forEach(function(button) {
         if (button.classList.contains('active')) button.setAttribute('aria-current', 'page');
@@ -5617,6 +5618,36 @@ function getNotebookPrintFitScript() {
 }
 
 
+// Runs inside the preview so closing the original app tab doesn't disable
+// sign-out. Pass only the workspace key and generation, never a Google token.
+function guardNotebookPreview(key, generation, channelName) {
+    var revoked = false;
+    function blank() {
+        if (revoked) return;
+        revoked = true;
+        document.title = 'Preview closed';
+        document.body.replaceChildren('This class is closed. Sign in again to open a new preview.');
+        window.close();
+    }
+    function check() {
+        try {
+            if ((localStorage.getItem(key) || '') !== generation) blank();
+        } catch (error) { blank(); }
+    }
+    window.addEventListener('storage', check);
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
+    window.addEventListener('beforeprint', check);
+    document.addEventListener('visibilitychange', check);
+    if (typeof BroadcastChannel === 'function') {
+        var channel = new BroadcastChannel(channelName);
+        channel.onmessage = function(event) {
+            if (event.data && event.data.type === 'sign-out') blank();
+        };
+    }
+    check();
+}
+
 function writeWftPrintWindow(printWindow, printHtml) {
     var isolated;
     try {
@@ -5625,10 +5656,14 @@ function writeWftPrintWindow(printWindow, printHtml) {
     } catch (e) {
         isolated = false;
     }
-    if (isolated) {
+    if (isolated && !wftWorkspaceLocked && wftSessionCurrent()) {
         printWindow.document.open();
         printWindow.document.write(printHtml);
         printWindow.document.close();
+        var guard = printWindow.document.createElement('script');
+        var args = [wftSignOutKey(wftWorkspaceId), wftSessionGeneration, wftStoragePrefix + 'wft-sync'];
+        guard.textContent = '(' + guardNotebookPreview.toString() + ').apply(null,' + JSON.stringify(args) + ');';
+        printWindow.document.body.appendChild(guard);
         return true;
     }
     try { printWindow.close(); } catch (e) { }
@@ -6178,6 +6213,7 @@ function autoResizeStudentWriting() {
     if (!ta) return;
     ta.style.height = "auto";
     ta.style.height = Math.max(ta.scrollHeight, isMobileLayout() ? 280 : 380) + "px";
+    checkExpandBtnVisibility();
 }
 
 function openRosterCreation(focusInput) {
@@ -6349,9 +6385,11 @@ function refreshTeacherWorkflow(checkedRecovery) {
         document.getElementById('practicePrompt').textContent = practice ? practiceRevisionQuestion(original) : '';
     }
     var unassigned = latestAnalysisData && !resultOwner;
+    document.querySelector('#reportTools a[href="#resultActions"]').textContent =
+        unassigned ? 'Jump to print' : 'Jump to save or print';
     document.getElementById('reportWriter').textContent = latestAnalysisData
         ? (resultOwner || 'Unassigned writing') + ' · Grade ' + grade + reportTargetDescription(latestAnalysisData) + ' · '
-            + (unassigned ? 'No portfolio save' : latestAnalysisData.removedFromPortfolio ? 'Removed from portfolio · Draft kept' : sameReport ? 'Waiting to save' : wftSyncState.pendingPortfolioPush ? 'Drive sync pending'
+            + (unassigned ? 'No portfolio save' : latestAnalysisData.cacheMissing ? 'Portfolio copy unavailable · Check Drive' : latestAnalysisData.removedFromPortfolio ? 'Removed from portfolio · Draft kept' : sameReport ? 'Waiting to save' : wftSyncState.pendingPortfolioPush ? 'Drive sync pending'
             : lastSyncedPortfolioSessionSignature && lastSyncedPortfolioSessionSignature === getCurrentPortfolioSessionSignature() ? 'Saved' : 'Check save status')
         : '';
     if (!latestAnalysisData) document.getElementById('analysisAnnouncement').textContent = '';
@@ -6360,7 +6398,7 @@ function refreshTeacherWorkflow(checkedRecovery) {
     }
     document.getElementById('resultActions').hidden = !(latestAnalysisData || getPendingPortfolioSync() || wftSyncState.pendingPortfolioPush || wftSyncState.portfolioNeedsApproval);
     document.getElementById('printNotebookBtnBottom').disabled = !latestAnalysisData;
-    document.getElementById('nextStudentBtn').hidden = !(latestAnalysisData && !latestAnalysisData.removedFromPortfolio && !getPendingPortfolioSync()
+    document.getElementById('nextStudentBtn').hidden = !(latestAnalysisData && !latestAnalysisData.removedFromPortfolio && !latestAnalysisData.cacheMissing && !getPendingPortfolioSync()
         && !wftSyncState.pendingPortfolioPush && lastSyncedPortfolioSessionSignature === getCurrentPortfolioSessionSignature()
         && students.indexOf(selectedStudent) >= 0 && students.indexOf(selectedStudent) < students.length - 1);
 }
@@ -7049,7 +7087,6 @@ window.addEventListener('hashchange', function(event) {
 });
 
 studentWriting.addEventListener("input", syncUiState);
-studentWriting.addEventListener("input", checkExpandBtnVisibility);
 studentWriting.addEventListener("keydown", function(e) {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !document.getElementById("analyzeBtn").disabled) {
         document.getElementById("analyzeBtn").click();
@@ -7166,7 +7203,7 @@ window.addEventListener("load", function() {
     ta.setSelectionRange(ta.value.length, ta.value.length);
     function revealEditor() {
         requestAnimationFrame(function() {
-            if (document.activeElement !== ta) return;
+            if (document.activeElement !== ta && document.activeElement.id !== 'expandTextBtn') return;
             var bar = document.querySelector('.workflow-status');
             if (getComputedStyle(bar).position !== 'sticky') return;
             var box = ta.parentElement.getBoundingClientRect();
@@ -7178,6 +7215,9 @@ window.addEventListener("load", function() {
     }
     ta.addEventListener('focus', revealEditor);
     ta.addEventListener('input', revealEditor);
+    var expand = document.getElementById('expandTextBtn');
+    expand.addEventListener('click', revealEditor);
+    if (window.ResizeObserver) new ResizeObserver(revealEditor).observe(ta);
     restoreWftOAuthDraftAfterRedirect();
     syncOcrPanelTitle();
     pendingPortfolioSync = loadPendingPortfolioSyncFromStorage();

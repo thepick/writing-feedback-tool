@@ -21,7 +21,9 @@ function pass(name) {
         if (location.origin !== 'http://127.0.0.1:8765') return;
         const owner = localStorage.getItem('wft:primary-owner') || JSON.parse(localStorage.getItem('wft_portfolio_upload') || '{}').account;
         if (owner !== 'test-user') return;
+        if (!localStorage.getItem('wft:signout:')) localStorage.setItem('wft:signout:', 'fixture');
         sessionStorage.setItem('wft_drive_token_session_gmail_v1', JSON.stringify({
+            generation:localStorage.getItem('wft:signout:'),
             accessToken:'simulated-no-network', tokenExpiresAt:Date.now()+600000
         }));
         document.addEventListener('DOMContentLoaded',()=>{
@@ -164,6 +166,7 @@ function pass(name) {
         const partial = await p.evaluate(()=>cloud);
         await p.evaluate(()=>{
             localStorage.setItem(GOOGLE_USER_CACHE_KEY,JSON.stringify(googleUser));
+            ensureWftGeneration(wftWorkspaceId);
             saveWftTokenSession('another-tab-session',Date.now()+600000);
             fetch = () => new Promise(resolve=>{ window.failLookup = () => resolve(new Response('{}',{status:503})); });
             restoreGoogleStateFromStorage();

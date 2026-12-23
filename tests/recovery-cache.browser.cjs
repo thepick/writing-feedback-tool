@@ -44,7 +44,7 @@ async function checkBackupScenario(scenario, observed, downloads, requests, aler
 
 async function checkCacheScenario(page, scenario, observed, dialogText, requests, alerts, check) {
     const canceled = ['cache-cancel', 'cache-escape'].includes(scenario), success = scenario === 'cache-clear';
-    check('clear warning covers local-only writing and photos', /not.*synced|unsynced|local-only/i.test(dialogText) && /photo/i.test(dialogText));
+    if (scenario !== 'cache-unreadable') check('clear warning covers local-only writing and photos', /not.*synced|unsynced|local-only/i.test(dialogText) && /photo/i.test(dialogText));
     check('cloud bytes untouched', requests.length === 0);
     if (success) check('confirmed clear deletes intended caches', observed.contents.wft_portfolio === null && observed.contents.wft_storage_meta === null && Object.values(observed.idb).every(n => n === 0));
     else {
@@ -69,6 +69,10 @@ async function performRecoveryAction(page, scenario, check) {
     let dialogText = '';
     if (scenario.startsWith('cache-')) {
         await page.locator('#btnClearLocalCache').click();
+        if (scenario === 'cache-unreadable') {
+            check('Unreadable portfolio stops clear before confirmation', !await page.locator('#wftConfirmBody').count());
+            return '';
+        }
         dialogText = await page.locator('#wftConfirmBody').textContent();
         if (scenario === 'cache-escape') await page.keyboard.press('Escape');
         else await page.locator(scenario === 'cache-cancel' ? '.wft-confirm-cancel' : '.wft-confirm-ok').click();
