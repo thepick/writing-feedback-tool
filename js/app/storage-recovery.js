@@ -391,7 +391,10 @@ function buildWftEmergencyBackupObject() {
             for (var tabDraftKey of wftTab.keys()) {
                 if (tabDraftKey.indexOf(WFT_WRITING_DRAFT_PREFIX) === 0) backup.tabWritingDrafts[tabDraftKey] = parseWftBackupValue(wftTab.getItem(tabDraftKey));
             }
-            if (typeof wftDraftSnapshot === 'function' && wftWritingDraft) backup.currentWritingDraft = { owner: wftWritingDraft.owner, current: wftDraftSnapshot() };
+            if (typeof wftDraftSnapshot === 'function' && wftWritingDraft) backup.currentWritingDraft = {
+                owner: wftWritingDraft.owner, current: wftDraftSnapshot(),
+                photos: typeof selectedImages !== 'undefined' ? cloneWftJson(selectedImages) : []
+            };
         } catch (e) { backup.draftReadError = true; }
     }
 
