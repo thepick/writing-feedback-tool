@@ -5015,6 +5015,16 @@ function moveMatchesStudent(move, owner, restoration) {
     return Date.parse(move.movedAt) > Date.parse(restoration.restoredAt);
 }
 
+// A replacement can be renamed before its first sync. The active deletion
+// then names the replacement, while Drive still holds the retired owner.
+function deletionFollowsReplacement(marker, owner, log) {
+    var key = getDeletedStudentKey(marker.studentName);
+    var restore = log.restoredStudents[key];
+    return log.deletedStudents[key] === marker && restore &&
+        restore.studentName === marker.studentName && restore.studentId === marker.studentId &&
+        Date.parse(restore.restoredAt) < Date.parse(marker.deletedAt) && retiredStudentId(restore, owner);
+}
+
 function applyDeletionsToPortfolio(portfolio, deletions, options) {
     var review = options && options.review;
     var cleanPortfolio = normalizePortfolioShape(portfolio || {});
@@ -5029,15 +5039,29 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
         if (!Object.prototype.hasOwnProperty.call(cleanPortfolio, studentName)) continue;
 
         if (isStudentDeletedByTombstone(studentName, cleanDeletions)) {
-            var deletedId = cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)].studentId;
+            var deletion = cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)];
+            var deletedId = deletion.studentId;
             var currentId = typeof portfolioStudentId === "function" ? portfolioStudentId(studentName, cleanPortfolio[studentName]) : cleanPortfolio[studentName].studentId;
             if (deletedId && currentId && deletedId !== currentId) {
+                // Never drop previously unseen work just because its owner retired.
+                if (deletionFollowsReplacement(deletion, currentId, cleanDeletions)) {
+                    var retiredLog = { records: getWftDeletionRecords(cleanDeletions).filter(function(record) {
+                        return record && record.studentId === currentId;
+                    }) };
+                    if (cleanPortfolio[studentName].sessions.every(function(session) {
+                        return isStudentSessionDeleted(getSessionKey(session), currentId, retiredLog,
+                            session.updatedAt || session.createdAt, session.lamportClock, studentName);
+                    })) continue;
+                }
                 throw portfolioOwnershipProblem('A deletion belongs to a different student named ' + studentName + '. Download a backup and review the class before syncing.');
             }
             continue;
         }
 
         var studentData = cloneWftJson(cleanPortfolio[studentName]);
+        var enrollment = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
+        if (options?.remote && enrollment && typeof separateLegacyPortfolio === 'function' &&
+            separateLegacyPortfolio(studentName, enrollment, studentData)) continue;
         var sessions = Array.isArray(studentData.sessions) ? studentData.sessions : [];
         var filteredSessions = [];
         var i;
@@ -5603,9 +5627,11 @@ function syncWftSettingsIfNeeded(reason) {
                         mergedHash = getSettingsFingerprint(merged);
                     }
 
-                    if ((hadPending || files.length > 1) && mergedHash !== cloudHash) {
+                    var repair = !hadPending && files.length === 1 && typeof repairLegacyDriveDirectory === 'function' &&
+                        repairLegacyDriveDirectory(cloudSettings, merged);
+                    if ((hadPending || files.length > 1 || repair) && mergedHash !== cloudHash) {
                         wftSyncLog("[WFT Sync][SETTINGS] decision", "push-local", { localHash: localHash, cloudHash: cloudHash, mergedHash: mergedHash, hadPending: hadPending, duplicateCount: files.length });
-                        return uploadWftJsonFilePromise(WFT_SETTINGS_FILENAME, merged).then(function () {
+                        return uploadWftJsonFilePromise(WFT_SETTINGS_FILENAME, repair || merged).then(function () {
                             recordSettingsSync(mergedHash);
                             return true;
                         });
@@ -5643,12 +5669,19 @@ function syncWftDeletionsIfNeeded(reason) {
         Object.values(log.deletedStudents).forEach(function(marker) {
             if (!marker.studentId || !isStudentDeletedByTombstone(marker.studentName, log, true)) return;
             var current = wftStudentId(marker.studentName);
-            if (current && current !== marker.studentId) throw studentIdentityConflict(marker.studentName);
+            if (current && current !== marker.studentId && !deletionFollowsReplacement(marker, current, log)) {
+                throw studentIdentityConflict(marker.studentName);
+            }
         });
         var before = wftLocal.getItem(WFT_DELETIONS_STORAGE_KEY);
         function verify(data) {
-            // Use the same name normalization and ID checks as the actual merge.
-            applyDeletionsToPortfolio(data, log, { remote: true });
+            // Only inspect owners targeted by a deletion. The portfolio phase
+            // handles unrelated legacy writing with a teacher review.
+            var targeted = Object.create(null);
+            Object.entries(normalizePortfolioShape(data)).forEach(function(pair) {
+                if (isStudentDeletedByTombstone(pair[0], log, true)) targeted[pair[0]] = pair[1];
+            });
+            applyDeletionsToPortfolio(targeted, log, { remote: true });
         }
         var files = await findWftFilesByNamePromise(WFT_PORTFOLIO_FILENAME);
         for (var file of files) verify(await downloadWftJsonFilePromise(file.id, true));
@@ -6087,10 +6120,11 @@ function syncWftPortfolioIfNeeded(reason) {
                     if (hasNewerLocalPortfolio()) return false;
                     validateWftPortfolioShape(cloudPortfolio);
                     var review = new Map();
+                    var held = [];
                     var history = getDeletionsData();
                     cloudNormalized = applyDeletionsToPortfolio(cloudPortfolio, history, { remote: true, review: review });
                     if (review.size) {
-                        await reviewLegacyDriveWriting(review, cloudNormalized, history, localPortfolio, canonical.id, cloudPortfolio);
+                        held = await reviewLegacyDriveWriting(review, cloudNormalized, history, localPortfolio, canonical.id, cloudPortfolio);
                         if (hasNewerLocalPortfolio()) return false;
                     }
                     cloudHash = getPortfolioFingerprint(cloudNormalized);
@@ -6102,9 +6136,23 @@ function syncWftPortfolioIfNeeded(reason) {
 
                     if (mergedHash !== getPortfolioFingerprint(original)) {
                         savePortfolioLocalOnly(merged, "cloud-merge");
+                        // Persist approved IDs before rendering recovery status
+                        // or pausing the rest of the sync for unverified work.
+                        if (review.size) {
+                            initializeStudentIdentity();
+                            if (wftIdentityFailure) throw wftIdentityFailure;
+                        }
                         reconcileSavedReport();
                         storedPortfolio = wftLocal.getItem('wft_portfolio');
                         refreshPortfolioUiAfterCloudMerge();
+                        if (typeof showRecoveredWork === 'function') showRecoveredWork();
+                    }
+
+                    if (held.length) {
+                        var conflict = studentIdentityConflict(held.join(', '));
+                        conflict.message = 'Student ID conflict for ' + held.join(', ') +
+                            '. Their writing is in Recovered work on this device. Other approved writing is available locally. Drive portfolios were left unchanged.';
+                        throw conflict;
                     }
 
                     if (!hadPending && mergedHash !== cloudHash) {
@@ -6354,7 +6402,8 @@ function syncWftNow(reason, options) {
                 wftSyncState.portfolioConflict = '';
                 if (!manualSyncInProgress) updateSyncPortfolioButtonState();
                 if (getPendingPortfolioSync()) setDriveSyncStatus("syncing", "New writing is ready to sync to portfolio");
-                else if (document.getElementById('recoveredWork')?.hidden === false) {
+                else if (document.getElementById('recoveredWork')?.hidden === false &&
+                    document.getElementById('recoveredWork').dataset.review !== 'complete') {
                     setDriveSyncStatus('', 'Review recovered work on this device');
                 } else setDriveSyncStatus("synced", "Synced");
                 checkDuplicateSyncFilesStatus();
@@ -6776,11 +6825,19 @@ function applyLoadedSettings(settings) {
     if (rosterChanged) merged.students = mergeWftStudents(mergeWftStudents(readWftRequiredStorage('wft_students'), students), merged.students);
     var previous = { wft_settings: wftLocal.getItem('wft_settings') };
     if (rosterChanged) previous.wft_students = wftLocal.getItem('wft_students');
+    var renames = rosterChanged && typeof prepareRemoteDraftRenames === 'function'
+        ? prepareRemoteDraftRenames(existing, merged, previous) : [];
     try {
         var durableSettings = cloneWftJson(merged);
         if (Object.prototype.hasOwnProperty.call(existing, 'apiKey')) durableSettings.apiKey = existing.apiKey;
         wftLocal.setItem('wft_settings', JSON.stringify(durableSettings));
         if (rosterChanged) wftLocal.setItem('wft_students', JSON.stringify(merged.students));
+        for (var rename of renames) {
+            for (var key of Object.keys(rename.writes)) {
+                if (rename.writes[key] === null) wftLocal.removeItem(key);
+                else wftLocal.setItem(key, rename.writes[key]);
+            }
+        }
     } catch (e) {
         e.wftSettingsApply = true;
         if (!restoreWftStudentChangeStorage(previous)) {
@@ -6791,6 +6848,14 @@ function applyLoadedSettings(settings) {
     }
     // Required writes are committed before any runtime/form publication.
     if (rosterChanged) students = merged.students;
+    if (Object.hasOwn(previous, 'wft_portfolio')) {
+        wftSourcePresence = null;
+        markWftPortfolioIndexDirty('roster-capitalization');
+    }
+    for (var rename of renames) {
+        if (rename.change.nextPending) pendingPortfolioSync = rename.change.nextPending;
+        if (rename.change.draftRename[0] === selectedStudent) finishWritingDraftStudentChange(rename.change, rename.writes);
+    }
     applyWftPreferenceForm(merged);
     if (rosterChanged) {
         renderStudentList();
