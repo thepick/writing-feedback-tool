@@ -86,6 +86,7 @@
   "tests/student-rename.browser.cjs",
   "tests/student-rename.cjs",
   "tests/student-selection-storage.browser.cjs",
+  "tests/student-upgrade.browser.cjs",
   "tests/teacher-accounts.browser.cjs",
   "tests/teacher-flow.browser.cjs",
   "tests/teacher-followup.browser.cjs",

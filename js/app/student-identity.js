@@ -2,10 +2,18 @@
 // transaction may change which immutable ID a name addresses.
 var wftIdentityFailure = null;
 
-function rosterOwnerStamp(name) {
+// Render-only snapshot. Mutations must re-read storage at confirmation.
+function rosterRenderDirectory() {
+    if (wftIdentityFailure || wftSignInOnly) return null;
+    try { return studentDirectory(readWftRequiredStorage('wft_settings')); }
+    catch (e) { return null; }
+}
+
+function rosterOwnerStamp(name, directory) {
     try {
-        if (wftIdentityFailure) return null;
-        return JSON.stringify([wftStudentId(name, readWftRequiredStorage('wft_settings')), writingOwnerGeneration(name)]);
+        if (wftIdentityFailure || directory === null) return null;
+        var id = directory ? directory.get(name)?.id || '' : wftStudentId(name, readWftRequiredStorage('wft_settings'));
+        return JSON.stringify([id, writingOwnerGeneration(name)]);
     } catch (e) { return null; }
 }
 
@@ -133,6 +141,118 @@ function writeStudentDirectory(settings, entries) {
     return settings;
 }
 
+// Only a contiguous series of retirements for this exact label can supersede
+// an older directory. Never use this as evidence to reassign a piece of work.
+function retiredStudentId(marker, id) {
+    if (!id || !marker || !marker.studentId || marker.studentId === id) return false;
+    if (marker.previousStudentId === id) return true;
+    return Array.isArray(marker.earlierStudentIds) && marker.earlierStudentIds.includes(id);
+}
+
+// Before IDs, an enrollment timestamp was recorded even for first enrollments.
+// An older piece, or one without a reliable creation time after a known deletion,
+// cannot safely inherit the new owner's ID.
+function uncertainLegacySession(name, session, history, remote) {
+    var key = getDeletedStudentKey(name);
+    var marker = history.restoredStudents[key];
+    if (!marker) return false;
+    if (marker.previousStudentId && marker.previousStudentId !== marker.studentId) return true;
+    var restored = Date.parse(marker.restoredAt);
+    // A pre-ID rename recorded the destination and session key atomically.
+    // Do not accept stale moves from before the current enrollment.
+    if (session.id && Object.entries(history.sessionMoves || {}).some(function(pair) {
+        var move = pair[1];
+        if (move.to !== name || !(Date.parse(move.movedAt) >= restored)) return false;
+        var from = JSON.parse(pair[0]);
+        return from[1] === String(session.id) && (!move.studentId || move.studentId === marker.studentId);
+    })) return false;
+    var created = !session.createdAtInferred && Date.parse(session.createdAt);
+    if (created && restored && created < restored) return true;
+    // An offline device may write for the old student AFTER the replacement.
+    // Only the enrolling device's local snapshot has that ordering guarantee.
+    if (remote) return true;
+    if (created && restored && created > restored) return false;
+    return Object.values(history.deletedSessions || {}).some(function(row) {
+        return row && getDeletedStudentKey(row.studentName) === key &&
+            !(Date.parse(row.deletedAt) > restored);
+    });
+}
+
+// A legacy Drive file may simply repeat a piece already present on this
+// device. Compare the whole normalized piece, including photos and feedback.
+function sameLegacyPiece(saved, incoming, id) {
+    if (!saved || !incoming.id || !id || saved.studentId !== id) return false;
+    function comparable(session) {
+        var copy = Object.assign({}, session);
+        delete copy.studentId;
+        delete copy.normalizedAt;
+        return stableStringify(copy);
+    }
+    return saved.sessions.some(function(prior) {
+        return prior.id === incoming.id && prior.studentId === id && comparable(prior) === comparable(incoming);
+    });
+}
+
+// The old app recorded even a first enrollment as a restoration. A fresh
+// device can have no local reference to compare against. Only a teacher who
+// recognizes the writing may resolve this ambiguity. Never prompt over an
+// existing portfolio or a known retirement, or apply a stale decision.
+async function reviewLegacyDriveWriting(review, cloud, history, local, fileId, downloaded) {
+    var connection = captureWftArchiveConnection();
+    async function driveVersions() {
+        var lists = await Promise.all([WFT_DELETIONS_FILENAME, WFT_SETTINGS_FILENAME, WFT_PORTFOLIO_FILENAME]
+            .map(function(file) { return findWftFilesByNamePromise(file, true); }));
+        return JSON.stringify(lists.map(function(files) {
+            return files.map(function(f) { return [f.id, f.modifiedTime, f.size]; }).sort();
+        }));
+    }
+    var versions;
+    var keys = ['wft_students', 'wft_settings', 'wft_deletions', 'wft_portfolio'];
+    var prefix = wftStoragePrefix;
+    var before = keys.map(function(key) { return wftLocal.getItem(key); });
+    function requireCurrent(name) {
+        assertWftArchiveConnection(connection);
+        if (wftWorkspaceLocked || !wftSessionCurrent() || prefix !== wftStoragePrefix ||
+            keys.some(function(key, i) { return wftLocal.getItem(key) !== before[i]; })) throw studentIdentityConflict(name);
+    }
+    for (var [name, sessions] of review) {
+        requireCurrent(name);
+        var key = getDeletedStudentKey(name);
+        var marker = history.restoredStudents[key];
+        var canReview = students.includes(name) && !Object.hasOwn(local, name) &&
+            !marker.previousStudentId && !marker.studentId && !history.deletedStudents[key] &&
+            !Object.values(history.deletedSessions).some(function(row) { return getDeletedStudentKey(row.studentName) === key; }) &&
+            sessions.every(function(s) { return !s.createdAtInferred && Date.parse(s.createdAt) >= Date.parse(marker.restoredAt); });
+        var confirmed = false;
+        if (canReview) {
+            var text = sessions.map(function(s) { return getSessionOriginalText(s); });
+            if (text.every(function(value) { return value && value.trim(); })) {
+                if (!versions) versions = await driveVersions();
+                requireCurrent(name);
+                confirmed = await wftConfirm('Drive has older writing without a student ID. Only restore it if you recognize every piece as work by ' +
+                    name + '. If the name was reused or you are unsure, cancel to keep the writing separate.\n\n' +
+                    text.join('\n\n'), { title: 'Check older writing for ' + name, confirmText: 'Restore for ' + name });
+            }
+        }
+        requireCurrent(name);
+        if (!confirmed) {
+            keepRecoveryCopy('legacy-drive-' + marker.restoredAt, [{ name: name, sessions: sessions }], null);
+            throw studentIdentityConflict(name);
+        }
+        var id = wftStudentId(name) || legacyStudentId(name, marker);
+        checkedStudentId(name, [id, portfolioStudentId(name, cloud[name])]);
+        cloud[name].studentId = id;
+        sessions.forEach(function(s) { s.studentId = id; });
+    }
+    // A teacher may leave the dialog open while a peer publishes new work.
+    // Recheck both the class file list and actual portfolio before any save.
+    var latest = await downloadWftJsonFilePromise(fileId, true);
+    if (versions !== await driveVersions() || stableStringify(latest) !== stableStringify(downloaded)) {
+        throw portfolioSyncProblem('The Drive class changed during review. Sync again and check the newer writing.');
+    }
+    requireCurrent();
+}
+
 function initialStudentDirectory(settings, roster, portfolio, history) {
     var entries = studentDirectory(settings);
     entries.forEach(function(entry, name) {
@@ -144,11 +264,13 @@ function initialStudentDirectory(settings, roster, portfolio, history) {
         if (typeof name !== 'string' || !name.trim()) throw studentIdentityConflict();
         var restore = history.restoredStudents[getDeletedStudentKey(name)];
         var entry = entries.get(name) || {};
+        var saved = Object.hasOwn(portfolio, name) && portfolio[name];
+        if (restore && saved && !saved.studentId && saved.sessions.some(function(session) {
+            return !session.studentId && uncertainLegacySession(name, session, history);
+        })) throw studentIdentityConflict(name);
         if (restore && restore.previousStudentId && restore.studentId && restore.previousStudentId !== restore.studentId) {
-            var saved = Object.hasOwn(portfolio, name) && portfolio[name];
-            if (saved && !saved.studentId && saved.sessions.some(function(session) { return !session.studentId; })) throw studentIdentityConflict(name);
             // An interrupted sync can commit recovery and history before the new roster.
-            if (entry.id === restore.previousStudentId && !saved) {
+            if (retiredStudentId(restore, entry.id) && !saved) {
                 var draft = wftReadDraft(name).record;
                 if (draft && !draft.deleted) throw studentIdentityConflict(name);
                 entry = {};
@@ -178,14 +300,29 @@ function initializeStudentIdentity() {
         if (!roster.length && !Object.keys(portfolio).length && !settings.studentIdMap && !settings.studentRecords) return;
         var history = getDeletionsData();
         migrating = true;
+        // A partial restore can leave only the settings copy of the class.
+        // Never treat an explicitly empty roster as missing.
+        var repairRoster = before[1] === null && roster.length > 0;
+        if (repairRoster) {
+            if (roster.some(function(name) { return !name || typeof name !== 'string'; })) throw studentIdentityConflict();
+            roster = applyDeletionsToStudents(roster, history);
+        }
         initialStudentDirectory(settings, roster, portfolio, history);
+        if (repairRoster) settings.students = roster;
         var next = JSON.stringify(settings);
-        if (next === before[0]) return;
+        if (!repairRoster && next === before[0]) return;
         if (keys.some(function(key, i) { return wftLocal.getItem(key) !== before[i]; }) || !wftSessionCurrent()) throw studentIdentityConflict();
         // A single additive write. The original portfolio, pending report, drafts
         // and photos stay byte-for-byte intact until a normal save.
-        wftLocal.setItem('wft_settings', next);
+        if (next !== before[0]) wftLocal.setItem('wft_settings', next);
         if (wftLocal.getItem('wft_settings') !== next) throw studentIdentityConflict();
+        if (repairRoster) {
+            // If this second write fails, settings still contain the complete
+            // directory and roster for an idempotent retry on reload.
+            if (wftLocal.getItem('wft_students') !== null || !wftSessionCurrent()) throw studentIdentityConflict();
+            wftLocal.setItem('wft_students', JSON.stringify(roster));
+            loadStudents();
+        }
         return true;
     } catch (e) {
         if (!migrating && !e.wftIdentity) return; // Existing damaged-storage recovery owns malformed JSON.
@@ -202,6 +339,29 @@ function initializeStudentIdentity() {
         backup.addEventListener('click', function() { downloadWftEmergencyBackup(); });
         notice.append(reason, backup);
         document.body.prepend(notice);
+        var editor = document.getElementById('studentWriting');
+        editor.readOnly = true;
+        editor.setAttribute('aria-describedby', 'identityReadOnlyReason');
+        document.getElementById('identityReadOnly').hidden = false;
+        document.getElementById('identityReadOnlyReason').textContent =
+            'Writing is read-only. ' + wftIdentityFailure.message;
+        document.getElementById('clearTextBtn').disabled = true;
+        document.getElementById('imageUploadInput').closest('details').inert = true;
+        document.getElementById('cameraFab').disabled = true;
+        document.getElementById('analyzeBtn').inert = true;
+        document.getElementById('backupBlockedWriting').onclick = function() { downloadWftEmergencyBackup(); };
+        document.getElementById('copyBlockedWriting').onclick = async function() {
+            var status = document.getElementById('blockedCopyStatus');
+            if (!editor.value) { status.textContent = 'There is no writing to copy.'; return; }
+            try {
+                await navigator.clipboard.writeText(editor.value);
+                status.textContent = 'Writing copied.';
+            } catch (e) {
+                editor.focus();
+                editor.select();
+                status.textContent = 'Writing selected. Use Copy on your device.';
+            }
+        };
     }
 }
 
@@ -276,10 +436,8 @@ function mergeStudentDirectories(merged, local, cloud) {
         var a = lookup(left, name), b = lookup(right, name);
         var restore = history.restoredStudents[getDeletedStudentKey(name)];
         var current = restore && restore.studentId;
-        if (current && restore.previousStudentId) {
-            if (a.id === restore.previousStudentId) a = {};
-            if (b.id === restore.previousStudentId) b = {};
-        }
+        if (retiredStudentId(restore, a.id)) a = {};
+        if (retiredStudentId(restore, b.id)) b = {};
         var id = checkedStudentId(name, [a.id, b.id, current]);
         // A legacy Drive roster may arrive before its portfolio supplies an ID.
         if (id) result.set(name, {id: id, record: a.record || b.record});

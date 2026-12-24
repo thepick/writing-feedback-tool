@@ -18,6 +18,10 @@ If the app reports conflicting IDs, **download Emergency Backup** and keep the o
 
 For maintainers, `studentIdentityVersion: 2` in `wft_settings` identifies the directory. `studentRecords` and its active `studentIdMap` must agree. Names remain compatibility keys for older roster, portfolio and draft readers. The app checks the IDs on records and sessions, draft ownership, confirmation state and deletion history. A rename removes the old active lookup. Restoration history links a replacement to the retired ID only to distinguish old work. A partial sync must preserve unaccounted writing before it changes the roster. Recovery copies stay separate.
 
+If the roster key is missing, the app restores the list from validated settings and applies deletion history. An explicitly empty list stays empty. When a student is added, unmatched drafts go into local recovery. An ID conflict makes the writing editor read-only. Copy the writing or use Emergency Backup while reviewing the class. A Drive report with no owner ID after a name was restored can pause sync even if its date is recent. Check both original copies. A late offline edit may belong to the previous student. On a fresh device, the app can ask you to verify older writing before restoring it. Confirm only when you recognize every piece. Cancel to keep a recovery copy separate from the class.
+
+The release gate runs `tests/student-upgrade.browser.cjs` with the real pre-ID app from commit `f19401e7ca95952375af595a5e6c354e4d6ba202`. The test loads that Git snapshot and the current app in isolated Edge contexts with fake Drive files. It checks ownership before and after sync, retry and reload. A full clone already contains the snapshot. For a shallow clone, fetch that exact commit before running the release check. The workflow does this automatically. A missing snapshot fails the gate.
+
 Regression tests in `student-id-migration.browser.cjs` and `identity-export.browser.cjs` exercise legacy and supplied IDs, rollback, interruption during sync, stale decisions, namesakes, corrupted identity links and exported writing.
 
 ## Ownership and persistence

@@ -4831,13 +4831,23 @@ function restoreStudentDeletion(studentName, reason, deletions) {
         deletions.restoredStudents = {};
     }
 
+    var priorRestore = deletions.restoredStudents[key];
     deletions.restoredStudents[key] = {
         studentName: name,
         restoredAt: now,
         reason: reason || "teacher_restore"
     };
 
-    if (retired && retired.studentId) deletions.restoredStudents[key].previousStudentId = retired.studentId;
+    if (retired && retired.studentId) {
+        var replacement = deletions.restoredStudents[key];
+        replacement.previousStudentId = retired.studentId;
+        if (priorRestore && priorRestore.studentId === retired.studentId && priorRestore.previousStudentId) {
+            var earlier = new Set(priorRestore.earlierStudentIds || []);
+            earlier.add(priorRestore.previousStudentId);
+            earlier.delete(retired.studentId);
+            if (earlier.size) replacement.earlierStudentIds = Array.from(earlier);
+        }
+    }
     if (!staged) saveDeletionsData(deletions);
 }
 
@@ -5002,10 +5012,11 @@ function moveMatchesStudent(move, owner, restoration) {
     return Date.parse(move.movedAt) > Date.parse(restoration.restoredAt);
 }
 
-function applyDeletionsToPortfolio(portfolio, deletions) {
+function applyDeletionsToPortfolio(portfolio, deletions, review) {
     var cleanPortfolio = normalizePortfolioShape(portfolio || {});
     var cleanDeletions = normalizeDeletionsData(deletions || {});
     var moves = cleanDeletions.sessionMoves || {};
+    var verifiedLocal;
     var result = Object.create(null);
     var settings = getRawSettings() || {};
     var studentName;
@@ -5041,17 +5052,32 @@ function applyDeletionsToPortfolio(portfolio, deletions) {
 
             var studentId = session.studentId || portfolio[studentName].studentId || '';
             var reuse = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
-            if (!studentId && !(reuse && reuse.previousStudentId) && settings.studentIdMap &&
+            var ambiguous = !studentId && reuse && typeof uncertainLegacySession === 'function' &&
+                uncertainLegacySession(studentName, session, cleanDeletions, true);
+            if (!studentId && !ambiguous && !(reuse && reuse.previousStudentId) && settings.studentIdMap &&
                 Object.hasOwn(settings.studentIdMap, studentName)) studentId = settings.studentIdMap[studentName];
             if (!isStudentSessionDeleted(sessionId, studentId, cleanDeletions, session.updatedAt || session.createdAt, session.lamportClock, studentName)) {
-                if (!studentId && reuse && reuse.previousStudentId) throw studentIdentityConflict(studentName);
+                if (ambiguous || (!studentId && reuse && reuse.previousStudentId)) {
+                    if (!verifiedLocal) verifiedLocal = getLocalPortfolioSnapshot();
+                    if (!sameLegacyPiece(verifiedLocal[studentName], session, wftStudentId(studentName, settings))) {
+                        if (!review) throw studentIdentityConflict(studentName);
+                        if (!review.has(studentName)) review.set(studentName, []);
+                        review.get(studentName).push(session);
+                    }
+                }
                 filteredSessions.push(session);
             }
         }
 
         var restored = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
-        if (!filteredSessions.length && restored && restored.previousStudentId &&
-            restored.previousStudentId === studentData.studentId && restored.studentId && restored.studentId !== studentData.studentId) continue;
+        if (!filteredSessions.length && restored && typeof retiredStudentId === 'function' &&
+            retiredStudentId(restored, studentData.studentId)) continue;
+        // A peer may already have accepted the corrected spelling while its
+        // old name-only portfolio still has the fully accounted-for source slot.
+        if (!filteredSessions.length && restored && restored.studentId &&
+            restored.studentName !== studentName && getDeletedStudentKey(restored.studentName) === getDeletedStudentKey(studentName) &&
+            (!studentData.studentId || studentData.studentId === restored.studentId) &&
+            settings.studentIdMap?.[restored.studentName] === restored.studentId) continue;
         studentData.sessions = filteredSessions;
         result[studentName] = studentData;
     }
@@ -5439,10 +5465,11 @@ function mergeWftStudents(localStudents, cloudStudents) {
         key = normalizeStudentKey(student);
         if (!key || !name) continue;
 
-        // Keep the roster shape used by the rest of the app: an array of name strings.
-        // Cloud entries are processed first, then local entries, so a just-added local
-        // name is preserved and its casing wins during an in-flight Drive pull.
-        byKey[key] = name;
+        // For a case-only correction both spellings share a key. Honor the
+        // accepted history when one of the two rosters has the corrected label.
+        // mergeStudentDirectories still verifies both IDs before publishing.
+        var restored = deletions.restoredStudents[getDeletedStudentKey(name)];
+        if (!restored || !restored.studentId || byKey[key] !== restored.studentName) byKey[key] = name;
     }
 
     for (key in byKey) {
@@ -6049,10 +6076,16 @@ function syncWftPortfolioIfNeeded(reason) {
                 var merged;
                 var mergedHash;
 
-                return downloadWftJsonFilePromise(canonical.id, true).then(function (cloudPortfolio) {
+                return downloadWftJsonFilePromise(canonical.id, true).then(async function (cloudPortfolio) {
                     if (hasNewerLocalPortfolio()) return false;
                     validateWftPortfolioShape(cloudPortfolio);
-                    cloudNormalized = applyDeletionsToPortfolio(cloudPortfolio, getDeletionsData());
+                    var review = new Map();
+                    var history = getDeletionsData();
+                    cloudNormalized = applyDeletionsToPortfolio(cloudPortfolio, history, review);
+                    if (review.size) {
+                        await reviewLegacyDriveWriting(review, cloudNormalized, history, localPortfolio, canonical.id, cloudPortfolio);
+                        if (hasNewerLocalPortfolio()) return false;
+                    }
                     cloudHash = getPortfolioFingerprint(cloudNormalized);
                     merged = mergeWftPortfolios(applyDeletionsToPortfolio(mergedFromDuplicates || localPortfolio, getDeletionsData()), cloudNormalized);
                     merged = applyDeletionsToPortfolio(merged, getDeletionsData());
@@ -7712,6 +7745,11 @@ function updateExportSelectedStudentButton() {
     if (!btn || !sel) return;
     var view = renderStudentPortfolio.view;
     btn.disabled = !!exportSelectedStudentPortfolio.busy || !(sel.value && view && view.name === sel.value && view.hasSessions);
+    var owner = document.getElementById('portfolioExportOwner');
+    if (owner) {
+        owner.hidden = !sel.value || !view || view.name !== sel.value;
+        owner.textContent = owner.hidden ? '' : 'Export for ' + sel.value;
+    }
     var hint = document.getElementById('portfolioExportHint');
     if (hint) hint.textContent = !sel.value ? 'Select a student with saved writing to export.'
         : !view || view.name !== sel.value ? 'Reopen the portfolio to verify the saved writing.'
