@@ -2341,7 +2341,9 @@ function loadStudentFileFromDrive(studentId, callback) {
         return null;
     }).then(function(data) {
         assertWftArchiveConnection(connection);
-        if (data && data.studentId !== studentId) throw new Error("Student portfolio file belongs to a different student.");
+        if (data && (data.studentId !== studentId || (data.sessions || []).some(function(session) {
+            return session.studentId && session.studentId !== studentId;
+        }))) throw new Error("Student portfolio file belongs to a different student.");
         if (data && data.format === "student-portfolio-v1") { callback(null, data); }
         else { callback(null, null); }
     }).catch(function(err) { if (callback) { callback(err, null); } });
@@ -2349,6 +2351,12 @@ function loadStudentFileFromDrive(studentId, callback) {
 
 function saveStudentFileToDrive(studentId, data, callback) {
     if (!WFT_SPLIT_STUDENT_FILES_V1) { if (callback) { callback(null, "feature-disabled"); } return; }
+    if (!studentId || data.studentId && data.studentId !== studentId || (data.sessions || []).some(function(session) {
+        return session.studentId && session.studentId !== studentId;
+    })) {
+        if (callback) callback(new Error('Student portfolio file belongs to a different student.'), null);
+        return;
+    }
     var connection = captureWftArchiveConnection();
     var record = {
         schemaVersion: 1, format: "student-portfolio-v1", studentId: studentId,
@@ -2383,6 +2391,9 @@ function saveStudentFileToDrive(studentId, data, callback) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 function mergeStudentPortfolioFiles(localFile, remoteFile, deletions) {
+    if (localFile && remoteFile && localFile.studentId && remoteFile.studentId && localFile.studentId !== remoteFile.studentId) {
+        throw new Error('Student IDs do not match. No records were combined.');
+    }
     if (!localFile && !remoteFile) { return null; }
     if (!localFile) { return applyDeletionsToFile(remoteFile, deletions); }
     if (!remoteFile) { return applyDeletionsToFile(localFile, deletions); }
@@ -5012,10 +5023,19 @@ function applyDeletionsToPortfolio(portfolio, deletions) {
             var sessionId = getSessionKey(session);
             // The same ID under the corrected name must survive a stale download.
             var move = moves[JSON.stringify([studentName, sessionId])];
-            if (move && move.to && move.to !== studentName) continue;
+            if (move && move.to && move.to !== studentName) {
+                var owner = session.studentId || studentData.studentId;
+                var restoredOwner = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
+                var movedOwner = move.studentId || (restoredOwner && restoredOwner.previousStudentId);
+                if (!owner || !movedOwner || owner === movedOwner) continue;
+            }
 
-            var studentId = session.studentId || portfolio[studentName].studentId || (settings.studentIdMap && Object.prototype.hasOwnProperty.call(settings.studentIdMap, studentName) ? settings.studentIdMap[studentName] : '');
+            var studentId = session.studentId || portfolio[studentName].studentId || '';
+            var reuse = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
+            if (!studentId && !(reuse && reuse.previousStudentId) && settings.studentIdMap &&
+                Object.hasOwn(settings.studentIdMap, studentName)) studentId = settings.studentIdMap[studentName];
             if (!isStudentSessionDeleted(sessionId, studentId, cleanDeletions, session.updatedAt || session.createdAt, session.lamportClock, studentName)) {
+                if (!studentId && reuse && reuse.previousStudentId) throw studentIdentityConflict(studentName);
                 filteredSessions.push(session);
             }
         }
@@ -5349,7 +5369,7 @@ function downloadAndMergeDuplicatePortfolios(files, localPortfolio) {
     files.forEach(function (file) {
         chain = chain.then(function (current) {
             return downloadWftJsonFilePromise(file.id, true).then(function (data) {
-                return mergeWftPortfolios(current, data);
+                return mergeWftPortfolios(current, applyDeletionsToPortfolio(data, getDeletionsData()));
             });
         });
     });
@@ -6009,8 +6029,9 @@ function syncWftPortfolioIfNeeded(reason) {
 
                 wftSyncLog("[WFT Sync][PORTFOLIO] decision", "create-remote", { localHash: localHash });
                 var outgoing = applyDeletionsToPortfolio(localPortfolio, getDeletionsData());
+                if (typeof bindMergedPortfolio === 'function') bindMergedPortfolio(outgoing);
                 checkPortfolioOwnership(outgoing, [original], getDeletionsData());
-                return publish(outgoing, localHash);
+                return publish(outgoing, getPortfolioFingerprint(outgoing));
             }
 
             return downloadAndMergeDuplicatePortfolios(files.filter(function(f) { return f.id !== canonical.id; }), localPortfolio).then(function (mergedFromDuplicates) {
@@ -6027,7 +6048,7 @@ function syncWftPortfolioIfNeeded(reason) {
                     merged = mergeWftPortfolios(applyDeletionsToPortfolio(mergedFromDuplicates || localPortfolio, getDeletionsData()), cloudNormalized);
                     merged = applyDeletionsToPortfolio(merged, getDeletionsData());
                     checkPortfolioOwnership(merged, [original, cloudPortfolio], getDeletionsData());
-                    if (typeof bindPortfolioStudents === 'function') bindPortfolioStudents(merged, getRawSettings());
+                    if (typeof bindMergedPortfolio === 'function') bindMergedPortfolio(merged);
                     mergedHash = getPortfolioFingerprint(merged);
 
                     if (mergedHash !== getPortfolioFingerprint(original)) {
@@ -6232,7 +6253,11 @@ function syncWftNow(reason, options) {
         .then(function (portfolioChanged) {
             assertWftArchiveConnection(connection);
             wftSyncLog("[WFT Sync] run portfolio done", runId, portfolioChanged, getWftSyncDebugSnapshot());
-            initializeStudentIdentity();
+            if (initializeStudentIdentity()) {
+                renderStudentList();
+                populateStudentDropdown();
+                refreshPortfolioDropdown();
+            }
             if (wftIdentityFailure) throw wftIdentityFailure;
             return syncWftPortfolioIndexIfNeeded(reason).then(function(indexChanged) {
                 assertWftArchiveConnection(connection);
@@ -6370,6 +6395,12 @@ function stopWftSyncPolling() {
 
 function saveWftLocalSnapshotsBeforeHide() {
     if (wftWorkspaceLocked) return;
+    // Never recreate a cleared workspace using the departing tab's stale roster.
+    try {
+        var rawRoster = wftLocal.getItem('wft_students');
+        if (students.length && rawRoster === null || rawRoster !== null &&
+            JSON.stringify(JSON.parse(rawRoster)) !== JSON.stringify(students)) return;
+    } catch (e) { return; }
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) return;
     try { preflightWftRequiredStorage(); }
     catch (e) { wftDebugWarn('[WFT Storage] Page-hide save stopped; saved bytes were preserved:', e); return; }

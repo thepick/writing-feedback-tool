@@ -41,6 +41,7 @@ function context(source, globals) {
         assert.equal(saves, 1, 'Failed ID resolution must not save a portfolio under the wrong key');
         assert.equal(portfolio.Alice, updated);
         app.WFT_STUDENT_ID_MAP_V1 = false;
+        app.getRawSettings = () => ({});
         assert.equal((await app.loadStudentPortfolioAsync('missing')).sessions.length, 0);
 
         app.getLocalPortfolioSnapshot = () => { throw new Error('read failed'); };

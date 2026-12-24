@@ -384,12 +384,12 @@ function pass(name) {
         cloud['Nora Moon'] = cloud[nora];delete cloud[nora];
         assert.equal(await sync(),false);
         await analyze(nora,'She sat by the river.');
-        assert.match(await el('portfolioSaveStatus').innerText(),/same writing appears/);
+        assert.match(await el('portfolioSaveStatus').innerText(),/Student ID conflict for Nora Moon/);
         assert.ok(await el('syncRecoveryAction').isVisible());
         await el('syncRecoveryAction').focus();
         assert.equal(await p.evaluate(()=>document.activeElement.id),'syncRecoveryAction');
         await p.evaluate(()=>setDriveSyncStatus('error','Offline - will sync later'));
-        assert.match(await el('portfolioSaveStatus').innerText(),/same writing appears.*Offline/);
+        assert.match(await el('portfolioSaveStatus').innerText(),/Student ID conflict for Nora Moon.*Offline/);
         if(process.env.WFT_AUDIT_IMAGES) {
             await el('syncRecoveryAction').scrollIntoViewIfNeeded();
             await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'conflict.png')});
@@ -421,7 +421,7 @@ function pass(name) {
         assert.equal(await sync(),false);
         assert.equal(writes.length,before);
         assert.ok(accounts.B['wft-settings.json'].students.includes(nora));
-        assert.match(await el('portfolioSaveStatus').textContent(),/different student/);
+        assert.match(await el('portfolioSaveStatus').textContent(),/different student|Student ID conflict/);
         pass('An ID mismatch stops the deletion before any write to Drive');
         await device.close();
 

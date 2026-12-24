@@ -147,16 +147,13 @@ function assertDeletionRenameRetry(action, result) {
 }
 
 function assertRenameIdentityRetry(action, result) {
-    if (action === 'idRename') {
+    if (action === 'idRename' || action === 'idRenameMissingMap') {
+        assert.equal(result.settings.studentIdentityVersion, 2);
         assert.equal(result.settings.studentIdMap.Alicia, 'student-alice');
-        assert.equal(result.settings.studentIdMap.Alice, 'student-alice');
-        assert.equal(result.settings.studentRecords[0].displayName, 'Alicia');
-    }
-    if (action === 'idRenameMissingMap') {
-        assert.ok(result.settings.studentIdMap.Alicia);
-        assert.equal(result.settings.studentIdMap.Alice, result.settings.studentIdMap.Alicia);
-        assert.equal(result.settings.studentRecords[0].studentId, result.settings.studentIdMap.Alicia);
-        assert.equal(result.settings.studentRecords[0].displayName, 'Alicia');
+        assert.equal(Object.hasOwn(result.settings.studentIdMap, 'Alice'), false);
+        assert.deepEqual(result.settings.studentRecords.filter(r => r.studentId === 'student-alice').map(r => r.displayName), ['Alicia']);
+        assert.equal(result.portfolio.Alicia.studentId, 'student-alice');
+        for (const session of result.portfolio.Alicia.sessions) assert.equal(session.studentId, 'student-alice');
     }
     if (action === 'rosterOnlyRename') { assert.equal(result.portfolio.Alice, undefined); assert.deepEqual(result.roster, ['Alicia', 'Bob']); }
 }

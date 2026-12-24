@@ -176,7 +176,8 @@ function assertRenamedData(spec, observed) {
                     assert.equal(settings.studentRecords.find(record => record.studentId === 'id-bob').displayName, 'Bob');
                     assert.equal(observed.retry.after.writing, observed.before.writing);
                     const pending = JSON.parse(observed.retry.after.pendingWork);
-                    assert.deepEqual(pending.sessionData, JSON.parse(observed.before.pendingWork).sessionData);
+                    assert.equal(pending.studentId, 'id-alice');
+                    assert.deepEqual(pending.sessionData, { ...JSON.parse(observed.before.pendingWork).sessionData, studentId: 'id-alice' });
                     assert.equal(pending.studentName, 'Alicia');
                     assert.ok(pending.ownerGeneration);
                 }

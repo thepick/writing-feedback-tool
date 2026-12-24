@@ -96,8 +96,15 @@ function checkRetainedStudentData(observed, accepted, check) {
   if(accepted) {
     const portfolio=JSON.parse(observed.after.bytes.wft_portfolio);
     const beforePortfolio=JSON.parse(observed.before.bytes.wft_portfolio);
+    const settings=JSON.parse(observed.after.bytes.wft_settings);
+    const priorIds=JSON.parse(observed.before.bytes.wft_settings).studentIdMap;
+    const { Alicia, Bob }=settings.studentIdMap;
+    check('Accepted rename preserves the identity at the corrected name only',
+      settings.studentIdentityVersion===2 && Alicia && Bob && Alicia!==Bob && Alicia===priorIds.Alice && Bob===priorIds.Bob
+      && !Object.hasOwn(settings.studentIdMap,'Alice')
+      && portfolio.Alicia.studentId===Alicia && portfolio.Alicia.sessions.every(s=>s.studentId===Alicia));
     check('Keyboard-confirmed rename retains writing with corrected name',observed.after.roster.includes('Alicia')&&!observed.after.roster.includes('Alice')&&portfolio.Alicia.sessions[0].originalText==='Synthetic writing must stay with its student');
-    check('Accepted rename preserves all original writing fields and other student portfolio',portfolio.Alicia.sessions.length===beforePortfolio.Alice.sessions.length&&beforePortfolio.Alice.sessions.every((session,i)=>Object.keys(session).every(key=>JSON.stringify(portfolio.Alicia.sessions[i][key])===JSON.stringify(session[key])))&&JSON.stringify(portfolio.Bob)===JSON.stringify(beforePortfolio.Bob)&&!Object.hasOwn(portfolio,'Alice'));
+    check('Accepted rename preserves all original writing fields and other student portfolio',portfolio.Alicia.sessions.length===beforePortfolio.Alice.sessions.length&&beforePortfolio.Alice.sessions.every((session,i)=>Object.keys(session).every(key=>JSON.stringify(portfolio.Alicia.sessions[i][key])===JSON.stringify(session[key])))&&JSON.stringify(portfolio.Bob)===JSON.stringify({...beforePortfolio.Bob,studentId:Bob})&&!Object.hasOwn(portfolio,'Alice'));
     check('Accepted rename selects the corrected student',observed.after.selected==='Alicia'&&observed.after.bytes.wft_selectedStudent==='Alicia');
   } else check('Cancelled workflow preserves bytes, roster, selection and dirty state',JSON.stringify(observed.before)===JSON.stringify(observed.after));
 }
@@ -120,6 +127,7 @@ async function runKeyboardScenario(browser, scenario, cases) {
       const entry={id:'writing',createdAt:'2026-10-01T00:00:00Z',originalText:'Synthetic writing must stay with its student',images:[]};
       localStorage.setItem('wft_portfolio',JSON.stringify({Alice:{sessions:[entry]},Bob:{sessions:[]}}));
       localStorage.setItem('wft_students','["Alice","Bob"]');localStorage.setItem('wft_selectedStudent','Alice');localStorage.setItem('wft_settings','{"students":["Alice","Bob"],"unknown":"preserve"}');localStorage.setItem(WFT_DELETIONS_STORAGE_KEY,'{"records":[]}');
+      initializeStudentIdentity();
       students=['Alice','Bob'];selectedStudent='Alice';pendingPortfolioSync=null;renderStudentList();populateStudentDropdown();
       window.keyboardSnapshot=()=>({bytes:Object.fromEntries(['wft_portfolio','wft_students','wft_selectedStudent','wft_settings',WFT_DELETIONS_STORAGE_KEY,PENDING_PORTFOLIO_SYNC_KEY].map(k=>[k,localStorage.getItem(k)])),roster:students.slice(),selected:selectedStudent,pending:pendingPortfolioSync,dirty:[wftSyncState.pendingPortfolioPush,wftSyncState.pendingSettingsPush,wftSyncState.pendingDeletionsPush]});
       window.keyboardBefore=keyboardSnapshot();

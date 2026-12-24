@@ -94,6 +94,10 @@ This version is intended to work with the included Google Sign-In configuration.
 
 If the tool is hosted somewhere else, the built-in Google Sign-In configuration may not work unless that new deployed URL is also added to the OAuth client's authorized origins and redirect URIs in Google Cloud Console.
 
+## Student records
+
+The app assigns permanent student IDs when a class opens. Rename a student to correct a name. Enrolling the same name after removal starts a new record. See [Student identity and migration](docs/classroom-reliability.md#student-identity-and-migration) for backup and recovery instructions.
+
 ## GitHub Pages notes
 
 The [release workflow](GITHUB_UPDATE_GUIDE.md#release-checks-and-publication) publishes tested site files from `main` through the `wft-pages` branch. See [Classroom reliability](docs/classroom-reliability.md) for storage ownership, recovery, testing boundaries and safety checks.

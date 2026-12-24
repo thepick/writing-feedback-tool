@@ -82,7 +82,7 @@ function renderStudentList() {
         renderStudentList.versions = { raw: raw };
     }
     students.forEach(function(name) {
-        try { renderStudentList.owners.set(name, writingOwnerGeneration(name)); }
+        try { renderStudentList.owners.set(name, rosterOwnerStamp(name)); }
         catch (e) { renderStudentList.owners.set(name, null); }
         var li = document.createElement('li');
         li.className = 'student-item';
@@ -206,7 +206,7 @@ async function removeStudent(name) {
     var draftBefore, ownerBefore, reviewedVersions;
     try {
         draftBefore = wftReadDraft(name).raw;
-        ownerBefore = writingOwnerGeneration(name);
+        ownerBefore = rosterOwnerStamp(name);
         reviewedVersions = renderStudentList.versions;
         if (renderStudentList.owners && (renderStudentList.owners.get(name) !== ownerBefore || rosterRecordChanged(name, reviewedVersions))) {
             alert('This student changed in another tab. Reload and review the roster before continuing.');
@@ -237,7 +237,7 @@ async function removeStudent(name) {
             alert('This student’s draft changed in another tab. Review the new writing before deleting the student.');
             return;
         }
-        if (ownerBefore !== writingOwnerGeneration(name) || (reviewedVersions && rosterRecordChanged(name, reviewedVersions))) {
+        if (ownerBefore !== rosterOwnerStamp(name) || (reviewedVersions && rosterRecordChanged(name, reviewedVersions))) {
             alert('The roster changed in another tab. Reload and review the student before deleting.');
             return;
         }
@@ -440,7 +440,7 @@ async function renameStudent(oldName) {
         return;
     }
 
-    var ownerBefore = writingOwnerGeneration(oldName);
+    var ownerBefore = rosterOwnerStamp(oldName);
     var reviewedVersions = renderStudentList.versions;
     if (renderStudentList.owners && (renderStudentList.owners.get(oldName) !== ownerBefore || rosterRecordChanged(oldName, reviewedVersions))) {
         alert('This student changed in another tab. Reload and review the roster before continuing.');
@@ -481,7 +481,7 @@ async function renameStudent(oldName) {
         return;
     }
 
-    if (ownerBefore !== writingOwnerGeneration(oldName) || (reviewedVersions && rosterRecordChanged(oldName, reviewedVersions))) {
+    if (ownerBefore !== rosterOwnerStamp(oldName) || (reviewedVersions && rosterRecordChanged(oldName, reviewedVersions))) {
         alert('The roster changed in another tab. Reload and review the student before renaming.');
         return;
     }
@@ -519,8 +519,8 @@ async function renameStudent(oldName) {
                 var to = JSON.stringify([newName, String(session.id)]);
                 var stamp = Math.max(Date.now(), (Date.parse(moves[from] && moves[from].movedAt) || 0) + 1,
                     (Date.parse(moves[to] && moves[to].movedAt) || 0) + 1);
-                moves[from] = { to: newName, movedAt: new Date(stamp).toISOString() };
-                if (moves[to]) moves[to] = { to: newName, movedAt: moves[from].movedAt };
+                moves[from] = { to: newName, studentId: moved.studentId, movedAt: new Date(stamp).toISOString() };
+                if (moves[to]) moves[to] = { to: newName, studentId: moved.studentId, movedAt: moves[from].movedAt };
             });
         }
         if (String(oldName).toLowerCase() !== String(newName).toLowerCase()) {

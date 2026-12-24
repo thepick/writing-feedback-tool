@@ -6,6 +6,20 @@ A saved report belongs to one workspace and one student. The teacher must resolv
 
 The site runs in the browser. It has no central transaction that covers local storage, an editor in another tab, and Google Drive. A successful write in one location does not prove that the others have the same data. This review treats those boundaries separately.
 
+## Student identity and migration
+
+Each active student has an ID within the teacher’s workspace. The ID stays with the student through corrections and capitalization changes. Removing the student and enrolling the same name again creates a new ID. The roster still requires distinct display names. A name change should use Rename. Deleting and adding someone again starts a separate record.
+
+When you open an existing class, the app checks the roster, the local portfolio, saved identity information and deletion history. A verified account must unlock its own workspace first. Existing IDs take precedence. If a legacy student has no ID, copies of that legacy roster derive the same initial ID from the original label and restoration history. This only establishes continuity within the class. It cannot prove that two old records with indistinguishable names belong to the same person. New enrollments receive random IDs.
+
+The app adds a versioned directory to the class settings in one storage write. It leaves original portfolio files, drafts, photos and pending reports unchanged during that step. The app attaches IDs as it reads legacy entries and includes them in subsequent saves, sync and exports. Existing backups and archives are historical snapshots and stay untouched. There is no central database migration. Open each device with the current app before editing. Keep older tabs closed once their work has been saved or copied.
+
+If the app reports conflicting IDs, **download Emergency Backup** and keep the original browser data. Check which records belong to each student before attempting a repair. Do not delete a class or import another roster to clear a conflict. Where storage is full, preserve a backup, free space without removing this site’s data, and reload. A blocked migration can retry after reload. A successful local migration does not prove that a different device or Drive file has been updated.
+
+For maintainers, `studentIdentityVersion: 2` in `wft_settings` identifies the directory. `studentRecords` and its active `studentIdMap` must agree. Names remain compatibility keys for older roster, portfolio and draft readers. The app checks the IDs on records and sessions, draft ownership, confirmation state and deletion history. A rename removes the old active lookup. Restoration history links a replacement to the retired ID only to distinguish old work. A partial sync must preserve unaccounted writing before it changes the roster. Recovery copies stay separate.
+
+Regression tests in `student-id-migration.browser.cjs` and `identity-export.browser.cjs` exercise legacy and supplied IDs, rollback, interruption during sync, stale decisions, namesakes, corrupted identity links and exported writing.
+
 ## Ownership and persistence
 
 | Boundary | What can go wrong | Control and verification |
@@ -21,7 +35,6 @@ The site runs in the browser. It has no central transaction that covers local st
 
 ## Remaining architectural limits
 
-- The existing portfolio is still keyed by student name. Stable session IDs, supplied student IDs, workspace IDs, deletion history and draft generations serve different purposes. Do not infer identity from a name alone. A future migration to immutable student keys needs a versioned reader, a reversible backup and explicit teacher review for ambiguous names. This release does not rewrite historical records.
 - Web Locks coordinate participating tabs on the same origin and browser profile. They cannot see a second device. Keep editing tabs open until photos are backed up. A crashed tab, cleared browser data or an older version without the coordination code can leave photos unrecoverable.
 - A recovery copy is local. It does not guarantee that another device has an archive. Once a teacher confirms a discard, the local recovery copy is removed. Test a restore or open the exported files before clearing a class.
 - Storage checks reduce conflicting writes. They do not make multiple browser writes atomic. If a retry cannot verify the previous state, retain the current work and ask the teacher to review it.

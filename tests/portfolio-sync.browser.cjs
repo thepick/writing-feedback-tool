@@ -45,7 +45,12 @@ function assertPortfolioScenario(outcome, scenario) {
         assert.ok(outcome.deletions.deletedSessions['session:alice:deleted']);
         assert.equal(!!outcome.local.Bob, scenario === 'restored');
         if (scenario === 'deleted') assert.ok(outcome.deletions.deletedStudents['student:bob']);
-        else assert.ok(outcome.deletions.restoredStudents['student:bob']);
+        else {
+            assert.ok(outcome.deletions.restoredStudents['student:bob']);
+            assert.ok(outcome.local.Bob.studentId, 'Restored writing needs a permanent owner');
+            assert.equal(outcome.cloud.Bob.sessions[0].studentId, outcome.local.Bob.studentId);
+            assert.notEqual(outcome.local.Bob.studentId, outcome.local.Alice.studentId);
+        }
     }
     if (scenario === 'failed-write') {
         assert.equal(outcome.failedState.bytes, outcome.before, 'Failed merge must preserve local bytes');

@@ -3431,6 +3431,9 @@
     body.workspace-locked > :not(#workspaceGate):not(.workspace-access):not(dialog[open]) { display:none !important; }
     body.workspace-locked > dialog[open] { max-inline-size:min(520px, 100% - 24px) !important; overflow-wrap:anywhere; margin:auto; }
     body.workspace-locked > dialog[open] button { max-width:100%; white-space:normal; }
+    #studentIdentityWarning { max-width:52rem; margin:12px auto; padding:16px; border-left:4px solid #b91c1c; background:white; color:#1e293b; overflow-wrap:anywhere; }
+    #studentIdentityWarning p { margin:0 0 12px; }
+    #studentIdentityWarning button { min-height:44px; max-width:100%; white-space:normal; }
     #workspaceGate { max-width:32rem; margin:clamp(16px,10vh,100px) auto; padding:24px; background:white; border-radius:12px; color:#1e293b; line-height:1.55; overflow-wrap:anywhere; }
     #workspaceGate[hidden], #workspaceGate button[hidden] { display:none; }
     #workspaceGate h1 { font-size:1.45rem; line-height:1.25; }

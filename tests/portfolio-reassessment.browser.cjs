@@ -18,6 +18,9 @@ function seed({ late }) {
     localStorage.setItem('wft_students', JSON.stringify(['Alice', 'Bob']));
     localStorage.setItem('wft_settings', JSON.stringify({ students: ['Alice', 'Bob'], classGradeLevel: 5, gradeLevel: 5, assessScriptQuality: false, targetWordCount: '100' }));
     localStorage.setItem(WFT_DELETIONS_STORAGE_KEY, JSON.stringify(getEmptyDeletionsData()));
+    // Seeding happens after startup. Migrate before opening the dialog so a
+    // second tab can exercise a pending-only change without updating settings.
+    initializeStudentIdentity();
     students = ['Alice', 'Bob']; selectedStudent = 'Bob'; localStorage.setItem('wft_selectedStudent', 'Bob');
     renderStudentList(); populateStudentDropdown(); document.getElementById('studentSelect').value = 'Bob';
     document.getElementById('classGradeLevelSelect').value = '5'; document.getElementById('gradeLevelSelect').value = '5';
@@ -101,6 +104,8 @@ const cases = [];
                 await page.locator('#wftConfirmTitle').waitFor({ state: 'visible' });
                 result.dialog = await page.locator('#wftConfirmBody').innerText();
                 result.atDialog = await page.evaluate(() => fixtureSnapshot());
+                const ids = JSON.parse(result.atDialog.bytes.wft_settings).studentIdMap;
+                assert.ok(ids.Alice && ids.Bob && ids.Alice !== ids.Bob);
                 if (name.startsWith('source-delete')) {
                     const other = await context.newPage();
                     other.on('pageerror', e => errors.push(e.message));
@@ -215,6 +220,7 @@ const cases = [];
                         assert.equal(result.after.writing, 'Alice saved an older story about a mountain.');
                         assert.equal(result.after.selectedStudent, 'Alice'); assert.equal(result.after.studentSelect, 'Alice');
                         assert.equal(result.after.grade, '6'); assert.equal(result.after.images[0].imageId, 'saved-photo');
+                        assert.equal(result.after.source.sourceStudentId, ids.Alice);
                         assert.equal(result.after.source.sourceSessionId, name === 'legacy-timestamp-confirm' ? '2026-10-01T00:00:00.000Z' : 'saved-alice'); assert.deepEqual(result.after.pending, result.before.pending);
                         assert.equal(result.after.bytes.wft_pending_portfolio_sync_v1, result.before.bytes.wft_pending_portfolio_sync_v1, 'loading work preserves stored pending');
                         assert.equal(/pending report for .*will remain available/.test(result.dialog), name !== 'ordinary-no-dates-confirm');

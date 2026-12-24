@@ -8,7 +8,7 @@ var wftWritingDraftStatusMessage = '';
 function wftWritingDraftKey(owner) { return WFT_WRITING_DRAFT_PREFIX + encodeURIComponent(owner || ''); }
 // Names locate compatible storage keys. A bound draft can only be used by its original student.
 function wftDraftMatchesStudent(state) {
-    return !state.blocked && state.studentId === wftStudentId(state.owner);
+    return !state.blocked && !(state.owner && wftIdentityFailure) && state.studentId === wftStudentId(state.owner);
 }
 function assertWritingOwner(record, studentId) {
     if (!record || record.deleted) return;
@@ -597,7 +597,12 @@ async function acceptRemoteRosterHistory(previous, incoming) {
             // A name-only deletion is not evidence that an offline report was archived.
             var sessions = record ? record.sessions.filter(function(entry) {
                 var move = (incoming.sessionMoves || {})[JSON.stringify([name, entry.id])];
-                return !incoming.deletedSessions[getDeletedSessionKey(name, entry.id)] && !(move && move.to !== name);
+                var id = entry.studentId || record.studentId;
+                var priorOwner = incoming.restoredStudents[getDeletedStudentKey(name)]?.previousStudentId;
+                var movedOwner = move && (move.studentId || priorOwner);
+                var moved = move && move.to !== name && (!movedOwner || movedOwner === id);
+                return !moved && !isStudentSessionDeleted(entry.id, id, incoming,
+                    entry.updatedAt || entry.createdAt, entry.lamportClock, name);
             }) : [];
             var draft = wftReadDraft(name).record;
             var generation = draft ? draft.generation : '';
@@ -615,7 +620,13 @@ async function acceptRemoteRosterHistory(previous, incoming) {
                 copies.push({ name: name, studentId: wftStudentId(name) || undefined, sessions: sessions, draft: draft, journal: journal,
                     editor: current, signInDraft: signInDraft, photos: photos });
             }
-            if (sessions.length) {
+            var restoration = incoming.restoredStudents[getDeletedStudentKey(name)];
+            if (record && restoration && restoration.previousStudentId && restoration.previousStudentId === record.studentId &&
+                restoration.studentId && restoration.studentId !== record.studentId) {
+                // All prior writing is now either staged for recovery or individually accounted for.
+                delete portfolio[name];
+                removed = true;
+            } else if (sessions.length) {
                 record.sessions = record.sessions.filter(function(entry) { return !sessions.includes(entry); });
                 if (!record.sessions.length) delete portfolio[name];
                 removed = true;
@@ -784,10 +795,16 @@ function withClassDraftLocks(owners, commit, warn) {
 async function confirmClassDraftRemoval(message, options, commit) {
     try {
         var owners = classDraftOwners();
+        var ids = JSON.stringify(getRawSettings().studentIdMap);
+        var portfolio = wftLocal.getItem('wft_portfolio');
         var reviewed = new Map(owners.map(function(name) { return [name, wftReadDraft(name).raw]; }));
         if (!await wftConfirm(message, options)) return;
 
         await withClassDraftLocks(owners, function() {
+            if (ids !== JSON.stringify(getRawSettings().studentIdMap) || portfolio !== wftLocal.getItem('wft_portfolio')) {
+                alert('Student records changed. Review the class before clearing it.');
+                return;
+            }
             for (var owner of new Set(owners.concat(classDraftOwners()))) {
                 if (!reviewed.has(owner) || reviewed.get(owner) !== wftReadDraft(owner).raw) return warn(owner);
             }

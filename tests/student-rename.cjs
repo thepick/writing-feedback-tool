@@ -31,7 +31,7 @@ function setup(options = {}) {
         // Required-read failures are exercised with the full native storage-integrity fixture.
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
         cloneWftJson: value => JSON.parse(JSON.stringify(value)),
-        writingOwnerGeneration: () => '',
+        rosterOwnerStamp: () => 'student-1',
         wftLocal: { getItem: () => null, setItem: (key, value) => { writes.push([key, value]); if (key === 'wft_students') events.push('roster-save'); if (key === 'wft_settings') events.push(JSON.parse(value).recordEvent); } },
         saveStudents: () => events.push('roster-save'),
         document: { getElementById: () => null }, renderStudentList() {}, populateStudentDropdown() {},

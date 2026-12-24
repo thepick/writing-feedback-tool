@@ -216,13 +216,74 @@ async function check(browser, name, exercise, bytes = legacyClass(), blockMigrat
             assert.equal(attempt.saved, false);
             assert.equal(attempt.raw, null);
         }, { ...legacyClass(), wft_selectedStudent: 'Finley' });
-        for (const extra of [false, true]) {
-            await check(browser, extra ? 'Late writing from a retired ID blocks automatic replacement' :
+        await check(browser, 'Reload between restoration history and roster sync preserves the previous owner separately', async page => {
+            await page.evaluate(async () => {
+                const before = getDeletionsData(), log = structuredClone(before);
+                log.restoredStudents['student:anya'] = {studentName:'Anya', restoredAt:new Date().toISOString(),
+                    previousStudentId:wftStudentId('Anya'), studentId:'new-owner'};
+                // A deletion for another child with the same session key is not proof of recovery.
+                log.deletedSessions[getDeletedSessionKey('Anya','bay')] = {studentName:'Anya', studentId:'unrelated',
+                    sessionId:'bay', deletedAt:new Date().toISOString(), type:'session'};
+                await acceptRemoteRosterHistory(before, log);
+            });
+            await page.reload();
+            const after = await page.evaluate(() => {
+                preflightWftRequiredStorage();
+                return [wftStudentId('Anya'), getLocalPortfolioSnapshot().Anya?.sessions.length || 0,
+                    Array.from(wftLocal.keys()).some(key => key.startsWith(WFT_RECOVERED_PREFIX) && wftLocal.getItem(key).includes('The bay was still.'))];
+            });
+            assert.deepEqual(after, ['new-owner',0,true]);
+        });
+        await check(browser, 'Old move markers never hide a new student’s writing with a matching session key', async page => {
+            await rename(page, 'Anya', 'Alba');
+            const result = await page.evaluate(() => {
+                if (!addStudent('Anya')) throw Error('Cannot add replacement student');
+                saveStudentSession('Anya',{id:'bay',originalText:'This is a new paper.'});
+                const log = getDeletionsData(), key = JSON.stringify(['Anya','bay']);
+                const before = getLocalPortfolioSnapshot();
+                const retained = () => applyDeletionsToPortfolio(before,log).Anya.sessions[0]?.originalText;
+                const owner = log.sessionMoves[key].studentId;
+                const marked = retained();
+                delete log.sessionMoves[key].studentId;
+                return [owner, marked, retained()];
+            });
+            assert.deepEqual(result,['portfolio-anya','This is a new paper.','This is a new paper.']);
+        });
+        for (const action of ['remove', 'rename', 'clear']) {
+            await check(browser, 'Changing only the ID during confirmation blocks ' + action, async page => {
+                const result = await page.evaluate(async action => {
+                    const original = localStorage.wft_portfolio;
+                    const seen = wftStudentId('Rae');
+                    let changed = false;
+                    wftTextInput = async () => 'Raya';
+                    wftConfirm = async () => {
+                        const settings = getRawSettings();
+                        settings.studentRecords.find(r => r.studentId === seen).studentId = 'another-rae';
+                        settings.studentIdMap.Rae = 'another-rae';
+                        localStorage.wft_settings = JSON.stringify(settings);
+                        changed = true;
+                        return true;
+                    };
+                    if (action === 'remove') await removeStudent('Rae');
+                    if (action === 'rename') await renameStudent('Rae');
+                    if (action === 'clear') await clearAllStudents();
+                    return [changed, students.includes('Rae'), localStorage.wft_portfolio === original,
+                        isStudentDeletedByTombstone('Rae',getDeletionsData())];
+                }, action);
+                assert.deepEqual(result, [true,true,true,false]);
+            });
+        }
+        for (const extra of [false, true, 'unbound', 'deleted-legacy']) {
+            await check(browser, extra === 'deleted-legacy' ? 'Accounted legacy Drive writing stays deleted' : extra === 'unbound' ? 'Ownerless stale Drive writing cannot be inherited' : extra ? 'Late writing from a retired ID blocks automatic replacement' :
                 'An accounted-for Drive copy does not block a new student with the same name', async page => {
                 const result = await page.evaluate(async extra => {
                     wftConfirm = async () => true;
                     let cloud = getLocalPortfolioSnapshot();
-                    if (extra) cloud.Anya.sessions.push({ id: 'offline', studentId: cloud.Anya.studentId, originalText: 'Offline writing' });
+                    if (extra && extra !== "deleted-legacy") cloud.Anya.sessions.push({ id: 'offline', studentId: cloud.Anya.studentId, originalText: 'Offline writing' });
+                    if (typeof extra === 'string') {
+                        delete cloud.Anya.studentId;
+                        cloud.Anya.sessions.forEach(session => delete session.studentId);
+                    }
                     await removeStudent('Anya');
                     if (students.includes('Anya') || addStudent('Anya') !== 'Anya') throw Error('Could not replace the student');
                     saveStudentSession('Anya', { id: 'fresh', originalText: 'New writing' });
@@ -241,8 +302,8 @@ async function check(browser, name, exercise, bytes = legacyClass(), blockMigrat
                 }, extra);
                 assert.notEqual(result.current.studentId, 'portfolio-anya');
                 assert.deepEqual(result.current.sessions.map(s => s.id), ['fresh']);
-                assert.equal(result.rejected, extra);
-                if (extra) {
+                assert.equal(result.rejected, !!extra && extra !== 'deleted-legacy');
+                if (result.rejected) {
                     assert.equal(result.uploads.length, 0);
                     assert.deepEqual(result.cloud.sessions.map(s => s.id), ['bay', 'offline']);
                 } else {

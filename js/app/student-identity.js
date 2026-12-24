@@ -2,6 +2,10 @@
 // transaction may change which immutable ID a name addresses.
 var wftIdentityFailure = null;
 
+function rosterOwnerStamp(name) {
+    return JSON.stringify([wftStudentId(name), writingOwnerGeneration(name)]);
+}
+
 function studentIdentityConflict(name) {
     var error = new Error('Student ID conflict' + (name ? ' for ' + name : '') +
         '. No records were combined. Download Emergency Backup and review the class before retrying.');
@@ -137,6 +141,16 @@ function initialStudentDirectory(settings, roster, portfolio, history) {
         if (typeof name !== 'string' || !name.trim()) throw studentIdentityConflict();
         var restore = history.restoredStudents[getDeletedStudentKey(name)];
         var entry = entries.get(name) || {};
+        if (restore && restore.previousStudentId && restore.studentId && restore.previousStudentId !== restore.studentId) {
+            var saved = Object.hasOwn(portfolio, name) && portfolio[name];
+            if (saved && !saved.studentId && saved.sessions.some(function(session) { return !session.studentId; })) throw studentIdentityConflict(name);
+            // An interrupted sync can commit recovery and history before the new roster.
+            if (entry.id === restore.previousStudentId && !saved) {
+                var draft = wftReadDraft(name).record;
+                if (draft && !draft.deleted) throw studentIdentityConflict(name);
+                entry = {};
+            }
+        }
         var id = checkedStudentId(name, [entry.id, portfolioStudentId(name, Object.hasOwn(portfolio, name) && portfolio[name]), restore && restore.studentId]);
         if (!id && settings.studentIdentityVersion === 2 && !isStudentDeletedByTombstone(name, history, true)) {
             // An older client can still add a name. Only bind a genuinely unseen label.
@@ -149,7 +163,8 @@ function initialStudentDirectory(settings, roster, portfolio, history) {
 }
 
 function initializeStudentIdentity() {
-    if (wftWorkspaceLocked || wftSignInOnly || !wftSessionCurrent()) return;
+    var migrating = false;
+    if (wftIdentityFailure || wftWorkspaceLocked || wftSignInOnly || !wftSessionCurrent()) return;
     try {
         var keys = ['wft_settings', 'wft_students', 'wft_portfolio', WFT_DELETIONS_STORAGE_KEY];
         var before = keys.map(function(key) { return wftLocal.getItem(key); });
@@ -158,7 +173,9 @@ function initializeStudentIdentity() {
         var portfolio = before[2] === null ? {} : JSON.parse(before[2]);
         validateWftPortfolioShape(portfolio);
         if (!roster.length && !Object.keys(portfolio).length && !settings.studentIdMap && !settings.studentRecords) return;
-        initialStudentDirectory(settings, roster, portfolio, getDeletionsData());
+        var history = getDeletionsData();
+        migrating = true;
+        initialStudentDirectory(settings, roster, portfolio, history);
         var next = JSON.stringify(settings);
         if (next === before[0]) return;
         if (keys.some(function(key, i) { return wftLocal.getItem(key) !== before[i]; }) || !wftSessionCurrent()) throw studentIdentityConflict();
@@ -166,12 +183,21 @@ function initializeStudentIdentity() {
         // and photos stay byte-for-byte intact until a normal save.
         wftLocal.setItem('wft_settings', next);
         if (wftLocal.getItem('wft_settings') !== next) throw studentIdentityConflict();
+        return true;
     } catch (e) {
-        if (!e.wftIdentity && e.name !== 'QuotaExceededError') return; // Existing damaged-storage recovery owns malformed JSON.
+        if (!migrating && !e.wftIdentity) return; // Existing damaged-storage recovery owns malformed JSON.
         wftIdentityFailure = e.wftIdentity ? e : new Error('Student IDs could not be saved. Download Emergency Backup, free browser storage and reload.');
-        var notice = document.createElement('p');
+        var notice = document.createElement('section');
+        notice.id = 'studentIdentityWarning';
         notice.setAttribute('role','alert');
-        notice.textContent = wftIdentityFailure.message;
+        var reason = document.createElement('p');
+        reason.textContent = wftIdentityFailure.message;
+        var backup = document.createElement('button');
+        backup.type = 'button';
+        backup.className = 'secondary-btn';
+        backup.textContent = 'Download Emergency Backup';
+        backup.addEventListener('click', function() { downloadWftEmergencyBackup(); });
+        notice.append(reason, backup);
         document.body.prepend(notice);
     }
 }
@@ -215,6 +241,15 @@ function bindPortfolioStudents(portfolio, settings) {
     });
     return portfolio;
 }
+
+// Resolve any students found only in a legacy portfolio before comparing and
+// uploading the merged copy. Persist the registry after the local save succeeds.
+function bindMergedPortfolio(portfolio) {
+    var settings = readWftRequiredStorage('wft_settings');
+    initialStudentDirectory(settings, [], portfolio, getDeletionsData());
+    return bindPortfolioStudents(portfolio, settings);
+}
+
 function mergeStudentDirectories(merged, local, cloud) {
     var left = studentDirectory(local), right = studentDirectory(cloud);
     if (!left.size && !right.size && !local.studentIdentityVersion && !cloud.studentIdentityVersion) return;

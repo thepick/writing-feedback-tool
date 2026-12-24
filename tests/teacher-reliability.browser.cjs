@@ -215,6 +215,10 @@ function pass(name) {
         assert.equal(await receipt(),null);
         const good = await p.evaluate(()=>cloud);
         assert.equal(good['wft-portfolio.json'][name].sessions[0].originalText,bird);
+        const originalId = good['wft-settings.json'].studentIdMap[name];
+        assert.ok(originalId, 'The original teacher roster has an owner ID');
+        assert.equal(good['wft-portfolio.json'][name].studentId,originalId);
+        assert.equal(good['wft-portfolio.json'][name].sessions[0].studentId,originalId);
         good['wft-portfolio.json'][name].sessions[0].images = [
             {imageId:'photo-1', name:'page.jpg', driveFileId:'cloud-photo', driveName:name+'__page.jpg'}
         ];
@@ -222,6 +226,7 @@ function pass(name) {
         await drive(good);
         assert.equal(await sync(),true);
         assert.deepEqual(await stored(),[bird]);
+        assert.equal(await p.evaluate(n=>wftStudentId(n),name),originalId);
         pass('Failed upload survives reload and failed readback, then restores the full writing on a clean device');
 
         await admin();
@@ -233,6 +238,9 @@ function pass(name) {
         const updated = await p.evaluate(()=>cloud);
         assert.ok(updated['wft-settings.json'].students.includes(corrected));
         assert.ok(!updated['wft-settings.json'].students.includes(name));
+        assert.equal(updated['wft-settings.json'].studentIdMap[corrected],originalId);
+        assert.equal(updated['wft-portfolio.json'][corrected].studentId,originalId);
+        assert.equal(updated['wft-portfolio.json'][corrected].sessions[0].studentId,originalId);
         assert.ok(Object.keys(updated['wft-deletions.json'].sessionMoves).length);
         assert.equal(updated['wft-portfolio.json'][corrected].sessions[0].originalText,bird);
         assert.equal(updated['wft-portfolio.json'][corrected].sessions[0].images[0].driveFileId,'cloud-photo');
@@ -360,6 +368,15 @@ function pass(name) {
         const duplicate = await p.evaluate(n=>({[WFT_PORTFOLIO_FILENAME]:{'Nora Moon':getPortfolioData()[n]}}),name);
         await drive(duplicate);
         assert.equal(await sync(),false);
+        assert.match(await el('portfolioSaveStatus').innerText(),/Student ID conflict for Nora Moon/);
+        assert.deepEqual(await stored(),[bird]);
+        // Keep the writing ID but assign a distinct owner to reach the separate
+        // duplicate-writing check after the roster identity check.
+        const copy = duplicate['wft-portfolio.json'][corrected];
+        copy.studentId = 'different-owner';
+        for (const entry of copy.sessions) entry.studentId = copy.studentId;
+        await drive(duplicate);
+        assert.equal(await sync(),false);
         await click('toolTabBtn');
         assert.match(await el('portfolioSaveStatus').innerText(),/same writing appears.*Nora/);
         await click('syncRecoveryAction');
@@ -459,7 +476,10 @@ function pass(name) {
         await analyze();
         const reads = await p.evaluate(()=>{
             const data = getPortfolioData(), sample = Object.values(data)[0].sessions[0];
-            for (let i=0;i<480;i++) (data['Writer '+(i%24)]??={sessions:[]}).sessions.push({...sample,id:'example-'+i});
+            for (let i=0;i<480;i++) {
+                const studentId = 'synthetic-writer-'+(i%24);
+                (data['Writer '+(i%24)]??={studentId,sessions:[]}).sessions.push({...sample,studentId,id:'example-'+i});
+            }
             savePortfolioData(data,true);
             updateSyncPortfolioButtonState();
             const read = Storage.prototype.getItem;

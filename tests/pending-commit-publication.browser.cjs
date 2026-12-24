@@ -22,6 +22,9 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                     localStorage.clear(); pendingPortfolioSync = null; wftStudentChangeRecovery = null;
                     const entry = (id, text) => ({ id, createdAt: '2026-10-15T00:00:00Z', originalText: text, images: [] });
                     savePortfolioData({ Alice: { sessions: [entry('old', 'Protected original writing.')] } });
+                    // The fixture inserted a legacy portfolio after page startup.
+                    // Bind it before taking the baseline for commit and reload.
+                    initializeStudentIdentity();
                     pendingPortfolioSync = { studentName: 'Alice', signature: 'committed-signature',
                         sessionData: entry('new', 'Exact new synthetic writing.'),
                         ...(replacement ? { replaceSource: { sourceStudentName: 'Alice', sourceSessionId: 'old' } } : {}) };
@@ -53,13 +56,16 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                     let committed;
                     try { committed = commitPendingPortfolioSync(); }
                     finally { Storage.prototype.getItem = get; Storage.prototype.removeItem = remove; updateSyncPortfolioButtonState = update; getCurrentPortfolioSessionSignature = getSignature; }
-                    return { committed, cleared, refreshes, refreshesAfterClear, signature: lastSyncedPortfolioSessionSignature,
+                    return { studentId: wftStudentId('Alice'), committed, cleared, refreshes, refreshesAfterClear, signature: lastSyncedPortfolioSessionSignature,
                         portfolio: getLocalPortfolioSnapshot(), deletions: getDeletionsData(),
                         pending: getPendingPortfolioSync(), pendingRaw: localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY),
                         recovery: wftStudentChangeRecovery,
                         portfolioUnchanged: localStorage.getItem('wft_portfolio') === portfolioBefore,
                         pendingUnchanged: localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY) === pendingBefore };
                 }, { replacement, failure });
+                assert.ok(observed.studentId);
+                assert.equal(observed.portfolio.Alice.studentId, observed.studentId);
+                for (const session of observed.portfolio.Alice.sessions) assert.equal(session.studentId, observed.studentId);
                 if (failure === 'signature') {
                     assert.equal(observed.committed, false);
                     assert.equal(observed.cleared, false, 'A signature failure must happen before draft cleanup');
