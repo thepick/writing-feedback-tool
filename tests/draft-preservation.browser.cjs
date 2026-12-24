@@ -537,7 +537,9 @@ async function writing(page) { return page.locator('#studentWriting').inputValue
                 assert.equal(await writing(page), 'Saved Alice essay');
                 await page.reload({ waitUntil: 'load' });
                 assert.equal(await writing(page), 'Saved Alice essay');
-                assert.deepEqual(await page.evaluate(() => activePortfolioReassessmentSource), { sourceStudentName: 'Alice', sourceSessionId: 'saved-a' });
+                const sourceStudentId = await page.evaluate(() => wftStudentId('Alice'));
+                assert.ok(sourceStudentId);
+                assert.deepEqual(await page.evaluate(() => activePortfolioReassessmentSource), { sourceStudentName: 'Alice', sourceSessionId: 'saved-a', sourceStudentId });
                 await page.evaluate(() => { wftConfirm = async () => true; });
                 await page.locator('#recoverWritingBtn').click(); assert.equal(await writing(page), text);
             }],

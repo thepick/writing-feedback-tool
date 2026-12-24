@@ -308,7 +308,7 @@ function formatStudentPortfolioScore(score) {
 
 function buildStudentPortfolioSessionHtml(sess, photos) {
     var html = '';
-    html += '<div class="session-card">';
+    html += '<div class="session-card" data-student-id="' + escapeHtmlAttr(sess.studentId) + '" data-session-id="' + escapeHtmlAttr(sess.id) + '">';
     var overall = getNumericAssessmentScore(sess.overall);
     var scoreColor = scoreBadgeColor(overall);
 
@@ -484,7 +484,9 @@ function buildStudentSessionsCsv(studentName, studentData) {
         "Next Step",
         "Growth Goal",
         "Scores JSON",
-        "Assessment Status"
+        "Assessment Status",
+        "Student ID",
+        "Session ID"
     ]);
 
     for (i = 0; i < sessions.length; i += 1) {
@@ -500,7 +502,9 @@ function buildStudentSessionsCsv(studentName, studentData) {
             coaching.nextTime,
             coaching.growGoal,
             JSON.stringify(isPracticeNotebook(session) ? {} : session.categoryScores || session.scores || {}),
-            isPracticeNotebook(session) ? 'Practice only' : getNumericAssessmentScore(session.overall) != null ? 'Scored' : 'Not scored'
+            isPracticeNotebook(session) ? 'Practice only' : getNumericAssessmentScore(session.overall) != null ? 'Scored' : 'Not scored',
+            studentData.studentId || session.studentId || '',
+            session.id || ''
         ]);
     }
 
@@ -587,10 +591,10 @@ function buildClassSummaryCsv(portfolio, schoolYear) {
 
     csvRows.push(["School Year", schoolYear]);
     csvRows.push([]);
-    csvRows.push(["Student Name", "Number of Sessions", "First Session Date", "Last Session Date"]);
+    csvRows.push(["Student Name", "Number of Sessions", "First Session Date", "Last Session Date", "Student ID"]);
 
     for (i = 0; i < rows.length; i += 1) {
-        csvRows.push([rows[i].studentName, rows[i].sessionCount, rows[i].firstDate, rows[i].lastDate]);
+        csvRows.push([rows[i].studentName, rows[i].sessionCount, rows[i].firstDate, rows[i].lastDate, portfolio[rows[i].studentName].studentId || '']);
     }
 
     return csvRows.map(function(row) {
@@ -685,6 +689,7 @@ function addAvailableImagesToStudentFolder(folder, studentName, studentData, opt
         var fileName = stem + getAvailableImageExportExtension(extension, imageType);
 
         manifest.push({
+            studentId: studentData.studentId || "",
             sessionIndex: sessionIndex + 1,
             sessionId: session.id || "",
             sessionTitle: getSessionTitle(session),
@@ -787,9 +792,14 @@ function suggestSchoolYear() {
     return String(year - 1) + "-" + String(year);
 }
 
-function getActivePortfolioForExport() {
+function checkExportAccount(connection) {
     if (wftWorkspaceLocked || !wftSessionCurrent()) throw new Error('Sign in to open this class.');
+    assertWftArchiveConnection(connection);
     if (driveAccessToken) assertWftWorkspaceAccount();
+}
+
+function getActivePortfolioForExport(connection) {
+    checkExportAccount(connection);
     preflightWftRequiredStorage();
     var deletions = normalizeDeletionsData(readWftRequiredStorage(WFT_DELETIONS_STORAGE_KEY));
     var portfolio = getLocalPortfolioSnapshot();
@@ -802,7 +812,7 @@ function getActivePortfolioForExport() {
 // Work on the export snapshot only. Legacy sessions can contain inline
 // photos even when no separate Photos folder is requested.
 function portfolioForZip(options) {
-    var portfolio = getActivePortfolioForExport();
+    var portfolio = getActivePortfolioForExport(options && options.archiveConnection);
     if (options && options.includeImages) return portfolio;
     Object.keys(portfolio).forEach(function(name) {
         portfolio[name].sessions.forEach(function(session) {
@@ -816,6 +826,7 @@ function portfolioForZip(options) {
 }
 
 async function createSchoolYearArchiveZip(schoolYear, options) {
+    options = Object.assign({ archiveConnection: captureWftArchiveConnection() }, options);
     setWftArchiveStatus("Loading ZIP export tools...");
     var JSZip = await loadWftFeatureLibrary("zip");
     return new Promise(function(resolve, reject) {
@@ -832,6 +843,14 @@ async function createSchoolYearArchiveZip(schoolYear, options) {
                 schoolYear: schoolYear,
                 createdAt: new Date().toISOString(),
                 studentCount: studentNames.length,
+                students: studentNames.map(function(name) {
+                    return {
+                        studentId: portfolio[name].studentId || "",
+                        displayName: name,
+                        folderName: getUniqueFolderName(name, usedFolderNames),
+                        sessionIds: portfolio[name].sessions.map(function(session) { return session.id; })
+                    };
+                }),
                 appVersion: (typeof WFT_APP_VERSION !== "undefined" ? WFT_APP_VERSION : "v9"),
                 imagesIncluded: !!(options && options.includeImages),
                 imageScope: !(options && options.includeImages) ? "Photos omitted from all exports." : "Available local bytes and Drive image IDs only. Historical photos without either are metadata-only; see each photos-manifest.json included flag."
@@ -848,7 +867,7 @@ async function createSchoolYearArchiveZip(schoolYear, options) {
                 (function(studentName, studentIndex) {
                     chain = chain.then(function() {
                         var studentData = portfolio[studentName] || { sessions: [] };
-                        var folderName = getUniqueFolderName(studentName, usedFolderNames);
+                        var folderName = archiveInfo.students[studentIndex].folderName;
                         var folder = studentsFolder.folder(folderName);
                         setWftArchiveStatus("Adding " + studentName + " (" + (studentIndex + 1) + " of " + studentNames.length + ")...");
                         return addStudentExportFiles(folder, studentName, studentData, schoolYear, options || {});
@@ -864,6 +883,7 @@ async function createSchoolYearArchiveZip(schoolYear, options) {
                     compressionOptions: { level: 6 }
                 });
             }).then(function(blob) {
+                checkExportAccount(options.archiveConnection);
                 resolve({
                     blob: blob,
                     fileName: "WritingFeedbackTool-Archive-" + sanitizeFileName(schoolYear) + ".zip",
@@ -879,12 +899,15 @@ async function createSchoolYearArchiveZip(schoolYear, options) {
 }
 
 async function createSingleStudentArchiveZip(studentName, options) {
+    options = Object.assign({ archiveConnection: captureWftArchiveConnection() }, options);
+    checkExportAccount(options.archiveConnection);
+    var reviewedId = wftStudentId(studentName);
     setWftArchiveStatus("Loading ZIP export tools...");
     var JSZip = await loadWftFeatureLibrary("zip");
     return new Promise(function(resolve, reject) {
         try {
             var portfolio = portfolioForZip(options);
-            if (options && options.verify && !options.verify()) throw new Error('The portfolio changed. Select the student again before exporting.');
+            if (reviewedId !== wftStudentId(studentName) || (options.verify && !options.verify())) throw new Error('The portfolio changed. Select the student again before exporting.');
             var studentData = portfolio[studentName];
             var zip = new JSZip();
             var safeStudentName = sanitizeFileName(studentName);
@@ -906,6 +929,8 @@ async function createSingleStudentArchiveZip(studentName, options) {
                 compression: "DEFLATE",
                 compressionOptions: { level: 6 }
             }); }).then(function(blob) {
+                checkExportAccount(options.archiveConnection);
+                if (reviewedId !== wftStudentId(studentName)) throw new Error('The portfolio changed. Select the student again before exporting.');
                 fileName = safeStudentName + ' - Writing Portfolio' + (options && options.includeImages ? ' (photos requested)' : ' (no photos)') + '.zip';
                 resolve({ blob: blob, fileName: fileName, portfolioFileName: portfolioFileName });
             }).catch(function(e) {
@@ -1093,9 +1118,10 @@ async function verifyWftArchiveCoverage(connection) {
         var cloud = await downloadWftJsonFilePromise(file.id, true);
         assertWftArchiveConnection(connection);
         validateWftPortfolioShape(cloud);
-        var active = applyDeletionsToPortfolio(cloud, getDeletionsData());
+        var active = bindPortfolioStudents(applyDeletionsToPortfolio(cloud, getDeletionsData()), getRawSettings());
         for (var name of Object.keys(active)) {
             var saved = local[name];
+            if (saved) checkedStudentId(name, [saved.studentId, active[name].studentId]);
             if (active[name].sessions.some(function(entry) {
                 return !saved || !saved.sessions.some(function(copy) {
                     return copy.id === entry.id && stableStringify(copy) === stableStringify(entry);
@@ -1250,7 +1276,7 @@ function exportSelectedStudentPortfolio() {
     var view = renderStudentPortfolio.view;
     function stillCurrent() {
         if (wftWorkspaceLocked || !wftSessionCurrent() || !view || !view.hasSessions) return false;
-        if (view.name !== studentName || select.value !== studentName ||
+        if (view.name !== studentName || select.value !== studentName || view.studentId !== wftStudentId(studentName) ||
             view.generation !== writingOwnerGeneration(studentName)) return false;
         var current = wftLocal.getItem('wft_portfolio');
         return sameStoredStudent(studentName, view.raw, current);

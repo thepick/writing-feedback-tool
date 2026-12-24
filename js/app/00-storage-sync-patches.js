@@ -578,6 +578,8 @@ function updateSettingsFromForm(settings) {
     settings.studentGradeLevelOverride = wftStudentGradeLevelOverride === true;
     if (settings.studentGradeLevelOverride && wftGradeOwner != null) settings.gradeOverrideOwner = wftGradeOwner;
     else delete settings.gradeOverrideOwner;
+    if (settings.studentGradeLevelOverride && typeof wftGradeOwnerId !== 'undefined' && wftGradeOwnerId) settings.gradeOverrideOwnerId = wftGradeOwnerId;
+    else delete settings.gradeOverrideOwnerId;
 }
 
 function saveSettingsToLocalStorage(settingsOverride) {
@@ -1318,9 +1320,9 @@ function buildPortfolioIndexFromPortfolio(portfolio) {
         if (!studentData || (!studentData.sessions && !Array.isArray(studentData))) { continue; }
 
         var sessions = Array.isArray(studentData) ? studentData : (studentData.sessions || []);
-        var studentId = "";
+        var studentId = studentData.studentId || "";
 
-        if (WFT_STUDENT_ID_MAP_V1) {
+        if (!studentId && WFT_STUDENT_ID_MAP_V1) {
             try {
                 var settings = getRawSettings ? getRawSettings() : {};
                 if (settings.studentIdMap && Object.prototype.hasOwnProperty.call(settings.studentIdMap, name)) {
@@ -1727,7 +1729,7 @@ function loadStudentPortfolioAsync(studentNameOrId) {
         if (portfolio[studentNameOrId]) {
             return portfolio[studentNameOrId];
         }
-        if (WFT_STUDENT_ID_MAP_V1) {
+        if ((WFT_STUDENT_ID_MAP_V1 || getRawSettings().studentIdentityVersion === 2)) {
             var settings = readWftRequiredStorage('wft_settings');
             if (settings.studentIdMap) {
                 var keys = Object.keys(settings.studentIdMap);
@@ -1747,7 +1749,7 @@ function saveStudentPortfolioAsync(studentNameOrId, studentData) {
         // Keep the local read and write together so concurrent student saves retain each other.
         var portfolio = getLocalPortfolioSnapshot();
         var targetKey = studentNameOrId;
-        if (WFT_STUDENT_ID_MAP_V1 && !portfolio[studentNameOrId]) {
+        if ((WFT_STUDENT_ID_MAP_V1 || getRawSettings().studentIdentityVersion === 2) && !portfolio[studentNameOrId]) {
             var settings = readWftRequiredStorage('wft_settings');
             if (settings.studentIdMap) {
                 var keys = Object.keys(settings.studentIdMap);
@@ -2116,7 +2118,7 @@ function resolveStudentPortfolioKey(studentNameOrId) {
     var portfolio = getLocalPortfolioSnapshot();
     if (portfolio[studentNameOrId]) { return studentNameOrId; }
 
-    if (WFT_STUDENT_ID_MAP_V1) {
+    if ((WFT_STUDENT_ID_MAP_V1 || getRawSettings().studentIdentityVersion === 2)) {
         var settings = readWftRequiredStorage('wft_settings');
         if (settings.studentIdMap) {
             var keys = Object.keys(settings.studentIdMap);
@@ -2131,6 +2133,7 @@ function resolveStudentPortfolioKey(studentNameOrId) {
 }
 
 function updateStudentRecordOnRename(oldName, newName, settings) {
+    if (settings.studentIdentityVersion === 2) return; // Transferred by the roster transaction.
     if (!WFT_STUDENT_ID_MAP_V1) return;
     settings.studentIdMap = Object.assign(Object.create(null), settings.studentIdMap || {});
     if (!settings.studentRecords) settings.studentRecords = [];
@@ -3405,6 +3408,10 @@ function saveWftOAuthDraftBeforeRedirect(reason) {
     try {
         if (!canPreserveRedirectWork()) return false;
         var draft = captureCurrentDraft();
+        if (draft.selectedStudent) {
+            if (wftWritingDraft && !wftDraftMatchesStudent(wftWritingDraft)) throw studentIdentityConflict(draft.selectedStudent);
+            draft.studentId = wftStudentId(draft.selectedStudent) || undefined;
+        }
         var previousRaw = wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY);
         if (previousRaw) {
             var previous = JSON.parse(previousRaw);
@@ -3451,6 +3458,7 @@ function saveWftOAuthDraftBeforeRedirect(reason) {
 
     function isPreviousDraftCompatible() {
         if (!previous) return false;
+        if (previous.studentId && previous.studentId !== draft.studentId) return false;
         if (previous.text !== draft.text) return false;
         if ((previous.selectedStudent || '') !== draft.selectedStudent) return false;
         if ((previous.manualGenreOverrideValue || '__auto__') !== draft.manualGenreOverrideValue) return false;
@@ -3464,6 +3472,10 @@ function restoreWftOAuthDraftAfterRedirect() {
         var raw = wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY);
         if (!raw) return false;
         var draft = JSON.parse(raw);
+        if (draft && draft.studentId && draft.studentId !== wftStudentId(draft.selectedStudent)) {
+            setOcrStatus('The sign-in draft belongs to a different student. It has been kept for recovery.', 'error');
+            return false;
+        }
         if (!draft || typeof draft.text !== 'string' || ['selectedStudent', 'manualGenreOverrideValue', 'writingGenreSelectValue'].some(function(key) {
             return draft[key] !== undefined && typeof draft[key] !== 'string';
         })) throw new Error('Unreadable writing draft');
@@ -4610,7 +4622,9 @@ function normalizePortfolioShape(portfolio) {
 
 function getLocalPortfolioSnapshot() {
     var raw = readWftStudentChangeStorage("wft_portfolio");
-    return normalizePortfolioShape(raw === null ? {} : JSON.parse(raw));
+    if (typeof wftIdentityFailure !== 'undefined' && wftIdentityFailure) throw wftIdentityFailure;
+    var data = normalizePortfolioShape(raw === null ? {} : JSON.parse(raw));
+    return typeof bindPortfolioStudents === 'function' ? bindPortfolioStudents(data, getRawSettings()) : data;
 }
 
 // ── WFT Sync Engine V2 true-delete helpers ──
@@ -4744,6 +4758,7 @@ function recordStudentDeletion(studentName, deletions, studentId) {
         deletedAt: new Date().toISOString(),
         reason: "teacher_delete"
     };
+    if (!studentId && typeof wftStudentId === 'function') studentId = wftStudentId(name);
     if (studentId) deletions.deletedStudents[getDeletedStudentKey(name)].studentId = studentId;
     if (!staged) saveDeletionsData(deletions);
 }
@@ -4796,7 +4811,8 @@ function restoreStudentDeletion(studentName, reason, deletions) {
     key = getDeletedStudentKey(name);
     now = new Date().toISOString();
 
-    if (deletions.deletedStudents[key]) {
+    var retired = deletions.deletedStudents[key];
+    if (retired) {
         delete deletions.deletedStudents[key];
     }
 
@@ -4810,6 +4826,7 @@ function restoreStudentDeletion(studentName, reason, deletions) {
         reason: reason || "teacher_restore"
     };
 
+    if (retired && retired.studentId) deletions.restoredStudents[key].previousStudentId = retired.studentId;
     if (!staged) saveDeletionsData(deletions);
 }
 
@@ -4876,7 +4893,6 @@ function saveWftStudentChange(change) {
             change.priorRoster = stored;
         }
     }
-    var draftWrites = typeof prepareWritingDraftStudentChange === 'function' ? prepareWritingDraftStudentChange(change) : {};
     var keys = ['wft_portfolio', WFT_DELETIONS_STORAGE_KEY];
     var rosterChanged = Array.isArray(change.students);
     var settings;
@@ -4888,6 +4904,10 @@ function saveWftStudentChange(change) {
         if (Object.prototype.hasOwnProperty.call(storedSettings, 'apiKey')) settings.apiKey = storedSettings.apiKey;
         else delete settings.apiKey;
     }
+    if (rosterChanged && typeof stageStudentDirectory === 'function') {
+        change.identitySettings = stageStudentDirectory(change, settings, storedSettings);
+    }
+    var draftWrites = typeof prepareWritingDraftStudentChange === 'function' ? prepareWritingDraftStudentChange(change) : {};
     var previous = {};
     keys = keys.concat(Object.keys(draftWrites));
     keys.forEach(function(key) { previous[key] = wftLocal.getItem(key); });
@@ -4897,7 +4917,7 @@ function saveWftStudentChange(change) {
     var reviewedRaw = rosterView && rosterView.raw;
     try {
         // Save writing before markers; publish sync changes only after every required write succeeds.
-        if (change.portfolio !== undefined) savedPortfolio = savePortfolioData(change.portfolio, true);
+        if (change.portfolio !== undefined) savedPortfolio = savePortfolioData(change.portfolio, true, change.identitySettings);
         if (change.deletions !== undefined) saveDeletionsData(change.deletions, true);
         if (rosterChanged) {
             wftLocal.setItem('wft_students', JSON.stringify(change.students));
@@ -4975,7 +4995,7 @@ function applyDeletionsToPortfolio(portfolio, deletions) {
 
         if (isStudentDeletedByTombstone(studentName, cleanDeletions)) {
             var deletedId = cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)].studentId;
-            var currentId = cleanPortfolio[studentName].studentId;
+            var currentId = typeof portfolioStudentId === "function" ? portfolioStudentId(studentName, cleanPortfolio[studentName]) : cleanPortfolio[studentName].studentId;
             if (deletedId && currentId && deletedId !== currentId) {
                 throw portfolioOwnershipProblem('A deletion belongs to a different student named ' + studentName + '. Download a backup and review the class before syncing.');
             }
@@ -5000,6 +5020,9 @@ function applyDeletionsToPortfolio(portfolio, deletions) {
             }
         }
 
+        var restored = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
+        if (!filteredSessions.length && restored && restored.previousStudentId &&
+            restored.previousStudentId === studentData.studentId && restored.studentId && restored.studentId !== studentData.studentId) continue;
         studentData.sessions = filteredSessions;
         result[studentName] = studentData;
     }
@@ -5428,6 +5451,7 @@ function mergeWftSettings(localSettings, cloudSettings, preferLocal) {
         merged.students = mergeWftStudents(localCopy.students, cloudCopy.students);
     }
 
+    if (typeof mergeStudentDirectories === 'function') mergeStudentDirectories(merged, localCopy, cloudCopy);
     // Never upload apiKey to Drive — it is a per-device credential
     delete merged.apiKey;
     return merged;
@@ -5553,6 +5577,11 @@ function syncWftDeletionsIfNeeded(reason) {
             return marker.studentId && isStudentDeletedByTombstone(marker.studentName, log, true);
         });
         if (!hasStudentIds) return;
+        Object.values(log.deletedStudents).forEach(function(marker) {
+            if (!marker.studentId || !isStudentDeletedByTombstone(marker.studentName, log, true)) return;
+            var current = wftStudentId(marker.studentName);
+            if (current && current !== marker.studentId) throw studentIdentityConflict(marker.studentName);
+        });
         var before = wftLocal.getItem(WFT_DELETIONS_STORAGE_KEY);
         function verify(data) {
             // Use the same name normalization and ID checks as the actual merge.
@@ -5718,6 +5747,7 @@ function mergeWftPortfolios(localPortfolio, cloudPortfolio) {
     // WFT portfolio is keyed by student name; use WFT's existing merge logic as base
     var localNorm = normalizePortfolioShape(localPortfolio);
     var cloudNorm = normalizePortfolioShape(cloudPortfolio);
+    if (typeof alignStudentPortfolios === 'function') alignStudentPortfolios(localNorm, cloudNorm);
 
     // Start with cloud, overlay local
     var merged = Object.create(null);
@@ -5997,6 +6027,7 @@ function syncWftPortfolioIfNeeded(reason) {
                     merged = mergeWftPortfolios(applyDeletionsToPortfolio(mergedFromDuplicates || localPortfolio, getDeletionsData()), cloudNormalized);
                     merged = applyDeletionsToPortfolio(merged, getDeletionsData());
                     checkPortfolioOwnership(merged, [original, cloudPortfolio], getDeletionsData());
+                    if (typeof bindPortfolioStudents === 'function') bindPortfolioStudents(merged, getRawSettings());
                     mergedHash = getPortfolioFingerprint(merged);
 
                     if (mergedHash !== getPortfolioFingerprint(original)) {
@@ -6201,6 +6232,8 @@ function syncWftNow(reason, options) {
         .then(function (portfolioChanged) {
             assertWftArchiveConnection(connection);
             wftSyncLog("[WFT Sync] run portfolio done", runId, portfolioChanged, getWftSyncDebugSnapshot());
+            initializeStudentIdentity();
+            if (wftIdentityFailure) throw wftIdentityFailure;
             return syncWftPortfolioIndexIfNeeded(reason).then(function(indexChanged) {
                 assertWftArchiveConnection(connection);
                 preflightWftRequiredStorage();
@@ -6349,11 +6382,7 @@ function saveWftLocalSnapshotsBeforeHide() {
     } catch (e) { wftDebugWarn('[WFT Storage] Page-hide preferences could not be saved; saved preferences kept.'); }
     finally { wftSuppressDirtyMarks = previousSuppress; }
 
-    try {
-        if (typeof getLocalPortfolioSnapshot === "function") {
-            savePortfolioLocalOnly(getLocalPortfolioSnapshot(), "page-hide");
-        }
-    } catch (e2) { }
+    // Portfolio saves are durable. Rewriting on hide discards unknown legacy fields.
 }
 
 function initWftSyncLifecycleHandlers() {
@@ -6638,7 +6667,8 @@ function applyWftPreferenceForm(settings) {
     }
     // Old overrides had no owner. Never infer one from the last open student.
     wftGradeOwner = settings.gradeOverrideOwner;
-    wftStudentGradeLevelOverride = settings.studentGradeLevelOverride === true && wftGradeOwner === selectedStudent;
+    wftGradeOwnerId = settings.gradeOverrideOwnerId || wftStudentId(wftGradeOwner);
+    wftStudentGradeLevelOverride = settings.studentGradeLevelOverride === true && wftGradeOwner === selectedStudent && wftGradeOwnerId === wftStudentId(selectedStudent);
     if (document.getElementById("gradeLevelSelect")) {
         var loadedStudentGrade = parseGradeLevelValue(settings.gradeLevel);
         var effectiveLoadedStudentGrade = wftStudentGradeLevelOverride && loadedStudentGrade ? loadedStudentGrade : getClassGradeLevel();
@@ -6834,7 +6864,7 @@ function stripPortfolioImageDataUrls(data) {
     return stripPortfolioHeavyFields(data);
 }
 
-function savePortfolioData(data, localOnly) {
+function savePortfolioData(data, localOnly, identitySettings) {
     preflightWftRequiredStorage();
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
     getLocalPortfolioSnapshot();
@@ -6854,6 +6884,7 @@ function savePortfolioData(data, localOnly) {
         throw e;
     }
 
+    if (typeof bindPortfolioStudents === 'function') bindPortfolioStudents(normalized, identitySettings || getRawSettings());
     // ── PATCH 2: Proactive heavy-field stripping ──
     try {
         savedData = (!wftSafeModeActive && WFT_PROACTIVE_STRIP_V1) ? makePortfolioLocalStorageSafe(normalized) : normalized;
@@ -7216,7 +7247,7 @@ function saveStudentSession(studentName, sessionData) {
     savePortfolioData(portfolio);
     if (WFT_INDEXEDDB_CACHE_V1 && typeof WftStorage !== "undefined") {
         try {
-            var sid = WFT_STUDENT_ID_MAP_V1 && typeof getOrCreateStudentId === "function" ? getOrCreateStudentId(studentName) : studentName;
+            var sid = portfolio[studentName].studentId || (WFT_STUDENT_ID_MAP_V1 && typeof getOrCreateStudentId === "function" ? getOrCreateStudentId(studentName) : studentName);
             WftStorage.saveStudentPortfolio(sid, portfolio[studentName]);
         } catch (e) {}
     }
@@ -7240,7 +7271,7 @@ function refreshChangedPortfolio() {
     var view = renderStudentPortfolio.view;
     if (!select || !select.value || !view || wftWorkspaceLocked) return;
     try {
-        if (view.generation !== writingOwnerGeneration(select.value)) select.value = '';
+        if (view.studentId !== wftStudentId(select.value) || view.generation !== writingOwnerGeneration(select.value)) select.value = '';
         else if (sameStoredStudent(select.value, view.raw, wftLocal.getItem('wft_portfolio'))) return;
     } catch (error) { /* Render the storage recovery state instead of stale work. */ }
     var restoreFocus = document.getElementById('portfolioContent').contains(document.activeElement)
@@ -8279,7 +8310,7 @@ function renderStudentPortfolio() {
     var snapshot = null;
     if (name) {
         try {
-            snapshot = { name: name, generation: writingOwnerGeneration(name), raw: wftLocal.getItem('wft_portfolio') };
+            snapshot = { name: name, studentId: wftStudentId(name), generation: writingOwnerGeneration(name), raw: wftLocal.getItem('wft_portfolio') };
         } catch (e) { wftDebugWarn('Could not verify the displayed portfolio.', e); }
     }
     var notice = document.getElementById('portfolioActionNotice');
@@ -8398,7 +8429,7 @@ function saveCurrentSessionToPortfolio(analysisData) {
         return;
     }
     if (pendingNeedsRecovery(getPendingPortfolioSync())) throw new Error('Review the previous report first.');
-    if (wftWritingDraft && wftWritingDraft.owner === student && wftWritingDraft.generation !== writingOwnerGeneration(student)) {
+    if (wftWritingDraft && wftWritingDraft.owner === student && (!wftDraftMatchesStudent(wftWritingDraft) || wftWritingDraft.generation !== writingOwnerGeneration(student))) {
         throw new Error('Student changed in another tab. Reload the roster before saving.');
     }
     var now = new Date();
@@ -8442,10 +8473,14 @@ function saveCurrentSessionToPortfolio(analysisData) {
         notebookPrintHtml: analysisData === latestAnalysisData ? captureNotebookPrintSnapshotForCurrentAnalysis() : ''
     };
     // Distinguish repeated analyses even when their text, corrections and scores match.
+    var ownerId = wftStudentId(student);
+    if (input.studentId && input.studentId !== ownerId) throw studentIdentityConflict(student);
+    if (ownerId) sessionData.studentId = ownerId;
     analysisData.portfolioSessionId = sessionData.id;
     var previousPending = pendingPortfolioSync, previousPersistence = pendingPortfolioSyncPersistence;
     pendingPortfolioSync = {
         studentName: student,
+        studentId: ownerId || undefined,
         createdWhileSignedOut: !(driveAccessToken && googleUser && googleUser.id && !wftSyncState.awaitingDriveIdentity),
         ownerGeneration: writingOwnerGeneration(student),
         sessionData: sessionData,
@@ -8913,6 +8948,7 @@ function captureCurrentWritingContext() {
     }
     return {
         studentName: studentName,
+        studentId: wftStudentId(studentName) || undefined,
         writingText: String((document.getElementById("studentWriting") || {}).value || ""),
         images: getSessionImagePayloads(),
         primaryImage: selectedImageDataUrl || "",
@@ -9017,6 +9053,7 @@ function assertPendingOwner(pending) {
     if (!raw && (!pending || pendingPortfolioSyncPersistence === 'memory')) return raw;
     var stored = raw && JSON.parse(raw);
     if (!pending || !stored || !stored.sessionData || stored.studentName !== pending.studentName
+        || stored.studentId !== pending.studentId || stored.sessionData.studentId !== pending.sessionData.studentId
         || stored.ownerGeneration !== pending.ownerGeneration || stored.detached !== pending.detached
         || stored.ownerConfirmedAt !== pending.ownerConfirmedAt
         || stored.sessionData.originalText !== pending.sessionData.originalText

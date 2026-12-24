@@ -172,7 +172,7 @@ function pass(name) {
             return moves;
         });
         assert.ok(Object.keys(unmarked).length);
-        await assert.rejects(staleMerge(cloud),/same writing appears under two/);
+        await assert.rejects(staleMerge(cloud),/Student ID conflict|same writing appears under two/);
         assert.deepEqual(await p.evaluate(n=>getPortfolioData()[n].sessions.map(s=>s.originalText),name),[dragonfly]);
         pass('A stale download before and after a name is reused keeps both portfolios and exports separate');
 

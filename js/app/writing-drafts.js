@@ -6,6 +6,18 @@ var wftDraftJournalWarnings = Object.create(null);
 var wftWritingDraftStatusMessage = '';
 
 function wftWritingDraftKey(owner) { return WFT_WRITING_DRAFT_PREFIX + encodeURIComponent(owner || ''); }
+// Names locate compatible storage keys. A bound draft can only be used by its original student.
+function wftDraftMatchesStudent(state) {
+    return !state.blocked && state.studentId === wftStudentId(state.owner);
+}
+function assertWritingOwner(record, studentId) {
+    if (!record || record.deleted) return;
+    if (record.studentId != null && record.studentId !== studentId) throw new Error('Draft owner changed');
+    for (var snapshot of [record.current, record.recovery]) {
+        var source = snapshot && snapshot.source;
+        if (source && source.sourceStudentId != null && source.sourceStudentId !== studentId) throw new Error('Reassessment owner changed');
+    }
+}
 function wftDraftSnapshot() {
     return { text: document.getElementById('studentWriting').value,
         genre: document.getElementById('writingGenreSelect').value || '__auto__',
@@ -40,6 +52,7 @@ function getWritingDraftStartupOwner(fallback) {
     try {
         var hint = JSON.parse(wftTab.getItem(WFT_WRITING_DRAFT_ACTIVE_KEY) || 'null');
         if (!hint || typeof hint.owner !== 'string' || typeof hint.generation !== 'string') return fallback;
+        if (hint.studentId != null && hint.studentId !== wftStudentId(hint.owner)) return '';
         var stored = wftReadDraft(hint.owner);
         if ((stored.record ? stored.record.generation : '') === hint.generation && !(stored.record && stored.record.deleted)) return hint.owner;
     } catch (e) { }
@@ -85,7 +98,13 @@ function wftApplyDraft(snapshot, clearPhotos) {
 }
 function wftLoadWritingDraft(owner, clearPhotos) {
     clearAnalysisDiagnostics();
-    if (wftStudentGradeLevelOverride && wftGradeOwner !== owner) {
+    var sameGradeOwner = false;
+    if (wftStudentGradeLevelOverride) {
+        try { sameGradeOwner = wftGradeOwnerId ? wftGradeOwnerId === wftStudentId(owner) : wftGradeOwner === owner; }
+        catch (e) { /* Fall back to class grade if the student cannot be verified. */ }
+        if (sameGradeOwner) wftGradeOwner = owner;
+    }
+    if (wftStudentGradeLevelOverride && !sameGradeOwner) {
         wftStudentGradeLevelOverride = false;
         syncStudentGradeToClassIfNeeded();
         applyGradeWordCountRange();
@@ -97,7 +116,9 @@ function wftLoadWritingDraft(owner, clearPhotos) {
     trackEditorPhotos();
     try {
         state.classOwner = wftRetainedOwner();
+        state.studentId = wftStudentId(state.owner);
         var stored = wftReadDraft(state.owner);
+        assertWritingOwner(stored.record, state.studentId);
         state.raw = stored.raw;
         state.generation = stored.record ? stored.record.generation : '';
         state.allowMissingOwner = !!(stored.record && stored.record.recoveredOwner);
@@ -109,6 +130,7 @@ function wftLoadWritingDraft(owner, clearPhotos) {
         var journal = wftReadDraftJournal(state.owner);
         if (journal) {
             if (journal.generation === state.generation && !state.deleted) {
+                assertWritingOwner(journal, state.studentId);
                 var sameCurrent = JSON.stringify(journal.current) === JSON.stringify(snapshot);
                 if (stored.record && journal.baseRevision !== stored.record.revision && journal.writer !== stored.record.writer
                     && (!sameCurrent || JSON.stringify(journal.recovery || null) !== JSON.stringify(stored.record.recovery || null))) state.conflicted = true;
@@ -121,7 +143,7 @@ function wftLoadWritingDraft(owner, clearPhotos) {
         }
         wftApplyDraft(snapshot, clearPhotos);
         state.last = JSON.stringify(snapshot);
-        try { wftTab.setItem(WFT_WRITING_DRAFT_ACTIVE_KEY, JSON.stringify({ owner: state.owner, generation: state.generation })); }
+        try { wftTab.setItem(WFT_WRITING_DRAFT_ACTIVE_KEY, JSON.stringify({ owner: state.owner, studentId: state.studentId || undefined, generation: state.generation })); }
         catch (e) { state.ownerHintFailed = true; }
         refreshWritingDraftJournalWarning(state.owner);
         wftDraftStatus(state.conflicted ? 'Competing draft versions are kept. Review the previous draft before replacing the shared copy; new edits stay in this tab.'
@@ -130,6 +152,7 @@ function wftLoadWritingDraft(owner, clearPhotos) {
             : 'Text draft saved in this browser. Photos need reattaching after reload or student changes.');
     } catch (e) {
         state.blocked = true;
+        state.recovery = null;
         wftApplyDraft(empty, clearPhotos);
         state.last = JSON.stringify(empty);
         wftDraftStatus('Saved draft could not be read. Its bytes were kept. Copy new writing before leaving this tab.');
@@ -142,6 +165,12 @@ function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
         wftDraftStatus('Draft not saved. Writing ownership changed; current text was kept.');
         return false;
     }
+    try {
+        if (!state.blocked && !wftDraftMatchesStudent(state)) throw new Error('Draft owner changed');
+    } catch (e) {
+        wftDraftStatus('The student changed. Copy your writing and reload before saving.');
+        return false;
+    }
     var snapshot = wftDraftSnapshot(), serialized = JSON.stringify(snapshot);
     if (!force && serialized === state.last) return !state.blocked;
     if (state.blocked) { wftDraftStatus('Draft not saved. Kept recovery bytes are protected; copy your current writing before leaving.'); return false; }
@@ -149,13 +178,16 @@ function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
     try {
         if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
         var current = wftReadDraft(state.owner);
+        assertWritingOwner(current.record, state.studentId);
+        var previousJournal = wftReadDraftJournal(state.owner);
+        if (previousJournal && previousJournal.generation === state.generation) assertWritingOwner(previousJournal, state.studentId);
         if ((current.record ? current.record.generation : '') !== state.generation) throw new Error('Draft owner changed');
         if (current.record && current.record.unresolvedConflict && !resolveConflict) state.conflicted = true;
         var rosterRaw = wftLocal.getItem('wft_students');
         if (state.owner && rosterRaw !== null && JSON.parse(rosterRaw).indexOf(state.owner) === -1
             && !state.allowMissingOwner && !(current.record && current.record.recoveredOwner)) throw new Error('Draft owner removed');
         var baseline = state.raw ? JSON.parse(state.raw) : null;
-        wftTab.setItem(wftWritingDraftKey(state.owner), JSON.stringify({ generation: state.generation, writer: state.writer,
+        wftTab.setItem(wftWritingDraftKey(state.owner), JSON.stringify({ generation: state.generation, studentId: state.studentId || undefined, writer: state.writer,
             baseRevision: baseline ? baseline.revision : '', current: snapshot, recovery: state.recovery }));
     } catch (e) {
         wftDraftStatus('Draft not saved. Keep this tab open or copy the writing; its owner or browser storage changed.');
@@ -173,8 +205,9 @@ function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
     function publish() {
         // Never publish into a newly linked class if a save raced its claim.
         // The original tab journal remains available for recovery.
-        if (ownerAtQueue !== wftRetainedOwner()) throw new Error('Class changed during draft save');
+        if (ownerAtQueue !== wftRetainedOwner() || !wftDraftMatchesStudent(state)) throw new Error('Class changed during draft save');
         var stored = wftReadDraft(state.owner), record = stored.record;
+        assertWritingOwner(record, state.studentId);
         if ((record ? record.generation : '') !== generation) throw new Error('Draft owner changed');
         if (record && record.unresolvedConflict && !resolveConflict) state.conflicted = true;
         if (state.conflicted && !resolveConflict) throw new Error('Competing draft needs review');
@@ -191,6 +224,7 @@ function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
         } else {
             record = { version: 1, generation: generation, revision: createWftId('draft'), writer: state.writer, recoveredOwner: !!state.allowMissingOwner, current: snapshot, recovery: recovery };
         }
+        if (state.studentId) record.studentId = state.studentId;
         record.recovery = recovery;
         var nextRaw = JSON.stringify(record);
         wftLocal.setItem(wftWritingDraftKey(state.owner), nextRaw);
@@ -222,7 +256,8 @@ function wftSwitchWritingOwner(owner) {
     try {
         var source = wftReadDraft(wftWritingDraft.owner);
         if ((source.record ? source.record.generation : '') !== wftWritingDraft.generation) throw new Error('Owner changed');
-        wftReadDraft(owner);
+        var target = wftReadDraft(owner).record;
+        assertWritingOwner(target, wftStudentId(owner));
     } catch (e) { wftDraftStatus('Draft not saved. Browser drafts could not be checked; current writing was kept.'); return false; }
     if (!wftSaveWritingDraft(false, true)) return false;
     selectedStudent = owner || '';
@@ -247,7 +282,7 @@ function undoWritingReplacement() {
     if (!undo) return;
     try {
         var stored = wftReadDraft(state.owner);
-        if ((stored.record ? stored.record.generation : '') !== state.generation) throw new Error('Owner changed');
+        if (!wftDraftMatchesStudent(state) || (stored.record ? stored.record.generation : '') !== state.generation) throw new Error('Owner changed');
     } catch (e) { state.undo = null; wftDraftStatus('The draft owner changed. Your current writing was kept.'); return; }
     if (undo.after !== JSON.stringify([wftDraftSnapshot(), captureCurrentWritingContext()])) {
         wftDraftStatus('New writing was kept. Copy it before recovering the previous draft.');
@@ -268,7 +303,7 @@ async function recoverPreviousWritingDraft() {
     var photos = selectedImages.slice();
     try {
         var stored = wftReadDraft(state.owner);
-        if ((stored.record ? stored.record.generation : '') !== state.generation) throw new Error('Owner changed');
+        if (!wftDraftMatchesStudent(state) || (stored.record ? stored.record.generation : '') !== state.generation) throw new Error('Owner changed');
         if (stored.raw !== state.raw) throw new Error('Another tab changed the draft');
         var previous = current;
         if (state.conflicted && stored.record) {
@@ -370,6 +405,9 @@ function pendingRecoveryReason(pending, forDisplay) {
     if (pending.detached) return 'owner';
     try {
         var name = pending.studentName;
+        var studentId = wftStudentId(name);
+        if ((pending.studentId != null && pending.studentId !== studentId)
+            || (pending.sessionData.studentId != null && pending.sessionData.studentId !== studentId)) return 'owner';
         var roster = wftLocal.getItem('wft_students');
         if (roster !== null && !JSON.parse(roster).includes(name)) return 'owner';
         if (pending.ownerGeneration != null && pending.ownerGeneration !== writingOwnerGeneration(name)) return 'owner';
@@ -387,9 +425,13 @@ function pendingRecoveryReason(pending, forDisplay) {
         if (source) {
             var owner = source.sourceStudentName || source.studentName;
             var id = source.sourceSessionId || source.sessionId;
-            if (!forDisplay || !wftSourcePresence || wftSourcePresence.owner !== owner || wftSourcePresence.id !== id) {
+            var sourceStudentId = wftStudentId(owner);
+            if (source.sourceStudentId != null && source.sourceStudentId !== sourceStudentId) return 'source';
+            if (!forDisplay || !wftSourcePresence || wftSourcePresence.owner !== owner || wftSourcePresence.id !== id || wftSourcePresence.studentId !== sourceStudentId) {
                 var record = getLocalPortfolioSnapshot()[owner];
-                wftSourcePresence = { owner: owner, id: id, exists: !!record && findPortfolioSessionIndex(record.sessions, id) >= 0 };
+                wftSourcePresence = { owner: owner, id: id, studentId: sourceStudentId,
+                    exists: !!record && (!record.studentId || !sourceStudentId || record.studentId === sourceStudentId)
+                        && findPortfolioSessionIndex(record.sessions, id) >= 0 };
             }
             if (!wftSourcePresence.exists) return 'source';
         }
@@ -406,6 +448,9 @@ function stagePendingOwnerChange(change, writes, pending, patch) {
     var raw = assertPendingOwner(pending);
     function updated(value) {
         var next = Object.assign({}, value, patch);
+        if (!next.detached && patch.studentId) {
+            next.sessionData = Object.assign({}, value.sessionData, { studentId: patch.studentId });
+        }
         if (!next.detached && change.draftRename && next.replaceSource) {
             var from = change.draftRename[0], to = change.draftRename[1];
             next.replaceSource = Object.assign({}, next.replaceSource);
@@ -436,6 +481,7 @@ function stageRosterReport(change, writes, removed) {
     } else {
         var patch = moves ? {
             studentName: rename[1],
+            studentId: wftStudentId(rename[1], change.identitySettings) || undefined,
             ownerGeneration: JSON.parse(writes[wftWritingDraftKey(rename[1])]).generation,
             ownerConfirmedAt: new Date().toISOString()
         } : {};
@@ -492,7 +538,7 @@ function keepRecoveryCopy(event, work, upload) {
         try { batch = readRecoveryBatch(raw); } catch (e) { continue; }
         if (batch.event !== event || (upload && !same(upload, batch.upload))) continue;
         var covered = work.every(function(row) {
-            var saved = batch.work.find(function(old) { return old.name === row.name; });
+            var saved = batch.work.find(function(old) { return old.name === row.name && old.studentId === row.studentId; });
             if (!saved) return false;
             return Object.keys(row).every(function(field) {
                 var value = row[field];
@@ -566,7 +612,7 @@ async function acceptRemoteRosterHistory(previous, incoming) {
             var photos = current ? selectedImages : [];
             if (current && (isPreparingImages || isAnalyzing)) retry();
             if (sessions.length || hasDraft(draft) || hasDraft(journal) || current && current.text || signInDraft || photos.length) {
-                copies.push({ name: name, sessions: sessions, draft: draft, journal: journal,
+                copies.push({ name: name, studentId: wftStudentId(name) || undefined, sessions: sessions, draft: draft, journal: journal,
                     editor: current, signInDraft: signInDraft, photos: photos });
             }
             if (sessions.length) {
@@ -768,6 +814,10 @@ function prepareWritingDraftStudentChange(change) {
         var oldName = change.draftRename[0], newName = change.draftRename[1];
         var original = wftReadDraft(oldName).record;
         var oldJournal = wftReadDraftJournal(oldName);
+        var studentId = wftStudentId(oldName);
+        if (studentId && studentId !== wftStudentId(newName, change.identitySettings)) throw new Error('Rename changed the student ID');
+        assertWritingOwner(original, studentId);
+        if (oldJournal && oldJournal.generation === (original ? original.generation : '')) assertWritingOwner(oldJournal, studentId);
         var storedCurrent = original ? original.current : { text: '', genre: '__auto__', source: null };
         if (oldName !== wftWritingDraft.owner && oldJournal && oldJournal.generation === (original ? original.generation : '')
             && (JSON.stringify(oldJournal.current) !== JSON.stringify(storedCurrent)
@@ -796,10 +846,11 @@ function prepareWritingDraftStudentChange(change) {
         if (targetJournal && targetJournal.generation === (target.record ? target.record.generation : '')
             && (targetJournal.current.text !== '' || targetJournal.current.genre !== '__auto__' || targetJournal.current.source || targetJournal.recovery)) throw new Error('Target tab draft already exists');
         if (target.record && !target.record.deleted && (target.record.current.text !== '' || target.record.recovery)) throw new Error('Target draft already exists');
-        writes[wftWritingDraftKey(newName)] = JSON.stringify({ version: 1, generation: createWftId('draft-owner'), revision: createWftId('draft'), unresolvedConflict: !!(original && original.unresolvedConflict || oldName === wftWritingDraft.owner && wftWritingDraft.conflicted), current: versions[0] || { text: '', genre: '__auto__', source: null }, recovery: versions[1] || null });
+        writes[wftWritingDraftKey(newName)] = JSON.stringify({ version: 1, studentId: studentId || undefined, generation: createWftId('draft-owner'), revision: createWftId('draft'), unresolvedConflict: !!(original && original.unresolvedConflict || oldName === wftWritingDraft.owner && wftWritingDraft.conflicted), current: versions[0] || { text: '', genre: '__auto__', source: null }, recovery: versions[1] || null });
     }
     removed.forEach(function(owner) {
         var stored = wftReadDraft(owner);
+        assertWritingOwner(stored.record, wftStudentId(owner));
         writes[wftWritingDraftKey(owner)] = JSON.stringify({ version: 1, generation: createWftId('draft-owner'), revision: createWftId('draft'), deleted: true, current: { text: '', genre: '__auto__', source: null }, recovery: null });
         var raw = wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY);
         if (raw && (JSON.parse(raw).selectedStudent || '') === owner) writes[WFT_OAUTH_TEXTAREA_DRAFT_KEY] = null;
@@ -808,7 +859,7 @@ function prepareWritingDraftStudentChange(change) {
     if (removed.indexOf(wftWritingDraft.owner) === -1 && !change.draftRename) {
         var stored = wftReadDraft(wftWritingDraft.owner);
         // Unresolved shared versions must survive roster edits; this tab's newer writing is already journaled.
-        if (stored.raw === wftWritingDraft.raw && !wftWritingDraft.conflicted && !(stored.record && stored.record.unresolvedConflict)) writes[wftWritingDraftKey(wftWritingDraft.owner)] = JSON.stringify({ version: 1, generation: wftWritingDraft.generation, revision: createWftId('draft'), writer: wftWritingDraft.writer, recoveredOwner: !!wftWritingDraft.allowMissingOwner, unresolvedConflict: !!wftWritingDraft.conflicted, current: wftDraftSnapshot(), recovery: wftWritingDraft.recovery });
+        if (stored.raw === wftWritingDraft.raw && !wftWritingDraft.conflicted && !(stored.record && stored.record.unresolvedConflict)) writes[wftWritingDraftKey(wftWritingDraft.owner)] = JSON.stringify({ version: 1, studentId: wftWritingDraft.studentId || undefined, generation: wftWritingDraft.generation, revision: createWftId('draft'), writer: wftWritingDraft.writer, recoveredOwner: !!wftWritingDraft.allowMissingOwner, unresolvedConflict: !!wftWritingDraft.conflicted, current: wftDraftSnapshot(), recovery: wftWritingDraft.recovery });
     }
     stageRosterReport(change, writes, removed);
     return writes;

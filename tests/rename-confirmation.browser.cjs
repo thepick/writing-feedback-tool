@@ -46,7 +46,7 @@ function setupRenameFixture(spec) {
         if (spec.action === 'other-save') saveStudentSession('Bob', entry('second-bob'));
         if (spec.action === 'roster-settings') {
             document.getElementById('studentNameInput').value = 'Carol'; addStudent();
-            const settings = getRawSettings(); settings.unknown = 'newer'; settings.studentIdMap.Carol = 'id-carol'; settings.studentRecords.push({ studentId: 'id-carol', displayName: 'Carol', legacyNameKeys: ['Carol'] });
+            const settings = getRawSettings(); settings.unknown = 'newer'; settings.carolIdBeforeRename = settings.studentIdMap.Carol;
             localStorage.setItem('wft_settings', JSON.stringify(settings));
             saveStudentSession('Carol', entry('carol'));
         }
@@ -128,14 +128,12 @@ function assertRenamedData(spec, observed) {
     assert.deepEqual((portfolio[newName]?.sessions.map(s => s.id) || []).sort(), ids.sort());
     for (const session of portfolio[newName]?.sessions || []) { assert.equal(session.images[0].imageId, 'image-' + session.id); assert.equal(session.images[0].imageRevision, 'revision-' + session.id); assert.equal(session.images[0].driveFileId, 'synthetic-drive-' + session.id); }
     if (spec.action === 'other-save') assert.deepEqual(portfolio.Bob.sessions.map(s => s.id).sort(), ['bob', 'second-bob']);
-    if (spec.action === 'roster-settings') { assert.ok(observed.after.roster.includes('Carol')); assert.equal(portfolio.Carol.sessions[0].id, 'carol'); assert.equal(settings.studentIdMap.Carol, 'id-carol'); assert.equal(settings.studentRecords[1].displayName, 'Carol'); }
+    if (spec.action === 'roster-settings') { assert.ok(observed.after.roster.includes('Carol')); assert.equal(portfolio.Carol.sessions[0].id, 'carol'); assert.ok(settings.carolIdBeforeRename); assert.equal(settings.studentIdMap.Carol, settings.carolIdBeforeRename); assert.equal(settings.studentRecords.find(r => r.studentId === settings.carolIdBeforeRename).displayName, 'Carol'); }
     assert.equal(settings.unknown, spec.action === 'roster-settings' ? 'newer' : 'preserve');
-    if (spec.idMap === false) {
-        const priorSettings = JSON.parse(observed.before.bytes.wft_settings);
-        assert.deepEqual(settings.studentIdMap, priorSettings.studentIdMap); assert.deepEqual(settings.studentRecords, priorSettings.studentRecords);
-    } else {
-        assert.equal(settings.studentIdMap[newName], 'id-alice'); assert.equal(settings.studentIdMap[spec.oldName || 'Alice'], 'id-alice'); assert.equal(settings.studentRecords[0].displayName, newName);
-    }
+    assert.equal(settings.studentIdentityVersion, 2);
+    assert.equal(settings.studentIdMap[newName], 'id-alice');
+    assert.equal(Object.hasOwn(settings.studentIdMap, spec.oldName || 'Alice'), false);
+    assert.equal(settings.studentRecords.find(r => r.studentId === 'id-alice').displayName, newName);
     assert.equal(observed.after.selected, newName); assert.equal(observed.after.uiSelected, newName); assert.ok(observed.alerts.some(text => text === 'Student renamed to ' + newName + '.'));
     const markers = JSON.parse(observed.after.bytes.wft_deletions);
     assert.equal(!!markers.deletedStudents['student:' + (spec.oldName || 'Alice').toLowerCase()], newName !== 'ALICE');
