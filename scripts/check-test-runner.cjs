@@ -15,6 +15,20 @@ try {
     fs.writeFileSync(path.join(root, 'tests/blank.cjs'), 'require("node:fs").writeFileSync(process.env.WFT_TEST_REPORT, "");');
     const reportSuites = [...Object.keys(reports), 'missing', 'malformed', 'blank'].map(name => 'tests/' + name + '.cjs');
     const run = name => runTests({ root, out: path.join(root, 'out-' + name), selected: ['tests/' + name + '.cjs'], timeout: name === 'timeout' ? 5000 : 15000, reportSuites });
+    const required = require('./upgrade-cases.json').map(name => ({ name, passed: true }));
+    const simulateUpgrade = data => {
+        fs.writeFileSync(path.join(root, 'tests/student-upgrade.browser.cjs'),
+            'require("node:fs").writeFileSync(process.env.WFT_TEST_REPORT, ' + JSON.stringify(JSON.stringify(data)) + ');');
+        return run('student-upgrade.browser');
+    };
+    assert.equal(simulateUpgrade({ cases: required, errors: [] }).passed, true);
+    for (const cases of [required.filter(c => c.name !== 'blocked'), [...required.slice(1), required[1]],
+        [...required.slice(1), { name: 'unknown', passed: true }]]) {
+        const result = simulateUpgrade({ cases, errors: [] });
+        assert.equal(result.passed, false);
+        assert.match(result.suites[0].error, /exactly once/);
+    }
+    assert.equal(simulateUpgrade({ cases: required, errors: ['page error'] }).passed, false);
     const contractResults = runTests({ root, out: path.join(root, 'out-contracts'), selected: Object.keys(contracts).map(name => 'tests/' + name + '.cjs'), timeout: 15000, reportSuites });
     assert.equal(contractResults.suites.length, Object.keys(contracts).length, 'Every report fixture must run');
     for (const row of contractResults.suites) {

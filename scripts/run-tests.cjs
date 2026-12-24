@@ -64,12 +64,23 @@ function isValidCaseReport(data) {
     return data && typeof data === 'object' && !Array.isArray(data) && hasValidCaseSummary(data, rows, count) && !hasReportFailures(data);
 }
 
-function getCaseReportError(report, reportRequired) {
-    let reportError = reportRequired && !fs.existsSync(report) ? 'Expected case report missing' : null;
+function getCaseReportError(report, reportRequired, suite) {
+    const upgrade = suite === 'tests/student-upgrade.browser.cjs';
+    let reportError = (reportRequired || upgrade) && !fs.existsSync(report) ? 'Expected case report missing' : null;
     if (fs.existsSync(report)) {
         try {
             const data = JSON.parse(fs.readFileSync(report));
             if (!isValidCaseReport(data)) reportError = 'Empty or failed case report';
+            else if (upgrade) {
+                // Check independently of the cases the browser suite chose to run.
+                const expected = require('./upgrade-cases.json');
+                const names = Array.isArray(data.cases) ? data.cases.map(row => row.name) : [];
+                const seen = new Set(names);
+                if (names.length !== expected.length || seen.size !== expected.length ||
+                    new Set(expected).size !== expected.length || expected.some(name => !seen.has(name))) {
+                    reportError = 'Expected each required upgrade case exactly once. Received ' + JSON.stringify(names);
+                } else if (!Array.isArray(data.errors) || data.errors.length) reportError = 'Upgrade browser errors';
+            }
         }
         catch (e) { reportError = 'Invalid case report: ' + e.message; }
     }
@@ -93,7 +104,7 @@ function runTests(options) {
         const started = new Date().toISOString(), at = Date.now();
         const child = cp.spawnSync(process.execPath, [file], { cwd: root, env: childEnv, encoding: 'utf8', timeout, maxBuffer: 24 * 1024 * 1024 });
         const log = path.join(out, path.basename(file, '.cjs') + '.log'); fs.writeFileSync(log, (child.stdout || '') + (child.stderr || ''));
-        const reportError = getCaseReportError(report, reportRequired);
+        const reportError = getCaseReportError(report, reportRequired, label);
         const row = { suite: label, status: child.status, signal: child.signal, error: child.error?.message || reportError, started, seconds: (Date.now() - at) / 1000, log, report: fs.existsSync(report) ? report : null, nativeInstrumented: !!childEnv.WFT_COVERAGE_DIR };
         (supplemental ? result.supplemental : result.suites).push(row); persist(); console.log(JSON.stringify(row));
     }

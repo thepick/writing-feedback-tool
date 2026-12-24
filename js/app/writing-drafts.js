@@ -531,13 +531,15 @@ function readRecoveryBatch(raw) {
 // A failure between saving a copy and clearing the old owner may leave only
 // some of the original work on retry. Reuse a verified superset for that
 // roster event. A changed draft, attachment, report or receipt must survive.
-function keepRecoveryCopy(event, work, upload) {
+function keepRecoveryCopy(event, work, upload, reason) {
     var same = function(a, b) { return JSON.stringify(a) === JSON.stringify(b); };
     for (var key of wftLocal.keys()) {
         if (!key.startsWith(WFT_RECOVERED_PREFIX)) continue;
         var raw = wftLocal.getItem(key), batch;
         try { batch = readRecoveryBatch(raw); } catch (e) { continue; }
-        if (batch.event !== event || (upload && !same(upload, batch.upload))) continue;
+        // A stale Drive download can repeat the exact ID-bearing sessions
+        // already saved by the roster step. Reuse that verified copy only.
+        if ((batch.event !== event && !event.startsWith('legacy-owner-')) || (upload && !same(upload, batch.upload))) continue;
         var covered = work.every(function(row) {
             var saved = batch.work.find(function(old) { return old.name === row.name && old.studentId === row.studentId; });
             if (!saved) return false;
@@ -549,7 +551,7 @@ function keepRecoveryCopy(event, work, upload) {
         if (covered && wftLocal.getItem(key) === raw) return;
     }
     var id = WFT_RECOVERED_PREFIX + createWftId('work');
-    var data = JSON.stringify({ savedAt: new Date().toISOString(), event: event, work: work, upload: upload });
+    var data = JSON.stringify({ savedAt: new Date().toISOString(), event: event, reason: reason, work: work, upload: upload });
     if (wftLocal.getItem(id) !== null) throw portfolioSyncProblem('Recovery changed. Retry sync.');
     wftLocal.setItem(id, data);
     if (wftLocal.getItem(id) !== data) throw portfolioSyncProblem('Could not verify recovered work. Keep this tab open and retry.');
@@ -558,6 +560,7 @@ function keepRecoveryCopy(event, work, upload) {
 
 async function acceptRemoteRosterHistory(previous, incoming) {
     var changed = new Set();
+    var currentNames = new Map(students.map(function(name) { return [name.toLowerCase(), name]; }));
     for (var collection of ['deletedStudents', 'restoredStudents']) {
         for (var key of Object.keys(incoming[collection])) {
             var deleted = isStudentDeletedByTombstone(incoming[collection][key].studentName, incoming, true);
@@ -565,10 +568,11 @@ async function acceptRemoteRosterHistory(previous, incoming) {
             var field = deleted ? 'deletedAt' : 'restoredAt';
             var prior = previous[collection][key];
             var marker = incoming[collection][key];
-            // The other device may have undone a rename before syncing. Only
-            // skip recovery for the exact same active name AND verified ID.
-            if (!deleted && marker.studentId && marker.studentId === marker.previousStudentId &&
-                students.includes(marker.studentName) && wftStudentId(marker.studentName) === marker.studentId) continue;
+            // A capitalization correction (possibly reversed before sync)
+            // does not retire the active ID. Wait for settings to verify the
+            // final spelling and move the draft with the roster transaction.
+            if (!deleted && marker.studentId &&
+                wftStudentId(currentNames.get(marker.studentName.toLowerCase())) === marker.studentId) continue;
             if (!prior || prior[field] !== marker[field] || prior.studentId !== marker.studentId) changed.add(key);
         }
     }
@@ -667,6 +671,20 @@ function leavePreviousWriter() {
     wftDraftStatus('The roster changed on another device. Check recovered work before choosing a student.');
 }
 
+function recoveryLabel(batch, portfolio) {
+    if (batch.event === 'enrollment') return 'Earlier draft before enrollment';
+    if (typeof batch.event === 'string' && batch.event.startsWith('legacy-owner-')) return 'Owner unverified';
+    if (typeof batch.event !== 'string' || !batch.event.startsWith('legacy-drive-')) return 'Review after roster change';
+    // Only identify a backup as restored when every original essay, including
+    // feedback and photos, is still present under the expected student ID.
+    if (batch.work.every(function(row) {
+        var id = row.studentId;
+        return id && id === wftStudentId(row.name) && row.sessions.length &&
+            row.sessions.every(function(session) { return sameLegacyPiece(portfolio()[row.name], session, id); });
+    })) return 'Already restored';
+    return batch.reason === 'canceled' ? 'Review canceled' : 'Owner unverified';
+}
+
 function showRecoveredWork() {
     var panel = document.getElementById('recoveredWork');
     if (!panel) return;
@@ -675,6 +693,7 @@ function showRecoveredWork() {
     list.replaceChildren();
     if (wftWorkspaceLocked || !wftSessionCurrent()) return;
     try {
+        var needsReview = false, portfolio;
         for (let key of wftLocal.keys()) {
             if (!key.startsWith(WFT_RECOVERED_PREFIX)) continue;
             let raw, batch;
@@ -683,7 +702,11 @@ function showRecoveredWork() {
                 batch = readRecoveryBatch(raw);
                 let details = document.createElement('details');
                 let label = document.createElement('summary');
-                label.textContent = 'Review ' + batch.work.map(function(row) { return row.name; }).join(', ') +
+                let status = 'Review';
+                try { status = recoveryLabel(batch, function() { return portfolio || (portfolio = getLocalPortfolioSnapshot()); }); }
+                catch (e) { /* A damaged portfolio must not prevent backup downloads. */ }
+                if (status !== 'Already restored') needsReview = true;
+                label.textContent = status + ' · ' + batch.work.map(function(row) { return row.name; }).join(', ') +
                     ' · ' + new Date(batch.savedAt).toLocaleString();
                 details.append(label);
                 for (let row of batch.work) {
@@ -733,6 +756,7 @@ function showRecoveredWork() {
                 details.append(download, discard);
                 list.append(details);
             } catch (error) {
+                needsReview = true;
                 let warning = document.createElement('p');
                 warning.setAttribute('role', 'alert');
                 warning.textContent = 'One recovery copy could not be read. Its original data was kept.';
@@ -752,7 +776,8 @@ function showRecoveredWork() {
             }
         }
         panel.hidden = !list.childElementCount;
-        if (panel.hidden && document.getElementById('driveSyncTextHeader')?.textContent === 'Review recovered work on this device') {
+        panel.dataset.review = needsReview ? 'pending' : 'complete';
+        if (!needsReview && document.getElementById('driveSyncTextHeader')?.textContent === 'Review recovered work on this device') {
             setDriveSyncStatus('', 'Recovery review complete');
         }
     } catch (error) {
@@ -823,6 +848,72 @@ async function confirmClassDraftRemoval(message, options, commit) {
     }
 }
 
+// Move a peer's draft only once both rosters and the accepted history agree
+// on the immutable ID. Stage all spelling changes in the settings rollback.
+function prepareRemoteDraftRenames(existing, merged, previous) {
+    var changes = [], portfolio, originalPortfolio, movedPortfolio = false;
+    if (!wftWritingDraft || !existing.studentIdMap || !merged.studentIdMap) return changes;
+    var history = getDeletionsData();
+    var names = new Map(merged.students.map(function(name) { return [name.toLowerCase(), name]; }));
+    for (var oldName of students) {
+        var newName = names.get(oldName.toLowerCase());
+        if (!newName || oldName === newName) continue;
+        var marker = history.restoredStudents[getDeletedStudentKey(oldName)];
+        var id = wftStudentId(oldName, existing);
+        if (!id || id !== wftStudentId(newName, merged) || !marker ||
+            marker.studentName !== newName || marker.studentId !== id) continue;
+        // Settings may arrive without the next Drive download. Keep the raw
+        // local portfolio consistent even if the browser closes in between.
+        if (!portfolio) {
+            originalPortfolio = wftLocal.getItem('wft_portfolio');
+            portfolio = originalPortfolio === null ? {} : JSON.parse(originalPortfolio);
+            validateWftPortfolioShape(portfolio);
+        }
+        if (Object.hasOwn(portfolio, oldName)) {
+            if (!isWftPortfolioStudentKey(oldName) || !isWftPortfolioStudentKey(newName) ||
+                Object.hasOwn(portfolio, newName)) throw studentIdentityConflict(newName);
+            var record = portfolio[oldName];
+            checkedStudentId(oldName, [id, portfolioStudentId(oldName, record)]);
+            // Legacy session IDs are derived from the original spelling.
+            // Keep all other stored fields, including full photos and notes.
+            var pieces = normalizePortfolioData({ [oldName]: record })[oldName].sessions;
+            record.studentId = id;
+            record.sessions.forEach(function(piece, i) {
+                piece.studentId = id;
+                if (!piece.id) piece.id = pieces[i].id;
+            });
+            Object.defineProperty(portfolio, newName, { value: record, enumerable: true, configurable: true });
+            delete portfolio[oldName];
+            movedPortfolio = true;
+        }
+        var change = {
+            students: students.map(function(name) { return name === oldName ? newName : name; }),
+            identitySettings: merged, draftRename: [oldName, newName],
+            selectedStudent: selectedStudent === oldName ? newName : selectedStudent
+        };
+        var writes = prepareWritingDraftStudentChange(change);
+        // A queued sign-in draft is a distinct copy. Only relabel it when
+        // the redirect stored the very same ID. Leave uncertain bytes alone.
+        if (Object.hasOwn(writes, WFT_OAUTH_TEXTAREA_DRAFT_KEY)) {
+            var redirect = JSON.parse(wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY));
+            if (!redirect || redirect.selectedStudent !== oldName || redirect.studentId !== id) {
+                throw studentIdentityConflict(oldName);
+            }
+            redirect.selectedStudent = newName;
+            writes[WFT_OAUTH_TEXTAREA_DRAFT_KEY] = JSON.stringify(redirect);
+        }
+        if (wftLocal.getItem('wft_selectedStudent') === oldName) writes.wft_selectedStudent = newName;
+        for (var key of Object.keys(writes)) previous[key] = wftLocal.getItem(key);
+        changes.push({ change: change, writes: writes });
+    }
+    if (movedPortfolio) {
+        if (wftLocal.getItem('wft_portfolio') !== originalPortfolio) throw studentIdentityConflict();
+        previous.wft_portfolio = originalPortfolio;
+        changes[0].writes.wft_portfolio = JSON.stringify(portfolio);
+    }
+    return changes;
+}
+
 // These writes participate in the existing roster transaction and rollback.
 function prepareWritingDraftStudentChange(change) {
     if (!Array.isArray(change.students) || !wftWritingDraft) return {};
@@ -866,7 +957,8 @@ function prepareWritingDraftStudentChange(change) {
         var targetJournal = wftReadDraftJournal(newName);
         if (targetJournal && targetJournal.generation === (target.record ? target.record.generation : '')
             && (targetJournal.current.text !== '' || targetJournal.current.genre !== '__auto__' || targetJournal.current.source || targetJournal.recovery)) throw new Error('Target tab draft already exists');
-        if (target.record && !target.record.deleted && (target.record.current.text !== '' || target.record.recovery)) throw new Error('Target draft already exists');
+        if (target.record && !target.record.deleted && (target.record.current.text !== '' ||
+            target.record.current.source || target.record.current.genre !== '__auto__' || target.record.recovery)) throw new Error('Target draft already exists');
         writes[wftWritingDraftKey(newName)] = JSON.stringify({ version: 1, studentId: studentId || undefined, generation: createWftId('draft-owner'), revision: createWftId('draft'), unresolvedConflict: !!(original && original.unresolvedConflict || oldName === wftWritingDraft.owner && wftWritingDraft.conflicted), current: versions[0] || { text: '', genre: '__auto__', source: null }, recovery: versions[1] || null });
     }
     removed.forEach(function(owner) {

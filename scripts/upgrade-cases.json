@@ -1,0 +1,23 @@
+[
+  "upgrade",
+  "firstRestore",
+  "oldRename",
+  "enrollment",
+  "missing",
+  "replace",
+  "capitalization",
+  "reverse",
+  "blocked",
+  "render",
+  "previousRelease",
+  "mixedVersion",
+  "mixedHistoryOnly",
+  "mixedUuid",
+  "mixedSupplied",
+  "legacyTabDraft",
+  "replaceRename",
+  "undatedRestore",
+  "cancelSecond",
+  "unrelatedDeletion",
+  "caseReversal"
+]

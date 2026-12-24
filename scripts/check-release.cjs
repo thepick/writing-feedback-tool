@@ -22,6 +22,10 @@ const summary = [
     '### Edge checks '+index+' of '+total,
     (ok ? 'Passed' : 'Failed')+' · '+rows.length+' of '+expected.length+' suites ran',
     ...result.syntax.filter(r=>r.status!==0).map(r=>'Syntax check failed for '+r.file),
+    ...rows.filter(r=>r.suite==='tests/student-upgrade.browser.cjs' && !failures.includes(r)).map(r=>{
+        const cases = JSON.parse(fs.readFileSync(r.report, 'utf8')).cases;
+        return '- Passed '+cases.length+' upgrade cases including '+cases.map(c=>c.name).join(', ');
+    }),
     ...rows.map(r=>(failures.includes(r)?'- Failed ':'- Passed ')+r.suite+' ('+r.seconds+' s)')
 ].join('\n')+'\n';
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
