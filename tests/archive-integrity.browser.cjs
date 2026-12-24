@@ -115,7 +115,7 @@ async function checkOrdinaryStudentIdentities(page) {
 async function observePhotoExport({ mode, source }) {
     const images = source === 'none' ? [] : source === 'unavailable' ? [{ name: 'missing' }] : source === 'local' ? [{ name: 'local.png', dataUrl: archiveRed }] : source === 'original' ? [{ name: 'original.png', originalDataUrl: archiveRed }] : source === 'decode-error' ? [{ name: 'bad.png', dataUrl: 'data:image/png;base64,%bad' }] : [{ name: 'drive.png', driveFileId: 'synthetic-id' }];
     seedArchive(images); document.getElementById('archiveStatus').textContent = '';
-    document.getElementById('archiveIncludeImages').checked = source !== 'unchecked';
+    document.getElementById(mode === 'single' ? 'studentExportImages' : 'archiveIncludeImages').checked = source !== 'unchecked';
     if (source === 'download-error') downloadDriveFileAsBlobPromise = async () => { throw Error('Synthetic photo download failure'); };
     const file = JSZip.prototype.file;
     if (source === 'write-error') JSZip.prototype.file = function(name, data, options) { if (data instanceof Blob) throw Error('Synthetic ZIP write failure'); return file.call(this, name, data, options); };
@@ -177,7 +177,7 @@ async function checkArchiveSnapshotOwnership(page) {
         check(`${stage}/${change}/snapshot archive`, result.archivedIds, ['first']);
         check(`${stage}/${change}/saved and downloaded`, [result.calls.uploads, result.calls.downloads], [1, 1]);
         check(`${stage}/${change}/retain or clear`, result.retained, change !== 'none');
-        check(`${stage}/${change}/truthful completion`, result.calls.alerts.some(x => change === 'none' ? /current class cleared/.test(x) : /class.*retain/i.test(x) && !/could not be completed/.test(x)), true);
+        check(`${stage}/${change}/truthful completion`, result.calls.alerts.some(x => change === 'none' ? /current class cleared/i.test(x) : /class.*retain/i.test(x) && !/could not be completed/.test(x)), true);
     }
 }
 
@@ -250,7 +250,7 @@ async function checkPostcommitFailures(page) {
     for (const boundary of ['renderStudentList', 'populateStudentDropdown', 'refreshPortfolioDropdown', 'renderStudentPortfolio', 'scheduleWftDriveSync', 'scheduleWftCloudSync', 'closeCropModal']) {
         const result = await page.evaluate(observePostcommitFailure, boundary);
         check(`postcommit/${boundary}/committed clear`, [result.cleared, result.runtime], [true, [0, '']]);
-        check(`postcommit/${boundary}/truthful clear message`, result.calls.alerts.some(x => /current class cleared/.test(x) && !/retain/i.test(x)), true);
+        check(`postcommit/${boundary}/truthful clear message`, result.calls.alerts.some(x => /current class cleared/i.test(x) && !/retain/i.test(x)), true);
         check(`postcommit/${boundary}/dirty streams retained for retry`, result.dirty, [true, true, true]);
     }
 }
@@ -267,6 +267,11 @@ async function checkActualArchiveDialogs(page) {
         if (stage === 'confirmation') await page.evaluate(() => saveStudentSession('Alice', { id: 'dialog-save', originalText: 'Saved during confirmation dialog' }));
         await page.getByRole('button', { name: 'Create Archive', exact: true }).click();
         await page.waitForFunction(() => archiveCalls.alerts.length > 0);
+        if (stage === 'confirmation') {
+            const stopped = await page.evaluate(() => [archiveCalls.uploads, archiveCalls.downloads, getPortfolioData().Alice.sessions.length, archiveCalls.alerts[0]]);
+            check('new writing during confirmation retains the class and stops the archive', [...stopped.slice(0,3), /changed/.test(stopped[3])], [0,0,2,true]);
+            continue;
+        }
         const result = await page.evaluate(async () => { const files = await readArchive(archiveBlobs[0]), file = Object.keys(files).find(x => x.endsWith('Complete Portfolio.json')); return { ids: JSON.parse(new TextDecoder().decode(new Uint8Array(files[file]))).Alice.sessions.map(s => s.id).sort(), cleared: Object.keys(getLocalPortfolioSnapshot()).length === 0, dialogs: document.querySelectorAll('.wft-confirm-backdrop').length }; });
         check(`actual dialog/${stage}/snapshot ownership`, result, { ids: ['dialog-save', 'first'], cleared: true, dialogs: 0 });
     }

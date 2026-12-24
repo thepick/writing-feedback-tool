@@ -18,7 +18,7 @@ function setup(options = {}) {
     let stored = JSON.stringify(original);
     const events = [], alerts = [], writes = [];
     const app = vm.runInNewContext(commitSource + source.slice(start, end) + '\n;globalThis', {
-        students: ['Alice', 'Bob'], selectedStudent: 'Alice',
+        wftWorkspaceLocked: false, students: ['Alice', 'Bob'], selectedStudent: 'Alice',
         wftTextInput: async () => Object.hasOwn(options, 'name') ? options.name : 'Alicia', wftConfirm: async () => options.confirm !== false,
         getLocalPortfolioSnapshot: () => JSON.parse(stored),
         savePortfolioData: data => { if (options.failSave) throw new Error('Storage full'); stored = JSON.stringify(data); events.push('portfolio-save'); },

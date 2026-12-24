@@ -47,7 +47,8 @@ function pass(name) {
             const profile = id=>({id,name:'Teacher '+id,email:id+'@example.test'});
             window.originalEnsure = GoogleDriveMigration.ensure;
             GoogleDriveMigration.ensure = async (_,id)=>({user:profile(id)});
-            fetch = async (url,options)=>String(url).includes('/userinfo')
+            const originalFetch=fetch;
+            fetch = async (url,options)=>String(url).startsWith('data:') ? originalFetch(url,options) : String(url).includes('/userinfo')
                 ? (sessionStorage.failCheck ? Response.json({}, {status:503}) : Response.json(profile(options.headers.Authorization.slice(7))))
                 : Response.json({});
             stopWftSyncPolling();
@@ -801,6 +802,156 @@ function pass(name) {
         await shot('unassigned');
         pass('Unassigned report link names the available Print action and moves focus there');
         await practice.close();
+
+        const year = await newDevice();
+        accounts.F = {};
+        p = await year.newPage();await p.goto(url);await ready();
+        await login('F');await connected('F');
+        await admin();await add(nora);await add(mia);
+        await analyze(nora,'Nora watched the owl.');
+        const peerTab = async ()=>{
+            const tab = await year.newPage();await tab.goto(url);
+            await tab.waitForFunction(()=>window.wftWritingDraft);
+            await tab.evaluate(()=>finishWftGoogleSignInWithAccessToken('F',3600,'','test'));
+            await tab.waitForFunction(()=>window.googleUser?.id==='F' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+            return tab;
+        };
+        const second = await peerTab();
+        await second.locator('#toolTabBtn').click();
+        await second.locator('#pendingReview').waitFor();
+        await save();
+        await second.waitForFunction(()=>pendingReview.hidden && !pendingPortfolioSync && reportEmptyState.innerText.includes('Saved in another tab'));
+        assert.ok(!await second.locator('#syncPortfolioBtnBottom').isVisible());
+        assert.equal(accounts.F['wft-portfolio.json'][nora].sessions.length,1);
+        pass('A peer save retires the exact pending report without offering a second save');
+
+        await p.setViewportSize({width:800,height:680});
+        const icon='data:image/png;base64,'+fs.readFileSync(path.join(root,'apple-touch-icon.png')).toString('base64');
+        const original = await p.evaluate(([n,icon])=>{
+            const before=localStorage.wft_portfolio, data=JSON.parse(before), entry=data[n].sessions[0];
+            entry.images=[{name:'Notebook.png',dataUrl:icon,originalDataUrl:icon}];
+            entry.date='05/04/2026';entry.createdAt=new Date(2026,3,5,10,45).toISOString();
+            localStorage.wft_portfolio=JSON.stringify(data);
+            return before;
+        },[nora,icon]);
+        await portfolio(nora);await p.locator('.session-card summary').first().click();
+        await shot('student-export');
+        const exportedStudent = async ()=>{
+            const [file]=await Promise.all([p.waitForEvent('download'),click('exportSelectedStudentBtn')]);
+            return JSZip.loadAsync(fs.readFileSync(await file.path()));
+        };
+        const off=await exportedStudent();
+        const offHtml=await off.file(/Portfolio\.html$/)[0].async('string');
+        assert.match(offHtml,/Apr 5, 2026/);assert.doesNotMatch(offHtml,/05\/04\/2026|4\/5\/2026/);
+        assert.match(await p.locator('.session-card').first().innerText(),/Apr 5, 2026/);
+        assert.deepEqual(await p.evaluate(()=>getFirstAndLastSessionDates([{date:'05/04/2026'},{date:'2026-01-05'}])),
+            {first:'Jan 5, 2026',last:'Apr 5, 2026'});
+        pass('Report dates use month names and class summaries sort chronologically');
+        assert.ok(!offHtml.includes(icon));
+        const zipBytes=await p.evaluate(async()=>Array.from(new Uint8Array(await (await createSchoolYearArchiveZip('School',{includeImages:false})).blob.arrayBuffer())));
+        const yearOff=await JSZip.loadAsync(Buffer.from(zipBytes));
+        for(const f of Object.values(yearOff.files)) if(!f.dir) assert.ok(!(await f.async('string')).includes(icon),f.name);
+        assert.ok(await p.evaluate(img=>localStorage.wft_portfolio.includes(img),icon));
+        await el('studentExportImages').check();
+        const on=await exportedStudent();
+        assert.ok((await on.file(/Portfolio\.html$/)[0].async('string')).includes(icon));
+        assert.ok(on.file(/Photos\/.*\.png$/).length);
+        await portfolio(mia);assert.ok(!await el('studentExportImages').isChecked());
+        await p.evaluate(raw=>localStorage.wft_portfolio=raw,original);
+        pass('Opt-out omits inline photos in both ZIPs and opt-in applies only to the chosen student');
+
+        await portfolio(nora);
+        await second.locator('#portfolioTabBtn').click();
+        await second.locator('#portfolioStudentSelect').selectOption(nora);
+        await second.locator('.session-card summary').first().click();
+        await second.locator('.session-card .btn-delete').first().click();
+        await second.locator('.wft-confirm-ok').click();
+        await p.waitForFunction(()=>!document.querySelector('.session-card') && exportSelectedStudentBtn.disabled);
+        await second.evaluate(()=>syncWftNow('manual',{immediate:true}));
+        await second.close();
+        await analyze(nora,'An owl landed beside the gate.');await save();
+        await portfolio(nora);await p.locator('.session-card').first().waitFor();
+        await p.locator('.settings-gear-btn').first().click();
+        await p.locator('#advancedStorageDiagnostics summary').click();
+        await click('btnClearLocalCache');await ok();
+        await p.waitForFunction(()=>!document.querySelector('.session-card') && exportSelectedStudentBtn.disabled);
+        await p.locator('.settings-drawer-close').click();
+        assert.equal(await sync(),true);
+        pass('Portfolio cards and export eligibility refresh on peer deletion and local cache clearing');
+
+        await write(p,'I saved this draft.');
+        await p.locator('.settings-gear-btn').first().click();
+        const diagnostics=p.locator('#advancedStorageDiagnostics summary');
+        if(!await el('btnClearLocalCache').isVisible()) await diagnostics.click();
+        await click('btnClearLocalCache');
+        await p.evaluate(()=>{window.realKeys=wftLocal.keys;wftLocal.keys=()=>{throw Error('Listing failed');};});
+        const [backup]=await Promise.all([p.waitForEvent('download'),p.locator('.wft-confirm-alternative').click()]);
+        assert.equal(JSON.parse(fs.readFileSync(await backup.path(),'utf8')).draftReadError,true);
+        assert.match(dialogs.at(-1),/incomplete.*drafts/i);
+        await p.evaluate(()=>wftLocal.keys=realKeys);
+        await p.locator('.settings-drawer-close').click();
+        assert.equal(await el('studentWriting').inputValue(),'I saved this draft.');
+        pass('Incomplete draft backup warns the teacher and keeps the writing');
+
+        await p.setViewportSize({width:1280,height:720});await write(p,long);
+        await el('studentWriting').press('Control+End');
+        const atEnd=()=>p.waitForFunction(()=>studentWriting.scrollHeight-studentWriting.clientHeight-studentWriting.scrollTop<4);
+        await p.setViewportSize({width:390,height:844});await el('jumpToAnalyze').waitFor();
+        await p.setViewportSize({width:844,height:390});await el('jumpToAnalyze').waitFor({state:'hidden'});await atEnd();
+        assert.ok(await p.evaluate(()=>document.activeElement===studentWriting && studentWriting.selectionStart===studentWriting.value.length));
+        await shot('landscape');
+        await p.setViewportSize({width:1280,height:720});await click('expandTextBtn');
+        await p.setViewportSize({width:1024,height:440});await p.keyboard.press('Enter');
+        await el('expandTextBtn').waitFor({state:'hidden'});await atEnd();
+        assert.equal(await p.evaluate(()=>document.activeElement.id),'studentWriting');
+        pass('Resizing keeps the final line visible and returns focus when Collapse disappears');
+
+        await p.setViewportSize({width:780,height:790});
+        const drafting = await peerTab();
+        await admin();
+        await p.evaluate(()=>{window.sent=[];saveArchiveZipToDrive=async(n,b)=>{sent.push(b.size);return {id:'saved'};};});
+        async function beginArchive(){
+            await p.getByRole('button',{name:'Archive Current School Year',exact:true}).click();
+            await ok();await p.getByText('Create Archive',{exact:true}).waitFor();
+        }
+        await beginArchive();
+        await drafting.locator('#toolTabBtn').click();await drafting.locator('#studentSelect').selectOption(mia);
+        await drafting.locator('#studentWriting').fill('The curtain rose.');
+        await p.waitForFunction(n=>wftReadDraft(n).record?.current.text==='The curtain rose.',mia);
+        await drafting.close();await ok();
+        await p.waitForFunction(()=>archiveStatus.innerText.includes('not cleared'));
+        assert.match(dialogs.at(-1),/Mia Reed.*changed/);
+        assert.deepEqual(await p.evaluate(n=>[sent.length,wftReadDraft(n).record.current.text],mia),[0,'The curtain rose.']);
+        pass('Archive rejects a confirmation made stale by a second tab that has since closed');
+
+        const extra=story('other','A newer piece on Drive.').sessions[0];
+        accounts.F['wft-portfolio.json'][nora].sessions.push(extra);
+        await beginArchive();await ok();
+        await p.waitForFunction(()=>archiveStatus.innerText.includes('not cleared'));
+        assert.match(dialogs.at(-1),/Drive has writing/);
+        assert.equal(await p.evaluate(()=>sent.length),0);
+        assert.equal(await sync(),true);
+        await beginArchive();
+        const [yearDownload]=await Promise.all([p.waitForEvent('download'),ok()]);
+        const filesInYear=await JSZip.loadAsync(fs.readFileSync(await yearDownload.path()));
+        const complete=await filesInYear.file(/Complete Portfolio.json$/)[0].async('string');
+        assert.match(complete,/newer piece on Drive/);
+        await p.waitForFunction(()=>archiveStatus.innerText.includes('synced with Drive'));
+        await shot('archive-verified');
+        assert.equal(await sync(),true);
+        await p.reload();await connected('F');
+        assert.deepEqual(await p.evaluate(()=>[students,Object.keys(getPortfolioData())]),[[],[]]);
+        const freshYear=await newDevice(), freshYearTab=await freshYear.newPage();
+        await freshYearTab.goto(url);await freshYearTab.waitForFunction(()=>window.wftWritingDraft);
+        await freshYearTab.evaluate(()=>finishWftGoogleSignInWithAccessToken('F',3600,'','test'));
+        await freshYearTab.waitForFunction(()=>window.googleUser?.id==='F' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        assert.deepEqual(await freshYearTab.evaluate(()=>[students,Object.keys(getPortfolioData())]),[[],[]]);
+        await freshYear.close();
+        await admin();await add(nora);await sync();
+        assert.equal(await p.evaluate(n=>getPortfolioData()[n]?.sessions.length||0,nora),0);
+        pass('Unarchived Drive writing blocks clearing and a verified archive stays cleared after reload, fresh device and name reuse');
+        await year.close();
+
     } finally {
         if(process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT,JSON.stringify({cases,errors}));
         await browser.close();

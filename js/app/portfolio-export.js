@@ -77,12 +77,24 @@ function getStudentSessions(studentData) {
     return studentData && Array.isArray(studentData.sessions) ? studentData.sessions : [];
 }
 
-function getSessionDate(session) {
+function sessionCalendarDate(session) {
     if (!session) return "";
-    function readSessionDate() {
-        return session.date || session.createdAt || session.updatedAt || session.timestamp;
-    }
-    return readSessionDate() ? String(readSessionDate()) : "";
+    // Saved dates use day/month/year. Never parse them as US numeric dates.
+    var label = String(session.date || '');
+    var parts = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(label);
+    var iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(label);
+    if (iso) parts = [label, iso[3], iso[2], iso[1]];
+    if (label && !parts && !/^\d{4}-\d\d-\d\d(?:T|$)/.test(label)) return label;
+    var value = label || session.createdAt || session.updatedAt || session.timestamp;
+    if (!value) return '';
+    var date = parts ? new Date(+parts[3], +parts[2] - 1, +parts[1]) : new Date(value);
+    if (!isFinite(date.getTime()) || (parts && (date.getDate() !== +parts[1] || date.getMonth() + 1 !== +parts[2]))) return String(value);
+    return date;
+}
+
+function getSessionDate(session) {
+    var date = sessionCalendarDate(session);
+    return date instanceof Date ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : date;
 }
 
 function getSessionTitle(session) {
@@ -133,18 +145,13 @@ function buildSessionExportFeedbackText(session) {
 }
 
 function getFirstAndLastSessionDates(sessions) {
-    var dates = [];
-    var i;
-    var value;
-    for (i = 0; i < sessions.length; i += 1) {
-        value = getSessionDate(sessions[i]);
-        if (value) dates.push(value);
+    var dated = sessions.filter(function(session) { return getSessionDate(session); });
+    function time(session) {
+        var date = sessionCalendarDate(session);
+        return date instanceof Date ? date.getTime() : Date.parse(session.createdAt) || 0;
     }
-    dates.sort();
-    return {
-        first: dates.length ? dates[0] : "",
-        last: dates.length ? dates[dates.length - 1] : ""
-    };
+    dated.sort(function(a,b) { return time(a) - time(b); });
+    return { first: getSessionDate(dated[0]), last: getSessionDate(dated[dated.length - 1]) };
 }
 
 function buildStudentSummaryHtml(studentName, studentData, schoolYear) {
@@ -297,7 +304,7 @@ function buildStudentPortfolioSessionHtml(sess) {
         html += '<div class="session-score" style="color:' + scoreColor + ';border-color:' + scoreColor + '33;">' + (overall != null ? escapeHtml(overall + '%') : 'Not scored') + '</div>';
         html += '</div>';
         // Meta
-        html += '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (sess.createdAt ? ' &mdash; ' + escapeHtml(new Date(sess.createdAt).toLocaleString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
+        html += '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (sess.createdAt ? ' &mdash; ' + escapeHtml(new Date(sess.createdAt).toLocaleTimeString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
     }
     appendSessionHeader();
     // Chips
@@ -733,12 +740,28 @@ function getActivePortfolioForExport() {
     return normalizePortfolioData(portfolio || {});
 }
 
+// Work on the export snapshot only. Legacy sessions can contain inline
+// photos even when no separate Photos folder is requested.
+function portfolioForZip(options) {
+    var portfolio = getActivePortfolioForExport();
+    if (options && options.includeImages) return portfolio;
+    Object.keys(portfolio).forEach(function(name) {
+        portfolio[name].sessions.forEach(function(session) {
+            delete session.images;
+            delete session.photos;
+            delete session.dataUrl;
+            delete session.originalDataUrl;
+        });
+    });
+    return portfolio;
+}
+
 async function createSchoolYearArchiveZip(schoolYear, options) {
     setWftArchiveStatus("Loading ZIP export tools...");
     var JSZip = await loadWftFeatureLibrary("zip");
     return new Promise(function(resolve, reject) {
         try {
-            var portfolio = getActivePortfolioForExport();
+            var portfolio = portfolioForZip(options);
             var studentNames = Object.keys(portfolio || {}).sort(function(a, b) { return a.localeCompare(b); });
             var zip = new JSZip();
             var root = zip.folder(sanitizeFileName(schoolYear));
@@ -752,7 +775,7 @@ async function createSchoolYearArchiveZip(schoolYear, options) {
                 studentCount: studentNames.length,
                 appVersion: (typeof WFT_APP_VERSION !== "undefined" ? WFT_APP_VERSION : "v9"),
                 imagesIncluded: !!(options && options.includeImages),
-                imageScope: "Available local bytes and Drive image IDs only. Historical photos without either are metadata-only; see each photos-manifest.json included flag."
+                imageScope: !(options && options.includeImages) ? "Photos omitted from all exports." : "Available local bytes and Drive image IDs only. Historical photos without either are metadata-only; see each photos-manifest.json included flag."
             };
             var chain = Promise.resolve();
             var i;
@@ -801,7 +824,7 @@ async function createSingleStudentArchiveZip(studentName, options) {
     var JSZip = await loadWftFeatureLibrary("zip");
     return new Promise(function(resolve, reject) {
         try {
-            var portfolio = getActivePortfolioForExport();
+            var portfolio = portfolioForZip(options);
             if (options && options.verify && !options.verify()) throw new Error('The portfolio changed. Select the student again before exporting.');
             var studentData = portfolio[studentName];
             var zip = new JSZip();
@@ -968,8 +991,9 @@ function captureWftArchiveClassState() {
 
 function clearCurrentClassAfterSuccessfulArchive(expectedState) {
     if (expectedState !== undefined && captureWftArchiveClassState() !== expectedState) return false;
-    getLocalPortfolioSnapshot();
-    var change = { portfolio: {}, deletions: getEmptyDeletionsData(), students: [], selectedStudent: "" };
+    var deletions = getDeletionsData();
+    recordRemovedClass(getLocalPortfolioSnapshot(), deletions);
+    var change = { portfolio: {}, deletions: deletions, students: [], selectedStudent: "" };
     try {
         saveWftStudentChange(change);
     } catch (e) {
@@ -998,6 +1022,32 @@ function clearCurrentClassAfterSuccessfulArchive(expectedState) {
     return true;
 }
 
+// A cache clear or a save from another device can leave the active Drive
+// portfolio ahead of this tab. Never delete that work with a roster marker.
+async function verifyWftArchiveCoverage(connection) {
+    if (!wftRetainedOwner()) return;
+    assertWftWorkspaceAccount();
+    var files = await findWftFilesByNamePromise(WFT_PORTFOLIO_FILENAME, true);
+    assertWftArchiveConnection(connection);
+    var local = getActivePortfolioForExport();
+    for (var file of files) {
+        var cloud = await downloadWftJsonFilePromise(file.id, true);
+        assertWftArchiveConnection(connection);
+        validateWftPortfolioShape(cloud);
+        var active = applyDeletionsToPortfolio(cloud, getDeletionsData());
+        for (var name of Object.keys(active)) {
+            var saved = local[name];
+            if (active[name].sessions.some(function(entry) {
+                return !saved || !saved.sessions.some(function(copy) {
+                    return copy.id === entry.id && stableStringify(copy) === stableStringify(entry);
+                });
+            })) {
+                throw new Error('Drive has writing outside the current archive. Sync and review the class before archiving again.');
+            }
+        }
+    }
+}
+
 async function archiveCurrentSchoolYear() {
     var defaultYear = suggestSchoolYear();
     var schoolYear = await wftTextInput("Enter the school year for this archive.", {
@@ -1016,7 +1066,30 @@ async function archiveCurrentSchoolYear() {
         return;
     }
 
-    if (!(await wftConfirm("Archive current school year? The app will create a zip of saved portfolio records organized by student name, save it to Google Drive, and download a copy. After the archive is saved, the active class list, portfolio, and unsubmitted text drafts and photos will be cleared. Unsubmitted drafts and photos are not included in the archive. Save them to the portfolio or copy them before continuing.", {
+    // Never hold a writer lock while waiting on a teacher or on Drive.
+    var classState, archiveConnection = captureWftArchiveConnection();
+    var changed = 'Writing or class data changed or is still saving. Review the latest work before archiving again.';
+    function underDraftLocks(action) {
+        return withClassDraftLocks(classDraftOwners(), function() {
+            assertWftArchiveConnection(archiveConnection);
+            if (wftWorkspaceLocked || !wftSessionCurrent()) throw new Error('Sign in again to archive this class.');
+            return action();
+        }, function(owner) {
+            changed = (owner ? 'The draft for ' + owner : 'Unassigned writing') + ' is still saving. Review it before archiving again.';
+            return false;
+        });
+    }
+    try {
+        classState = await underDraftLocks(captureWftArchiveClassState);
+        if (!classState) throw new Error(changed);
+    } catch (error) {
+        setWftArchiveStatus('Archive stopped. Current class retained.');
+        alert(error.message);
+        return;
+    }
+    var photoNotice = includeImages ? 'Available photos will be included.' :
+        'Photos are excluded from this ZIP, including the private backup. Copy any photos you need before clearing the class.';
+    if (!(await wftConfirm(photoNotice + "\n\nArchive current school year? The app will create a zip of saved portfolio records organized by student name, save it to Google Drive, and download a copy. After the archive is saved, the active class list, portfolio, and unsubmitted text drafts and photos will be cleared. Unsubmitted drafts and photos are not included in the archive. Save them to the portfolio or copy them before continuing.", {
         title: "Archive Current School Year",
         confirmText: "Create Archive",
         danger: true
@@ -1028,10 +1101,22 @@ async function archiveCurrentSchoolYear() {
 
     var archiveSaved = false;
     var archiveDownloaded = false;
-    var classState;
-    var archiveConnection = captureWftArchiveConnection();
-    return Promise.resolve().then(function() {
-        classState = captureWftArchiveClassState();
+    return verifyWftArchiveCoverage(archiveConnection).then(function() {
+        return underDraftLocks(captureWftArchiveClassState);
+    }).then(function(current) {
+        if (current !== classState) {
+            if (current) {
+                var before = new Map(JSON.parse(classState).storedWritingDrafts);
+                var after = new Map(JSON.parse(current).storedWritingDrafts);
+                for (var key of new Set(Array.from(before.keys()).concat(Array.from(after.keys())))) {
+                    if (before.get(key) === after.get(key)) continue;
+                    var owner = decodeURIComponent(key.slice(WFT_WRITING_DRAFT_PREFIX.length));
+                    changed = (owner ? 'The draft for ' + owner : 'Unassigned writing') + ' changed. Review it before archiving again.';
+                    break;
+                }
+            }
+            throw new Error(changed);
+        }
         assertWftArchiveConnection(archiveConnection);
         return createSchoolYearArchiveZip(schoolYear, { includeImages: includeImages, archiveConnection: archiveConnection });
     })
@@ -1051,13 +1136,29 @@ async function archiveCurrentSchoolYear() {
             downloadBlob(result.blob, result.fileName);
             archiveDownloaded = true;
             assertWftArchiveConnection(archiveConnection);
-            if (clearCurrentClassAfterSuccessfulArchive(classState) === false) {
+            return verifyWftArchiveCoverage(archiveConnection);
+        })
+        .then(function() {
+            return underDraftLocks(function() { return clearCurrentClassAfterSuccessfulArchive(classState); });
+        })
+        .then(async function(cleared) {
+            if (cleared === false) {
                 setWftArchiveStatus("Snapshot archive saved and downloaded. Current class retained because work changed during the archive.");
                 alert("The snapshot archive was saved to Drive and downloaded. The current class was retained because writing, photos, roster, settings or pending work changed. Review the changes before archiving again.");
                 return;
             }
-            setWftArchiveStatus("Archive complete. Current class was cleared.");
-            alert("Archive created, saved to Drive, downloaded, and current class cleared.");
+            setWftArchiveStatus("Archive saved. Syncing the cleared class with Drive…");
+            var confirmed = false;
+            try {
+                confirmed = !!(googleUser && googleUser.id) && await flushWftCloudSyncNow('archive-clear');
+                assertWftArchiveConnection(archiveConnection);
+                confirmed = confirmed && !wftSyncState.pendingPortfolioPush && !wftSyncState.pendingSettingsPush &&
+                    !wftSyncState.pendingDeletionsPush && !students.length && !Object.keys(getLocalPortfolioSnapshot()).some(isWftPortfolioStudentKey);
+            } catch (error) { confirmed = false; }
+            var message = confirmed ? 'Archive complete. Current class cleared and synced with Drive.' :
+                'Archive saved and downloaded. Current class cleared locally. Drive cleanup is unconfirmed. Check sync before starting the next class.';
+            setWftArchiveStatus(message);
+            alert(message);
         })
         .catch(function(e) {
             wftDebugError("[WFT Archive] Archive failed:", e);
@@ -1074,8 +1175,7 @@ async function archiveCurrentSchoolYear() {
 function exportSelectedStudentPortfolio() {
     var select = document.getElementById("portfolioStudentSelect");
     var studentName = select && select.value ? select.value : "";
-    var includeImagesEl = document.getElementById("archiveIncludeImages");
-    var includeImages = !!(includeImagesEl && includeImagesEl.checked);
+    var includeImages = document.getElementById("studentExportImages").checked;
 
     if (!studentName) {
         alert("Please select a student above first, then click Export This Student.");

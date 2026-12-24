@@ -137,8 +137,11 @@ function checkExportedDocument(item, state, generated, check) {
     });
     if (item.file.endsWith('Portfolio.html')) check('valid photos, zero/numeric/missing scores and formatting survive ' + item.archive + '/' + item.file, () => {
         assert.deepEqual(state.scores, ['Not scored', '0%', '85%', 'Not scored']);
-        assert.equal(state.photos.length, 1); assert.equal(state.photos[0].src, generated.safeImage);
-        assert.equal(state.photos[0].alt, 'Valid " & photo'); assert.equal(state.photos[0].loaded, true);
+        assert.equal(state.photos.length, item.archive === 2 ? 1 : 0);
+        if (item.archive === 2) {
+            assert.equal(state.photos[0].src, generated.safeImage);
+            assert.equal(state.photos[0].alt, 'Valid " & photo'); assert.equal(state.photos[0].loaded, true);
+        }
         assert.equal(state.formatted, true);
     });
 }

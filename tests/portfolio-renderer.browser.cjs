@@ -169,6 +169,12 @@ async function exercise(page, scenario) {
                 if (chart.canvas.startsWith('portfolioCatChart_')) delete chart.config.options.plugins.legend.display;
             });
             // Invalid imported overall values must remain unscored, including blanks; real zero stays covered by mixed.
+            if (scenario === 'mixed') {
+                for (const chart of expected.created) {
+                    chart.config.data.labels = chart.config.data.labels.map(label => label === '03/01/2026' ? 'Jan 3, 2026' : label);
+                }
+                for (const key of ['html', 'immediate']) expected[key] = expected[key]?.replaceAll('03/01/2026</div>', 'Jan 3, 2026</div>');
+            }
             if (scenario === 'odd-dates') {
                 expected.created[0].config.data.datasets[0].data = [null, null, 80, 80];
                 expected.created[0].config.options.scales.y.min = 70;
@@ -195,6 +201,8 @@ async function exercise(page, scenario) {
             });
             for (const field of ['html', 'immediate']) {
                 if (typeof expected[field] !== 'string') continue;
+                // Date is shown once in the heading, with only the time in the metadata.
+                expected[field] = expected[field].replace(/(submission - )\d{2}\/\d{2}\/\d{4}, /g, '$1');
                 let statIndex = 0;
                 if (expected[field] === '<div class="portfolio-empty">Select a student above to view their progress charts and session history.</div>') expected[field] = '<div class="portfolio-empty">Select a student above to view saved writing and progress.</div>';
                 expected[field] = expected[field].replace('then press Sync to Portfolio to save it here.', 'then press Save portfolio &amp; sync Drive to save it here.');

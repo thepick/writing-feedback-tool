@@ -48,7 +48,7 @@ const artifactDir = path.resolve(process.env.WFT_PREVIEW_ARTIFACT_DIR || path.jo
                     const nativeOpen = window.open.bind(window);
                     window.open = (...args) => { const popup = nativeOpen(...args); if (popup) popup.print = () => { previewPrintCalls++; }; return popup; };
                     syncUiState();
-                    return { expectedDate: new Date().toLocaleDateString('en-GB'), saved: scenario.startsWith('saved'), photo: photo.dataUrl };
+                    return { expectedDate: new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}), saved: scenario.startsWith('saved'), photo: photo.dataUrl };
                 }, scenario);
                 const opened = context.waitForEvent('page');
                 if (fixture.saved) await page.evaluate(() => printPortfolioNotebookSummary('Saved Student', 'saved-preview'));
@@ -66,7 +66,7 @@ const artifactDir = path.resolve(process.env.WFT_PREVIEW_ARTIFACT_DIR || path.jo
                 assert.ok(controls.includes(fixture.saved ? 'Saved Student' : 'Current Student'));
                 assert.ok(controls.includes(fixture.saved ? 'Saved park story' : 'Current Park Story'));
                 assert.ok(controls.includes(scenario === 'saved-legacy' ? 'Grade not recorded' : fixture.saved ? 'Grade 6' : 'Grade 5'), 'Preview must use recorded grade, never live Grade4');
-                assert.ok(controls.includes(scenario === 'saved-legacy' ? 'Unknown date' : fixture.saved ? '15/10/2026' : fixture.expectedDate));
+                assert.ok(controls.includes(scenario === 'saved-legacy' ? 'Unknown date' : fixture.saved ? 'Oct 15, 2026' : fixture.expectedDate));
                 assert.equal(await preview.locator('.page').count(), 2);
                 assert.equal(await preview.locator('.page').first().innerText().then(text => text.includes(fixture.saved ? 'Saved Student' : 'Current Student')), true);
                 assert.equal(await page.evaluate(() => previewState() === previewBefore), true, 'Opening preview preserves exact current and stored work');

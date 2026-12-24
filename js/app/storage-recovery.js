@@ -433,7 +433,9 @@ function downloadWftEmergencyBackup(backup) {
         if (wftWorkspaceLocked || !wftSessionCurrent()) throw new Error('Sign in to download this class.');
         document.body.appendChild(a);
         a.click();
-        alert("Backup download started. Keep this tab open until you verify the file." + (backup.readErrors ? " Backup is incomplete: some local data could not be read. Verify the file and retry when browser storage is working." : ""));
+        alert("Backup download started. Keep this tab open until you verify the file." + (backup.draftReadError
+            ? " Backup is incomplete. Some drafts or other records could not be read. Keep this tab open, copy your writing and retry before clearing storage."
+            : backup.readErrors ? " Backup is incomplete: some local data could not be read. Verify the file and retry when browser storage is working." : ""));
         return a.download;
     } catch (e) {
         wftDebugError("[EmergencyBackup] Download failed:", e);

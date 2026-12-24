@@ -338,9 +338,17 @@ function writingOwnerGeneration(name) {
 var wftSourcePresence = null;
 if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('storage', function(event) {
+        if (wftWorkspaceLocked) return;
+        if (event.key === wftStoragePrefix + PENDING_PORTFOLIO_SYNC_KEY ||
+            event.key === wftStoragePrefix + 'wft_portfolio_upload') {
+            reconcilePeerSave();
+            return;
+        }
         if (event.key && event.key !== wftStoragePrefix + 'wft_portfolio' && event.key !== wftStoragePrefix + WFT_DELETIONS_STORAGE_KEY) return;
         wftSourcePresence = null;
+        refreshChangedPortfolio();
         reconcileSavedReport();
+        reconcilePeerSave();
         var pending = getPendingPortfolioSync();
         if (pending && pending.replaceSource) updateSyncPortfolioButtonState();
     });
@@ -428,40 +436,46 @@ function classDraftOwners() {
     return Array.from(owners).sort();
 }
 
+function withClassDraftLocks(owners, commit, warn) {
+    // Hold the same locks as the writers until the synchronous roster
+    // transaction finishes. Never wait behind a pending draft publication.
+    async function checkAndCommit(index) {
+        if (navigator.locks && index < owners.length) {
+            var name = owners[index];
+            return navigator.locks.request(wftStoragePrefix + wftWritingDraftKey(name), { ifAvailable: true }, function(lock) {
+                if (!lock) return warn(name);
+                return checkAndCommit(index + 1);
+            });
+        }
+        // A writer may have queued behind one of our earlier locks while
+        // we acquired the others. Let that draft publish before retrying.
+        if (navigator.locks) {
+            var pending = (await navigator.locks.query()).pending;
+            var prefix = wftStoragePrefix + WFT_WRITING_DRAFT_PREFIX;
+            var writer = pending.find(function(request) { return request.name.startsWith(prefix); });
+            if (writer) return warn(decodeURIComponent(writer.name.slice(prefix.length)));
+        }
+        return commit();
+    }
+    return checkAndCommit(0);
+}
+
 async function confirmClassDraftRemoval(message, options, commit) {
     try {
         var owners = classDraftOwners();
         var reviewed = new Map(owners.map(function(name) { return [name, wftReadDraft(name).raw]; }));
         if (!await wftConfirm(message, options)) return;
 
-        // Hold the same locks as the writers until the synchronous roster
-        // transaction finishes. Never wait behind a pending draft publication.
-        async function checkAndCommit(index) {
-            if (navigator.locks && index < owners.length) {
-                var name = owners[index];
-                return navigator.locks.request(wftStoragePrefix + wftWritingDraftKey(name), { ifAvailable: true }, function(lock) {
-                    if (!lock) return warn(name);
-                    return checkAndCommit(index + 1);
-                });
-            }
-            // A writer may have queued behind one of our earlier locks while
-            // we acquired the others. Let that draft publish before retrying.
-            if (navigator.locks) {
-                var pending = (await navigator.locks.query()).pending;
-                var prefix = wftStoragePrefix + WFT_WRITING_DRAFT_PREFIX;
-                var writer = pending.find(function(request) { return request.name.startsWith(prefix); });
-                if (writer) return warn(decodeURIComponent(writer.name.slice(prefix.length)));
-            }
+        await withClassDraftLocks(owners, function() {
             for (var owner of new Set(owners.concat(classDraftOwners()))) {
                 if (!reviewed.has(owner) || reviewed.get(owner) !== wftReadDraft(owner).raw) return warn(owner);
             }
             commit();
-        }
+        }, warn);
         function warn(name) {
             alert((name ? 'The draft for ' + name : 'Unassigned writing') +
                 ' changed or is still saving. Review the writing before clearing the class.');
         }
-        await checkAndCommit(0);
     } catch (e) {
         alert('The class drafts could not be checked. Keep this tab open and review the writing before trying again.');
     }

@@ -112,7 +112,7 @@ async function runArchiveScenario({ kind, mode }) {
     window.JSZip = Zip; window.loadWftFeatureLibrary = featureLoader; Zip.prototype.generateAsync = generate; URL.createObjectURL = objectUrl; failing = false;
     if (mode === 'signed-out') { driveAccessToken = wftSyncState.accessToken = 'synthetic-token'; wftSyncState.signedIn = true; wftSyncState.tokenExpiresAt = Date.now() + 600000; }
     await invoke();
-    check('retry completes existing public flow', kind === 'single' ? /Student export complete/.test(document.getElementById('archiveStatus').textContent) && JSON.stringify(bytes()) === before : /Archive complete/.test(document.getElementById('archiveStatus').textContent) && Object.keys(getPortfolioData()).length === 0 && students.length === 0);
+    check('retry completes existing public flow', kind === 'single' ? /Student export complete/.test(document.getElementById('archiveStatus').textContent) && JSON.stringify(bytes()) === before : /Archive (?:complete|saved and downloaded.*class cleared locally)/i.test(document.getElementById('archiveStatus').textContent) && Object.keys(getPortfolioData()).length === 0 && students.length === 0);
     // Read immutable captured Blobs after all seven failure/retry checks finish.
     for (let i = 0; i < uploadBodies.length; i++) {
         const { blob, ...request } = uploadBodies[i];

@@ -10,7 +10,8 @@ const recoveryEnd = recovery.indexOf('function parseWftBackupValue(', recoverySt
 assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart);
 const commitSource = recovery.slice(recoveryStart, recoveryEnd)
     + patches.slice(patches.indexOf('function saveWftStudentChange('), patches.indexOf('function applyDeletionsToStudents('));
-const extracted = commitSource + [
+const drafts = fs.readFileSync(path.join(__dirname, '../js/app/writing-drafts.js'), 'utf8');
+const extracted = commitSource + drafts.slice(drafts.indexOf('function withClassDraftLocks('), drafts.indexOf('// These writes participate')) + [
     ['removeStudent', 'getPreferredStudentForManagement'],
     ['clearAllStudents', 'exportStudents'],
     ['resetCurrentClassData', 'updateSelectedImagePreview']
@@ -24,7 +25,7 @@ function setup(options = {}) {
     let stored = JSON.stringify({ Alice: { sessions: [{ id: 'a' }] }, Bob: { sessions: [{ id: 'b' }] }, Archived: { sessions: [{ id: 'c' }] } });
     const events = [], markers = [], writes = [], alerts = [], confirmations = [];
     const app = vm.runInNewContext(extracted + '\n;globalThis', {
-        students: ['Alice', 'Bob'], selectedStudent: 'Alice',
+        wftWorkspaceLocked: false, students: ['Alice', 'Bob'], selectedStudent: 'Alice',
         wftConfirm: async message => { confirmations.push(message); return options.confirm !== false; },
         getPortfolioData: () => JSON.parse(stored),
         savePortfolioData: value => { if (options.failSave) throw new Error('Storage full'); stored = JSON.stringify(value); events.push('portfolio-save'); },
@@ -37,7 +38,7 @@ function setup(options = {}) {
         // Required-read failures are exercised with the full native storage-integrity fixture.
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
         cloneWftJson: value => JSON.parse(JSON.stringify(value)),
-        navigator: {}, writingOwnerGeneration: () => '', wftReadDraft: () => ({raw:null}),
+        navigator: {}, classDraftOwners: () => ['Alice','Bob',''], writingOwnerGeneration: () => '', wftReadDraft: () => ({raw:null}),
         wftLocal: { getItem: () => null, setItem: (key, value) => { writes.push([key, value]); if (key === 'wft_students') events.push('roster-save'); } },
         WFT_DELETIONS_STORAGE_KEY: 'wft_deletions',
         saveStudents: () => events.push('roster-save'),

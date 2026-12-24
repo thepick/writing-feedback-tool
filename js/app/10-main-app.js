@@ -5422,7 +5422,7 @@ function fillNotebookSummary() {
     var text = document.getElementById("studentWriting").value || "";
     var title = getPreferredWritingTitle(text, latestAnalysisData.detailed && latestAnalysisData.detailed.titleSuggestion);
     var today = new Date();
-    var dateText = today.toLocaleDateString("en-GB");
+    var dateText = getSessionDate({ createdAt: today });
     var wordCountText = latestAnalysisData.targetWords > 0 ? (latestAnalysisData.actualWords + " / " + latestAnalysisData.targetWords) : (latestAnalysisData.actualWords + " words");
 
     document.getElementById("notebookTitle").textContent = title;
@@ -5807,7 +5807,7 @@ function renderNotebookDetailedAssessmentFromSavedSession(session) {
 function buildNotebookPrintHtmlFromPortfolioSession(studentName, session) {
     session = session || {};
     var title = session.title || "Untitled Writing";
-    var dateText = session.date || (session.createdAt ? new Date(session.createdAt).toLocaleDateString("en-GB") : "");
+    var dateText = getSessionDate(session);
     var originalText = String(session.originalText || "");
     if (isPracticeNotebook(session)) return practiceNotebookHtml(session, studentName, title, dateText, originalText);
     var correctedHtml = getPortfolioCorrectedHtml(session) || escapeHtml(session.correctedPlainText || originalText || "-");
@@ -6189,7 +6189,7 @@ function previewPortfolioReport(studentName, session, source) {
         return;
     }
     var printHtml = buildNotebookPrintDocument(printContentHtml, studentName, session.title || "Notebook Summary", {
-        source: source, practice: isPracticeNotebook(session), date: session.date || (session.createdAt ? new Date(session.createdAt).toLocaleDateString("en-GB") : ""),
+        source: source, practice: isPracticeNotebook(session), date: getSessionDate(session),
         gradeLevel: session.assessmentPolicy && session.assessmentPolicy.gradeProfile
             ? session.assessmentPolicy.gradeProfile.grade : session.gradeLevel
     });
@@ -6351,7 +6351,12 @@ function refreshTeacherWorkflow(checkedRecovery) {
         if (analyze.textContent !== label) analyze.textContent = label;
         analyze.setAttribute('data-default-label', label);
     }
-    document.getElementById('reportEmptyState').hidden = !!latestAnalysisData || !!pending;
+    var emptyReport = document.getElementById('reportEmptyState');
+    emptyReport.hidden = !!latestAnalysisData || !!pending;
+    if (emptyReport.dataset.owner !== (selectedStudent || '') || emptyReport.hidden) {
+        emptyReport.dataset.owner = selectedStudent || '';
+        emptyReport.textContent = 'Your report appears here after analysis. Review a strength and one revision goal, then preview or save the writing.';
+    }
     var recovery = typeof checkedRecovery === 'string' ? checkedRecovery : pendingRecoveryReason(pending, true);
     var sameReport = !!(pending && !recovery && latestAnalysisData && resultOwner === pending.studentName
         && pending.signature && pending.signature === getCurrentPortfolioSessionSignature());
@@ -7192,9 +7197,47 @@ if (syncPortfolioBtnBottomEl) syncPortfolioBtnBottomEl.addEventListener("click",
 bindDesktopImageDrop();
 
 
+// The browser preserves the selection across reflow but can leave its
+// active end outside both the text area's scrollport and the page.
+function revealWritingCaret() {
+    var field = document.getElementById('studentWriting');
+    if (document.activeElement !== field || !field.value || !field.clientWidth) return;
+    var offset = field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd;
+    var style = getComputedStyle(field);
+    var line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
+    var y = parseFloat(style.paddingTop);
+    if (offset === field.value.length && field.scrollHeight > field.clientHeight + 2) {
+        y = field.scrollHeight - parseFloat(style.paddingBottom) - line;
+        field.scrollTop = field.scrollHeight;
+    } else if (offset) {
+        // Measure wrapped lines without changing the selection or undo stack.
+        var mirror = document.createElement('div');
+        mirror.style.cssText = 'position:fixed;visibility:hidden;top:0;left:0;white-space:pre-wrap;overflow-wrap:break-word;box-sizing:border-box';
+        mirror.style.width = field.clientWidth + 'px';
+        ['font', 'lineHeight', 'padding', 'letterSpacing', 'wordSpacing', 'tabSize'].forEach(function(key) {
+            mirror.style[key] = style[key];
+        });
+        mirror.textContent = field.value.slice(0, offset);
+        var marker = document.createElement('span');
+        marker.textContent = field.value.charAt(offset) === '\n' ? '\u200b' : field.value.charAt(offset);
+        mirror.appendChild(marker);
+        document.body.appendChild(mirror);
+        y = marker.offsetTop;
+        mirror.remove();
+    }
+    if (y < field.scrollTop || y + line > field.scrollTop + field.clientHeight) field.scrollTop = y - field.clientHeight / 2;
+    var top = field.getBoundingClientRect().top + y - field.scrollTop;
+    var bar = document.querySelector('.workflow-status');
+    var bottom = getComputedStyle(bar).position === 'sticky' ? Math.min(innerHeight, bar.getBoundingClientRect().top) : innerHeight;
+    if (top < 0 || top + line > bottom) window.scrollBy({top:top - bottom / 2, behavior:'instant'});
+}
+
+var writingResizeFrame;
 window.addEventListener("resize", function() {
     syncOcrPanelTitle();
     autoResizeStudentWriting();
+    cancelAnimationFrame(writingResizeFrame);
+    writingResizeFrame = requestAnimationFrame(revealWritingCaret);
 });
 
 window.addEventListener("load", function() {

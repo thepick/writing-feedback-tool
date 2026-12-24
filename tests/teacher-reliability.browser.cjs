@@ -317,8 +317,8 @@ function pass(name) {
         await p.close();
         p = old;
         await p.bringToFront();
-        assert.match(await cards().first().innerText(),/owl hooted/);
-        await click('exportSelectedStudentBtn');
+        await p.waitForFunction(()=>portfolioStudentSelect.value==='' && exportSelectedStudentBtn.disabled);
+        assert.equal(await cards().count(),0);
         assert.equal(await el('portfolioStudentSelect').inputValue(),'');
         await admin();
         await p.locator('.student-item .btn-delete').click();
@@ -447,8 +447,8 @@ function pass(name) {
             assert.ok(value && result.csv.includes(value) && result.summary.includes(value),value);
         }
         assert.match(result.legacy,/Legacy note/);
-        assert.ok(result.raw.includes(name+'__page.jpg') && !result.copy.includes(name) && result.copy.includes(corrected));
-        assert.ok(result.copy.includes('saved-image'));
+        assert.ok(!result.raw.includes(name+'__page.jpg') && !result.copy.includes(name) && result.copy.includes(corrected));
+        assert.ok(!result.copy.includes('saved-image') && !result.raw.includes('saved-image'));
         pass('Archive CSV matches the HTML coaching notes, preserves legacy fields and isolates historical names');
 
         await sample();

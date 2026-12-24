@@ -1696,6 +1696,7 @@ async function clearWftLocalCache() {
     }
 
     reconcileSavedReport();
+    refreshChangedPortfolio();
     refreshStorageHealthUI();
     alert("Local cache cleared. Sync with Google Drive to restore saved entries.");
     return true;
@@ -4889,6 +4890,8 @@ function saveWftStudentChange(change) {
     keys.forEach(function(key) { previous[key] = wftLocal.getItem(key); });
     if (rosterChanged && previous.wft_students !== rosterRaw) rosterConflict();
     var savedPortfolio;
+    var rosterView = typeof renderStudentList === 'function' && renderStudentList.versions;
+    var reviewedRaw = rosterView && rosterView.raw;
     try {
         // Save writing before markers; publish sync changes only after every required write succeeds.
         if (change.portfolio !== undefined) savedPortfolio = savePortfolioData(change.portfolio, true);
@@ -4903,6 +4906,7 @@ function saveWftStudentChange(change) {
             else wftLocal.setItem(key, draftWrites[key]);
         });
     } catch (e) {
+        if (rosterView) rosterView.raw = reviewedRaw;
         if (!restoreWftStudentChangeStorage(previous)) {
             wftStudentChangeRecovery = previous;
             throw getWftStudentChangeRecoveryError();
@@ -5150,7 +5154,7 @@ function validateCachedDriveFilePromise(fileId, filename, folderId) {
     });
 }
 
-function findWftFilesByNamePromise(filename) {
+function findWftFilesByNamePromise(filename, requireFullList) {
     wftSyncLog("[WFT Sync][FILE] find files start", filename);
     return ensureDriveFolderPromise().then(function (folderId) {
         var cachedFileId = "";
@@ -5159,7 +5163,7 @@ function findWftFilesByNamePromise(filename) {
         else if (filename === WFT_DELETIONS_FILENAME) cachedFileId = wftSyncState.deletionsFileId;
         cachedFileId = cachedFileId || getCachedWftDriveFileId(filename);
 
-        return validateCachedDriveFilePromise(cachedFileId, filename, folderId).then(function (cachedFile) {
+        return (requireFullList ? Promise.resolve(null) : validateCachedDriveFilePromise(cachedFileId, filename, folderId)).then(function (cachedFile) {
             var query;
             var url;
 
@@ -5174,15 +5178,18 @@ function findWftFilesByNamePromise(filename) {
 
             url = "https://www.googleapis.com/drive/v3/files"
                 + "?q=" + encodeURIComponent(query)
-                + "&fields=files(id,name,modifiedTime,createdTime,size,mimeType)"
+                + "&fields=nextPageToken,incompleteSearch,files(id,name,modifiedTime,createdTime,size,mimeType)"
                 + "&orderBy=modifiedTime desc";
 
             return wftDriveFetch(url).then(function (response) {
                 return response.json();
             }).then(function (data) {
+                if (requireFullList && (!data || !Array.isArray(data.files) || data.incompleteSearch || data.nextPageToken)) {
+                    throw new Error('Drive could not verify every portfolio file. Review duplicate files before archiving.');
+                }
                 var files = data && data.files ? data.files : [];
                 wftSyncLog("[WFT Sync][FILE] find files result", filename, files.length, files);
-                if (files.length) {
+                if (files.length && !requireFullList) {
                     setCachedWftDriveFileId(filename, files[0].id);
                 }
                 return files;
@@ -7210,6 +7217,20 @@ function sameStoredStudent(name, before, after) {
         JSON.stringify(JSON.parse(after || '{}')[name]);
 }
 
+function refreshChangedPortfolio() {
+    var select = document.getElementById('portfolioStudentSelect');
+    var view = renderStudentPortfolio.view;
+    if (!select || !select.value || !view || wftWorkspaceLocked) return;
+    try {
+        if (view.generation !== writingOwnerGeneration(select.value)) select.value = '';
+        else if (sameStoredStudent(select.value, view.raw, wftLocal.getItem('wft_portfolio'))) return;
+    } catch (error) { /* Render the storage recovery state instead of stale work. */ }
+    var restoreFocus = document.getElementById('portfolioContent').contains(document.activeElement)
+        || document.activeElement.id === 'exportSelectedStudentBtn';
+    renderStudentPortfolio();
+    if (restoreFocus) select.focus();
+}
+
 function reconcileSavedReport() {
     var report = typeof latestAnalysisData !== 'undefined' && latestAnalysisData;
     if (!report || !report.portfolioSessionId || report.portfolioSessionId !== lastSyncedPortfolioSessionSignature) return;
@@ -7965,13 +7986,13 @@ function renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys) {
 function renderWftPortfolioSessionHeaderHtml(sess, scoreColor) {
     var overall = getNumericAssessmentScore(sess.overall);
     return '<span class="session-card-header">'
-    + '<span class="session-card-title-wrap"><span class="session-date">' + escapeHtml(sess.date || 'Unknown date') + '</span><span class="session-title">' + escapeHtml(sess.title || 'Untitled') + '</span></span>'
+    + '<span class="session-card-title-wrap"><span class="session-date">' + escapeHtml(getSessionDate(sess) || 'Unknown date') + '</span><span class="session-title">' + escapeHtml(sess.title || 'Untitled') + '</span></span>'
     + '<span class="session-score" style="color:' + scoreColor + ';border-color:' + scoreColor + '33;">' + (overall != null ? escapeHtml(overall + '%') : 'Not scored') + '</span>'
     + '</span>';
 }
 
 function renderWftPortfolioSessionMetaHtml(sess) {
-    return '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (sess.createdAt ? ' - ' + escapeHtml(new Date(sess.createdAt).toLocaleString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
+    return '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (sess.createdAt ? ' - ' + escapeHtml(new Date(sess.createdAt).toLocaleTimeString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
 }
 
 function renderWftPortfolioTeacherNotesHtml(feedback) {
@@ -8116,7 +8137,7 @@ function renderWftPortfolioScoreHistoryHtml(name, sessions, overallData, catData
     });
     html += '</tr></thead><tbody>';
     sessions.forEach(function(session, index) {
-        var date = session.date || (session.createdAt && isFinite(Date.parse(session.createdAt)) ? new Date(session.createdAt).toLocaleDateString() : 'Date not recorded');
+        var date = getSessionDate(session) || 'Date not recorded';
         html += '<tr><th scope="row">' + escapeHtml(date) + '</th><td>' + escapeHtml(session.title || 'Untitled') + '</td>'
             + '<td>' + (overallData[index] == null ? 'Not scored' : escapeHtml(String(overallData[index])) + '%') + '</td>';
         catDatasets.forEach(function(dataset) {
@@ -8234,6 +8255,9 @@ function renderStudentPortfolio() {
     if (!sel || !contentEl) return;
     destroyWftPortfolioCharts();
     var name = sel.value;
+    if (!renderStudentPortfolio.view || renderStudentPortfolio.view.name !== name) {
+        document.getElementById('studentExportImages').checked = false;
+    }
     var snapshot = null;
     if (name) {
         try {
@@ -8293,7 +8317,7 @@ function renderStudentPortfolio() {
     var statsHtml = renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys);
 
     var labels = sessions.map(function(session, i) {
-        return session.date || ('Session ' + (i + 1));
+        return getSessionDate(session) || ('Session ' + (i + 1));
     });
     var overallData = sessions.map(function(session) { return getNumericAssessmentScore(session.overall); });
     var chartId = 'portfolioOverallChart_' + Date.now();
@@ -8760,7 +8784,12 @@ function checkExpandBtnVisibility() {
     var mobile = window.matchMedia('(max-width:640px)').matches;
     document.getElementById('jumpToAnalyze').hidden = !mobile || !ta.value.trim() || ta.offsetHeight < innerHeight * 0.8;
     var canGrow = !mobile && innerHeight - 140 > ta.offsetHeight + 8;
-    btn.style.display = zenModeActive || (canGrow && ta.scrollHeight > ta.clientHeight + 2) ? 'block' : 'none';
+    var show = zenModeActive || (canGrow && ta.scrollHeight > ta.clientHeight + 2);
+    if (!show && document.activeElement === btn) {
+        ta.focus({ preventScroll: true });
+        requestAnimationFrame(revealWritingCaret);
+    }
+    btn.style.display = show ? 'block' : 'none';
 }
 
 /* =============================================
@@ -9006,6 +9035,48 @@ function getPendingPortfolioSync() {
         pendingPortfolioSync = loadPendingPortfolioSyncFromStorage();
     }
     return pendingPortfolioSync;
+}
+
+// A different tab may have finished the save. Never delete a shared record
+// or discard a local-only report in response to a storage notification.
+function reconcilePeerSave() {
+    var pending = pendingPortfolioSync;
+    if (!pending || wftWorkspaceLocked ||
+        pendingPortfolioSyncPersistence === 'memory' || pending.detached) return;
+    if (manualSyncInProgress || isAnalyzing) {
+        clearTimeout(reconcilePeerSave.retry);
+        reconcilePeerSave.retry = setTimeout(reconcilePeerSave, 250);
+        return;
+    }
+    try {
+        var session = pending.sessionData;
+        var name = pending.studentName;
+        if (!session || !session.id || !session.createdAt || pending.signature !== session.id ||
+            pending.ownerGeneration !== writingOwnerGeneration(name)) return;
+        var raw = wftLocal.getItem(PENDING_PORTFOLIO_SYNC_KEY);
+        if (raw && JSON.parse(raw).sessionData.id === session.id) return;
+        var record = getLocalPortfolioSnapshot()[name];
+        if (!record || !record.sessions.some(function(saved) {
+            return saved.id === session.id && saved.createdAt === session.createdAt &&
+                saved.originalText === session.originalText;
+        })) return;
+        var next = raw ? loadPendingPortfolioSyncFromStorage() : null;
+        if (raw && !next) return;
+        var uploading = !!wftLocal.getItem('wft_portfolio_upload');
+        pendingPortfolioSync = next;
+        if (!next) pendingPortfolioSyncPersistence = '';
+        if (latestAnalysisData && latestAnalysisData.portfolioSessionId === session.id) {
+            lastSyncedPortfolioSessionSignature = session.id;
+        }
+        var focused = document.getElementById('pendingReview').contains(document.activeElement) ||
+            document.activeElement.id === 'syncPortfolioBtnBottom';
+        updateSyncPortfolioButtonState();
+        if (!next) {
+            document.getElementById('reportEmptyState').textContent = name + ' · Saved in another tab. Open Portfolio to review the writing.';
+            setDriveSyncStatus('', uploading ? 'Saved in another tab. Check Drive sync there.' : 'Saved in another tab.');
+            if (focused) document.getElementById('portfolioTabBtn').focus();
+        }
+    } catch (error) { wftDebugWarn('Could not verify the other tab’s save. Keeping the report.', error); }
 }
 
 function clearPendingPortfolioSync() {
