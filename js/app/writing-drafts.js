@@ -598,9 +598,8 @@ async function acceptRemoteRosterHistory(previous, incoming) {
             var sessions = record ? record.sessions.filter(function(entry) {
                 var move = (incoming.sessionMoves || {})[JSON.stringify([name, entry.id])];
                 var id = entry.studentId || record.studentId;
-                var priorOwner = incoming.restoredStudents[getDeletedStudentKey(name)]?.previousStudentId;
-                var movedOwner = move && (move.studentId || priorOwner);
-                var moved = move && move.to !== name && (!movedOwner || movedOwner === id);
+                var restoration = incoming.restoredStudents[getDeletedStudentKey(name)];
+                var moved = move && move.to !== name && moveMatchesStudent(move, id, restoration);
                 return !moved && !isStudentSessionDeleted(entry.id, id, incoming,
                     entry.updatedAt || entry.createdAt, entry.lamportClock, name);
             }) : [];

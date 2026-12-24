@@ -4993,6 +4993,15 @@ function applyDeletionsToStudents(studentList, deletions) {
     return result;
 }
 
+// A legacy move can predate the current namesake. Missing ownership
+// evidence must not be used to discard a replacement student's work.
+function moveMatchesStudent(move, owner, restoration) {
+    var sourceId = move.studentId || (restoration && restoration.previousStudentId);
+    if (sourceId) return !owner || sourceId === owner;
+    if (!restoration) return true;
+    return Date.parse(move.movedAt) > Date.parse(restoration.restoredAt);
+}
+
 function applyDeletionsToPortfolio(portfolio, deletions) {
     var cleanPortfolio = normalizePortfolioShape(portfolio || {});
     var cleanDeletions = normalizeDeletionsData(deletions || {});
@@ -5026,8 +5035,8 @@ function applyDeletionsToPortfolio(portfolio, deletions) {
             if (move && move.to && move.to !== studentName) {
                 var owner = session.studentId || studentData.studentId;
                 var restoredOwner = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
-                var movedOwner = move.studentId || (restoredOwner && restoredOwner.previousStudentId);
-                if (!owner || !movedOwner || owner === movedOwner) continue;
+                if (moveMatchesStudent(move, owner, restoredOwner)) continue;
+                if (!owner) throw studentIdentityConflict(studentName);
             }
 
             var studentId = session.studentId || portfolio[studentName].studentId || '';

@@ -245,9 +245,12 @@ async function check(browser, name, exercise, bytes = legacyClass(), blockMigrat
                 const owner = log.sessionMoves[key].studentId;
                 const marked = retained();
                 delete log.sessionMoves[key].studentId;
-                return [owner, marked, retained()];
+                const linked = retained();
+                delete log.restoredStudents['student:anya'].previousStudentId;
+                log.sessionMoves[key].movedAt = '2020-01-01T00:00:00.000Z';
+                return [owner, marked, linked, retained()];
             });
-            assert.deepEqual(result,['portfolio-anya','This is a new paper.','This is a new paper.']);
+            assert.deepEqual(result,['portfolio-anya','This is a new paper.','This is a new paper.','This is a new paper.']);
         });
         for (const action of ['remove', 'rename', 'clear']) {
             await check(browser, 'Changing only the ID during confirmation blocks ' + action, async page => {
