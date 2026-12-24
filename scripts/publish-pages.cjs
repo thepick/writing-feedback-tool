@@ -45,11 +45,28 @@ if (!preview) {
     git('fetch','--depth=1','origin','refs/heads/'+branch);
     const parent = git('rev-parse','FETCH_HEAD');
     if (api('repos/'+repo+'/git/ref/heads/main','--jq','.object.sha')!==sha) throw Error('Superseded main revision');
+    let target = parent;
     if (git('rev-parse',parent+'^{tree}')!==tree) {
-        const commit = git('-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com',
+        target = git('-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com',
             'commit-tree',tree,'-p',parent,'-m','Publish '+sha);
-        git('-c','credential.helper=','-c','credential.helper=!gh auth git-credential','push','origin',commit+':refs/heads/'+branch);
+        git('-c','credential.helper=','-c','credential.helper=!gh auth git-credential','push','origin',target+':refs/heads/'+branch);
     }
-    // GITHUB_TOKEN pushes do not automatically start legacy Pages builds.
-    api('--method','POST','repos/'+repo+'/pages/builds');
+    // Pages may queue a build on push. A second request can cancel the first.
+    // Give the queue time to reflect the push before requesting a fallback.
+    async function ensureBuild() {
+        for (let attempt = 0; attempt < 4; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 5000));
+            const latest = JSON.parse(api('repos/'+repo+'/pages/builds/latest'));
+            if (latest.commit === target && ['queued','building','built'].includes(latest.status)) {
+                console.log('Reusing Pages build', target, latest.status);
+                return;
+            }
+        }
+        if (api('repos/'+repo+'/git/ref/heads/'+branch,'--jq','.object.sha') !== target) {
+            throw Error('Superseded Pages revision');
+        }
+        console.log('Requesting Pages build', target);
+        api('--method','POST','repos/'+repo+'/pages/builds');
+    }
+    ensureBuild().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
