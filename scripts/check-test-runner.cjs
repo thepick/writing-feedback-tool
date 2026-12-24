@@ -14,9 +14,11 @@ try {
     fs.writeFileSync(path.join(root, 'tests/malformed.cjs'), 'require("node:fs").writeFileSync(process.env.WFT_TEST_REPORT, "{");');
     fs.writeFileSync(path.join(root, 'tests/blank.cjs'), 'require("node:fs").writeFileSync(process.env.WFT_TEST_REPORT, "");');
     const reportSuites = [...Object.keys(reports), 'missing', 'malformed', 'blank'].map(name => 'tests/' + name + '.cjs');
-    const run = name => runTests({ root, out: path.join(root, 'out-' + name), selected: ['tests/' + name + '.cjs'], timeout: 2000, reportSuites });
-    const contractResults = runTests({ root, out: path.join(root, 'out-contracts'), selected: Object.keys(contracts).map(name => 'tests/' + name + '.cjs'), timeout: 2000, reportSuites });
+    const run = name => runTests({ root, out: path.join(root, 'out-' + name), selected: ['tests/' + name + '.cjs'], timeout: name === 'timeout' ? 5000 : 15000, reportSuites });
+    const contractResults = runTests({ root, out: path.join(root, 'out-contracts'), selected: Object.keys(contracts).map(name => 'tests/' + name + '.cjs'), timeout: 15000, reportSuites });
+    assert.equal(contractResults.suites.length, Object.keys(contracts).length, 'Every report fixture must run');
     for (const row of contractResults.suites) {
+        assert.equal(row.status, 0, 'Report fixture must exit cleanly: ' + row.suite);
         const valid = /\/valid(?:Checks|Summary)\.cjs$/.test(row.suite);
         assert.equal(row.status === 0 && !row.error, valid, 'Report contract: ' + row.suite);
     }
@@ -35,7 +37,7 @@ try {
     const missing = run('missing'); assert.equal(missing.passed, false); assert.match(missing.suites[0].error, /missing/);
     fs.writeFileSync(path.join(root, 'out-missing/missing.json'), '{"cases":[{"passed":true}]}');
     assert.equal(run('missing').passed, false, 'Stale report cannot satisfy this run');
-    const supplement = (name, entry) => runTests({ root, out: path.join(root, 'supplement-' + name), selected: ['tests/pass.cjs'], supplements: [entry], reportSuites, timeout: 2000 });
+    const supplement = (name, entry) => runTests({ root, out: path.join(root, 'supplement-' + name), selected: ['tests/pass.cjs'], supplements: [entry], reportSuites, timeout: 15000 });
     assert.equal(supplement('valid', path.join(root, 'tests/valid.cjs')).passed, true);
     const supplementalMissing = supplement('missing', path.join(root, 'tests/missing.cjs')); assert.equal(supplementalMissing.passed, false); assert.match(supplementalMissing.supplemental[0].error, /missing/);
     assert.equal(supplement('reportless', { file: path.join(root, 'tests/pass.cjs'), reportRequired: false }).passed, true, 'Fixture strings do not require reports');

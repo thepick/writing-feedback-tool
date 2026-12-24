@@ -184,7 +184,7 @@ async function seed(page) {
             await page.evaluate(() => { window.downloadedArchive = null; downloadBlob = (blob, name) => { downloadedArchive = { size: blob.size, name }; }; window.publicExport = exportSelectedStudentPortfolio(); });
             await release('zip'); await page.evaluate(() => publicExport);
             assert.match(await page.locator('#archiveStatus').innerText(), /export complete/i);
-            const download = await page.evaluate(() => downloadedArchive); assert(download.size > 500); assert.equal(download.name, 'Alice - Writing Portfolio.zip');
+            const download = await page.evaluate(() => downloadedArchive); assert(download.size > 500); assert.equal(download.name, 'Alice - Writing Portfolio (no photos).zip');
             assert.equal(await page.evaluate(() => protectedPortfolio === localStorage.getItem('wft_portfolio')), true); assert.deepEqual(requests, ['chart', 'zip', 'zip']);
         });
         await check('year archive keeps owner guards while ZIP library loads', async ({ page, requests, release }) => {

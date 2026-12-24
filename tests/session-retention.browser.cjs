@@ -183,10 +183,69 @@ function exerciseSessionRetention() {
                 Storage.prototype.setItem = function(key, value) { if (key === 'wft_portfolio') throw new Error('Synthetic write failure'); return set.call(this, key, value); };
                 check(!commitPendingPortfolioSync(), 'failure'); const assignedId = session.id, createdAt = session.createdAt;
                 check(assignedId && createdAt && getPendingPortfolioSync() === staged, 'assigned identity held in pending memory');
+                const stored = JSON.parse(localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY)).sessionData;
+                equal([stored.id, stored.createdAt], [assignedId, createdAt], 'same identity retained on disk');
                 Storage.prototype.setItem = set; check(commitPendingPortfolioSync(), 'retry');
                 const saved = getLocalPortfolioSnapshot().Alice.sessions.find(s => s.id === assignedId);
                 check(saved && saved.createdAt === createdAt && saved.originalText === session.originalText, 'assigned identity/date/writing survive retry');
                 check(getLocalPortfolioSnapshot().Alice.sessions.length === 50, 'cap');
+            });
+            run('same student and signature cannot replace a newer undated pending report', () => {
+                const staged = pending('Alice', { originalText: 'Earlier writing' });
+                const newer = JSON.stringify({ ...staged, sessionData: { originalText: 'Newer writing' } });
+                localStorage.setItem(PENDING_PORTFOLIO_SYNC_KEY, newer);
+                const before = wftSyncState.localPortfolioCounter;
+                check(!commitPendingPortfolioSync() && !commitPendingPortfolioSync(), 'stale save and retry blocked');
+                equal(staged.sessionData, { originalText: 'Earlier writing' }, 'stale memory untouched');
+                equal(localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY), newer, 'newer report preserved');
+                equal(wftSyncState.localPortfolioCounter, before, 'no portfolio publication');
+            });
+            for (const legacy of [{}, {timestamp:iso(1)}, {createdAt:iso(3),createdAtInferred:true}]) {
+                run('unverified legacy owner after name reuse ' + JSON.stringify(legacy), () => {
+                    const history = getEmptyDeletionsData();
+                    history.restoredStudents[getDeletedStudentKey('Alice')] = {studentName:'Alice',restoredAt:iso(2)};
+                    localStorage.setItem(WFT_DELETIONS_STORAGE_KEY,JSON.stringify(history));
+                    const staged = pending('Alice',{...legacy,originalText:'First class'},false);
+                    const raw = localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY);
+                    equal(pendingRecoveryReason(staged,true),'owner','prompt to verify');
+                    check(!commitPendingPortfolioSync(), 'cannot guess ownership');
+                    equal(localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY),raw,'unaltered original report');
+                    check(!getLocalPortfolioSnapshot().Alice,'no attribution to new class');
+                    staged.ownerConfirmedAt = iso(4);
+                    persistPendingPortfolioSync();
+                    check(commitPendingPortfolioSync(),'explicit confirmation enables save');
+                });
+            }
+            run('failed pending identity write leaves the original available for retry', () => {
+                const session = { originalText: 'Storage full', timestamp: iso(2) };
+                pending('Alice', session);
+                const before = localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY);
+                Storage.prototype.setItem = function(key, value) {
+                    if (key === PENDING_PORTFOLIO_SYNC_KEY) throw new Error('Synthetic pending write failure');
+                    return set.call(this, key, value);
+                };
+                check(!commitPendingPortfolioSync(), 'blocked while identity cannot be saved');
+                equal(localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY), before, 'original retained');
+                check(!session.id && !session.createdAt && !getLocalPortfolioSnapshot().Alice, 'no partial identity or save');
+                Storage.prototype.setItem = set;
+                check(commitPendingPortfolioSync(), 'retry succeeds');
+                equal(getLocalPortfolioSnapshot().Alice.sessions[0].createdAt, iso(2), 'legacy date retained');
+            });
+            run('identity repair preserves a quota-stripped photo on disk and the original in memory', () => {
+                const dataUrl = 'data:image/png;base64,AAAA';
+                const session = { originalText: 'Photo writing', images: [{ dataUrl, originalDataUrl: dataUrl }] };
+                Storage.prototype.setItem = function(key, value) {
+                    if (key === PENDING_PORTFOLIO_SYNC_KEY && value.includes(dataUrl)) throw new Error('Synthetic quota');
+                    if (key === 'wft_portfolio') throw new Error('Synthetic write failure');
+                    return set.call(this, key, value);
+                };
+                pending('Alice', session);
+                check(!commitPendingPortfolioSync(), 'portfolio remains pending');
+                const stored = JSON.parse(localStorage.getItem(PENDING_PORTFOLIO_SYNC_KEY)).sessionData;
+                check(stored.id && stored.id === session.id && stored.createdAt === session.createdAt, 'identity durable');
+                equal(stored.images, [{ dataUrl: '', dataUrlRemovedForStorage: true }], 'photo remains stripped');
+                equal(session.images, [{ dataUrl, originalDataUrl: dataUrl }], 'photo remains available in this tab');
+                check(pendingPortfolioSyncPersistence === 'photos-in-tab', 'quota warning retained');
             });
             function checkQuotaRecovery(mode) {
                 prepare(50, 'iso'); const session = entry(101); session.images[0].dataUrl = 'data:image/png;base64,AAAA';
@@ -207,15 +266,46 @@ function exerciseSessionRetention() {
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     try {
         const page = await browser.newPage(), errors = [];
-        page.on('pageerror', error => errors.push(error.message));
+        page.on('pageerror', error => errors.push(error.stack || error.message));
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
             if (url.origin !== 'http://127.0.0.1:8765') return route.abort();
             const file = path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
+            if (url.pathname === '/js/app/writing-drafts.js') {
+                const probe = `
+                    if (getPendingPortfolioSync() && typeof isAnalyzing === 'undefined') {
+                        window.earlySaveProbe = { ready: document.readyState, handled: false };
+                        const originalReconcile = reconcilePeerSave;
+                        reconcilePeerSave = function() {
+                            if (typeof isAnalyzing !== 'undefined') earlySaveProbe.handled = true;
+                            return originalReconcile();
+                        };
+                        window.dispatchEvent(new StorageEvent('storage', { key: wftStoragePrefix + PENDING_PORTFOLIO_SYNC_KEY }));
+                    }
+                `;
+                return route.fulfill({body: fs.readFileSync(file, 'utf8') + '\n' + probe, contentType: 'application/javascript'});
+            }
             return fs.existsSync(file) ? route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith('.js') ? 'application/javascript' : 'text/html' }) : route.fulfill({ status: 404, body: '' });
         });
         await page.goto('http://127.0.0.1:8765', { waitUntil: 'domcontentloaded' });
         const cases = await page.evaluate(exerciseSessionRetention);
+        await page.evaluate(() => {
+            pendingPortfolioSync = { studentName: 'Alice', signature: 'undated', sessionData: { originalText: 'Undated writing after reload' } };
+            persistPendingPortfolioSync();
+        });
+        await page.reload({ waitUntil: 'load' });
+        const probe = await page.evaluate(() => window.earlySaveProbe);
+        cases.push({name: 'early storage notification is handled after editor startup', passed: probe?.ready === 'loading' && probe.handled});
+        const committed = await page.evaluate(() => {
+            stopWftSyncPolling(); stopDriveAutoSync(); scheduleWftCloudSync = scheduleWftDriveSync = () => {};
+            return commitPendingPortfolioSync();
+        });
+        await page.reload({ waitUntil: 'load' });
+        const reloaded = await page.evaluate(() => ({ pending: getPendingPortfolioSync(), sessions: getLocalPortfolioSnapshot().Alice?.sessions }));
+        const saved = reloaded.sessions?.[0];
+        cases.push({ name: 'reloaded ID-less report saves on the first attempt and remains saved once after reload',
+            passed: !!(committed && !reloaded.pending && reloaded.sessions?.length === 1 && saved.id && saved.createdAt &&
+                saved.originalText === 'Undated writing after reload') });
         const report = { root, fixture: 'Full app in native Edge; actual durable normalization, ordinary save, staged replacement and pending commit; synthetic records, external requests blocked.', cases, passed: cases.filter(c => c.passed).length, failed: cases.filter(c => !c.passed).length, pageErrors: errors };
         if (process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT, JSON.stringify(report, null, 2));
         console.log(JSON.stringify({ passed: report.passed, failed: report.failed, failures: cases.filter(c => !c.passed) }, null, 2));

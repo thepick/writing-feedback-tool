@@ -3,6 +3,9 @@
   "private": true,
   "description": "A browser-only writing analysis tool for teachers. It provides rubric scoring, corrected writing, structured feedback, student tracking, and optional Google Drive syncing.",
   "license": "MIT",
+  "scripts": {
+    "test": "node scripts/check-release.cjs"
+  },
   "devDependencies": {
     "jszip": "^3.10.2",
     "playwright": "^1.64.1"

@@ -8,7 +8,18 @@ This project is a static web tool. The important idea is that the live app is ma
 - `google-drive-migration.js` - Google Drive file migration support
 - `js/app/99-lightbox.js` - image lightbox
 
-These are the four scripts loaded by `index.html`. The former modular helper copies were retired; update and test the shipped scripts directly.
+Use the script tags in `index.html` as the current list. When changing a script, refresh its version query in the same commit.
+
+## Release checks and publication
+
+The [Classroom release workflow](.github/workflows/release.yml) runs the repository test inventory in parallel on Windows with Edge. A pull request to `main` or push to `release/**` exercises the checks without publishing. A push to `main` or a manual run on `main` can publish only after every group passes.
+
+1. Check the job summaries for missing or failing suites. Download the GitHub run log for the per-suite exit codes and failure excerpts. Detailed local JSON reports stay in the chosen local test directory.
+2. The publishing job checks that GitHub Pages still serves the root of `wft-pages` at `wft.mtomlinson.ca` and that the tested revision is still current. It creates a new commit containing only the site files and the source commit in `release.json`. Never edit this branch by hand.
+3. The job explicitly requests a Pages build. It checks the public revision marker, the scripts in the served page and each JavaScript file against the source commit. A clean Edge profile then checks the anonymous practice report at phone and desktop widths. This step blocks external requests and does not sign in.
+4. A failed test group keeps the previous site live. A failed **post-publication** check needs investigation. Check the [public revision](https://wft.mtomlinson.ca/release.json), the Pages build and the live page before retrying. Revert a faulty release on `main` and let the same checks republish. Reverting a site does not restore student records or browser storage.
+
+The workflow uses the existing package lock and disables install scripts. Only the publish job gets write permission. For the local process and integration checks, read [Classroom reliability](docs/classroom-reliability.md).
 
 ## Recommended workflow for future updates
 
@@ -27,6 +38,7 @@ These are the four scripts loaded by `index.html`. The former modular helper cop
 
 4. Test locally before publishing.
    - Open the project folder.
+   - Run the full checks described in [the README](README.md#local-regression-tests).
    - Start a simple local server.
 
    ```bash

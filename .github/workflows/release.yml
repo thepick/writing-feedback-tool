@@ -1,0 +1,84 @@
+name: Classroom release
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: Edge suite group ${{ matrix.group }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Fetch the exact public revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git -c core.autocrlf=false fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -c core.autocrlf=false checkout -q --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Test with the locked dependencies and installed Edge
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (${{ matrix.group }} -eq 1) {
+            node scripts/check-test-runner.cjs
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          node scripts/check-release.cjs test-results ${{ matrix.group }} ${{ strategy.job-total }}
+
+  publish:
+    name: Publish tested site and verify production
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'thepick/writing-feedback-tool'
+    needs: regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: production-pages
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - name: Fetch the tested revision
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Promote only the current main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-pages.cjs
+      - name: Verify the public page and every application script
+        run: node scripts/verify-site.cjs
+
+
+  live:
+    name: Live practice check
+    needs: publish
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Test anonymous startup and practice feedback
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git -c core.autocrlf=false fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -c core.autocrlf=false checkout -q --detach "$GITHUB_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/smoke-site.cjs

@@ -80,6 +80,7 @@ function getStudentSessions(studentData) {
 function sessionCalendarDate(session) {
     if (!session) return "";
     // Saved dates use day/month/year. Never parse them as US numeric dates.
+    if (session.createdAtInferred && !session.date) return 'Unknown date';
     var label = String(session.date || '');
     var parts = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(label);
     var iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(label);
@@ -92,22 +93,58 @@ function sessionCalendarDate(session) {
     return date;
 }
 
-function sessionOrderTime(session) {
-    var created = Date.parse(session && session.createdAt);
-    if (Number.isFinite(created)) return created;
-    var day = sessionCalendarDate(session);
-    return day instanceof Date ? day.getTime() : null;
+function portfolioClockTime(session) {
+    if (session.createdAtInferred || !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(session.createdAt)) return NaN;
+    return Date.parse(session.createdAt);
 }
 
-function chronologicalSessions(sessions) {
-    return sessions.slice().sort(function(a, b) {
-        return (sessionOrderTime(a) ?? -Infinity) - (sessionOrderTime(b) ?? -Infinity);
+function sessionOrderRange(session) {
+    // A calendar day spans all local times that day. An edit time cannot date the original writing.
+    for (var value of [session.createdAtInferred ? null : session.createdAt, session.date, session.timestamp]) {
+        if (!value) continue;
+        var timed = typeof value === 'number' || /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value);
+        if (timed) {
+            var time = new Date(value).getTime();
+            if (Number.isFinite(time)) return { first: time, last: time };
+        } else {
+            var day = sessionCalendarDate({ date: value });
+            if (day instanceof Date) {
+                var first = day.getTime();
+                return { first: first, last: day.setDate(day.getDate() + 1) - 1 };
+            }
+        }
+    }
+    return { first: -Infinity, last: Infinity };
+}
+
+function portfolioScoreHistory(records) {
+    var entries = records.map(function(session) {
+        return { session: session, range: sessionOrderRange(session) };
+    }).sort(function(a, b) { return a.range.first - b.range.first; });
+    var sessions = entries.map(function(entry) { return entry.session; });
+    var overalls = sessions.map(function(session) { return getNumericAssessmentScore(session.overall); });
+    var scores = overalls.filter(function(score) { return score != null; });
+    var last = entries.length - 1;
+    var latestUnknown = false, previousUnknown = false, uncertain = false;
+    // An undated entry, or an entire day, can overlap several later rows.
+    var through = -Infinity;
+    entries.forEach(function(entry, index) {
+        if (index && through >= entry.range.first) {
+            uncertain = true;
+            if (index === last) latestUnknown = true;
+            if (index === last - 1) previousUnknown = true;
+        }
+        through = Math.max(through, entry.range.last);
     });
-}
-
-function ambiguousSessionOrder(first, second) {
-    return !!second && (sessionOrderTime(first) === null || sessionOrderTime(second) === null ||
-        sessionOrderTime(first) === sessionOrderTime(second));
+    var latest = latestUnknown ? null : overalls[last];
+    var previous = previousUnknown ? null : overalls[last - 1];
+    return {
+        sessions: sessions, overalls: overalls, latest: latest,
+        latestUnknown: latestUnknown, previousUnknown: previousUnknown, uncertain: uncertain,
+        trend: latest != null && previous != null ? latest - previous : null,
+        average: scores.length ? Math.round(scores.reduce(function(a, b) { return a + b; }, 0) / scores.length) : null,
+        best: scores.length ? Math.max.apply(null, scores) : null
+    };
 }
 
 function getSessionDate(session) {
@@ -163,6 +200,9 @@ function buildSessionExportFeedbackText(session) {
 }
 
 function getFirstAndLastSessionDates(sessions) {
+    if (sessions.some(function(session) { return !Number.isFinite(sessionOrderRange(session).first); })) {
+        return { first: 'Unknown date', last: 'Unknown date' };
+    }
     var dated = sessions.filter(function(session) { return getSessionDate(session); });
     function time(session) {
         var date = sessionCalendarDate(session);
@@ -202,36 +242,26 @@ function buildStudentSummaryHtml(studentName, studentData, schoolYear) {
     return buildExportHtmlDocument(studentName + " - Portfolio Summary", html);
 }
 
-function buildStudentPortfolioHtml(studentName, studentData, schoolYear) {
-    var sessions = chronologicalSessions(getStudentSessions(studentData)).reverse();
+function buildStudentPortfolioHtml(studentName, studentData, schoolYear, photoEntries) {
+    var history = portfolioScoreHistory(getStudentSessions(studentData));
+    var sessions = history.sessions;
     if (!sessions.length) {
         return buildExportHtmlDocument(studentName + " - Portfolio", '<div class="empty">No writing sessions recorded yet.</div>');
     }
 
-    var html = buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear);
+    var html = buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear, history);
     // Session cards (newest first)
     html += '<h2 class="section-title">Saved Work</h2>';
-    for (var si = 0; si < sessions.length; si += 1) {
-        html += buildStudentPortfolioSessionHtml(sessions[si]);
+    for (var si = sessions.length - 1; si >= 0; si--) {
+        html += buildStudentPortfolioSessionHtml(sessions[si], photoEntries && photoEntries.get(sessions[si]));
     }
 
     html += '</div>'; // .portfolio-page
     return buildStudentPortfolioDocument(studentName, html);
 }
 
-function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear) {
-    var latestSession = sessions[0];
-    var prevSession = sessions.length >= 2 ? sessions[1] : null;
-    var avgOverall, latestOverall, trend, bestOverall;
-    function calculateOverallScores() {
-        var overalls = sessions.map(function(s) { return getNumericAssessmentScore(s.overall); }).filter(function(v) { return v != null && !isNaN(v); });
-        avgOverall = overalls.length ? Math.round(overalls.reduce(function(a, b) { return a + b; }, 0) / overalls.length) : null;
-        latestOverall = getNumericAssessmentScore(latestSession.overall);
-        var prevOverall = getNumericAssessmentScore(prevSession && prevSession.overall);
-        trend = latestOverall != null && prevOverall != null ? latestOverall - prevOverall : null;
-        bestOverall = overalls.length ? Math.max.apply(null, overalls) : null;
-    }
-    calculateOverallScores();
+function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear, history) {
+    history = history || portfolioScoreHistory(sessions);
     var categoryAverages = getCategoryAverageMap(sessions);
     var portfolioCategoryKeys = getPortfolioCategoryKeys(sessions);
     var weakestCategory = null;
@@ -242,8 +272,8 @@ function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear) {
         if (weakestCategory == null || categoryAverages[key] < categoryAverages[weakestCategory]) weakestCategory = key;
     });
 
-    var trendText = ambiguousSessionOrder(latestSession, prevSession)
-        ? 'Writing order uncertain' : formatWftTrend(trend);
+    var trendText = history.latestUnknown || history.previousUnknown
+        ? 'Writing order uncertain' : formatWftTrend(history.trend);
 
     var html = '';
     html += '<div class="portfolio-page">';
@@ -256,16 +286,17 @@ function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear) {
 
     // Stats grid
     html += '<div class="stats-grid">';
-    html += '<div class="stat-card"><div class="stat-label">Latest Score</div><div class="stat-value">' + formatStudentPortfolioScore(latestOverall) + '</div><div class="stat-trend">' + trendText + '</div></div>';
-    html += '<div class="stat-card"><div class="stat-label">Average Score</div><div class="stat-value">' + formatStudentPortfolioScore(avgOverall) + '</div></div>';
-    html += '<div class="stat-card"><div class="stat-label">Best Score</div><div class="stat-value">' + formatStudentPortfolioScore(bestOverall) + '</div></div>';
+    html += '<div class="stat-card"><div class="stat-label">Latest Score</div><div class="stat-value">' + (history.latestUnknown ? 'Unknown' : formatStudentPortfolioScore(history.latest)) + '</div><div class="stat-trend">' + trendText + '</div></div>';
+    html += '<div class="stat-card"><div class="stat-label">Average Score</div><div class="stat-value">' + formatStudentPortfolioScore(history.average) + '</div></div>';
+    html += '<div class="stat-card"><div class="stat-label">Best Score</div><div class="stat-value">' + formatStudentPortfolioScore(history.best) + '</div></div>';
     html += '<div class="stat-card"><div class="stat-label">Submissions</div><div class="stat-value">' + sessions.length + '</div></div>';
     html += '<div class="stat-card"><div class="stat-label">Strongest Area</div><div class="stat-value area-name">' + escapeHtml(strongestCategory || '-') + '</div></div>';
     html += '<div class="stat-card"><div class="stat-label">Focus Area</div><div class="stat-value area-name">' + escapeHtml(weakestCategory || '-') + '</div></div>';
     html += '</div>';
 
-    if (trend != null) {
-        var context = getWftPortfolioComparisonContext([prevSession, latestSession]);
+    if (history.uncertain) html += '<p class="muted">The saved dates and times do not establish the order of all pieces.</p>';
+    if (history.trend != null) {
+        var context = getWftPortfolioComparisonContext(history.sessions);
         if (context) html += '<p class="muted">' + escapeHtml(context) + '</p>';
     }
     return html;
@@ -275,7 +306,7 @@ function formatStudentPortfolioScore(score) {
     return score != null ? score + '%' : 'Not scored';
 }
 
-function buildStudentPortfolioSessionHtml(sess) {
+function buildStudentPortfolioSessionHtml(sess, photos) {
     var html = '';
     html += '<div class="session-card">';
     var overall = getNumericAssessmentScore(sess.overall);
@@ -283,7 +314,7 @@ function buildStudentPortfolioSessionHtml(sess) {
 
     if (isPracticeNotebook(sess)) {
         appendSessionHeader();
-        return html + renderPracticePortfolioContent(sess) + buildStudentPortfolioPhotosHtml(sess) + '</div>';
+        return html + renderPracticePortfolioContent(sess) + buildStudentPortfolioPhotosHtml(sess, photos) + '</div>';
     }
 
     // Category chips
@@ -319,7 +350,7 @@ function buildStudentPortfolioSessionHtml(sess) {
         html += '<div class="session-score" style="color:' + scoreColor + ';border-color:' + scoreColor + '33;">' + (overall != null ? escapeHtml(overall + '%') : 'Not scored') + '</div>';
         html += '</div>';
         // Meta
-        html += '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (sess.createdAt ? ' &mdash; ' + escapeHtml(new Date(sess.createdAt).toLocaleTimeString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
+        html += '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (Number.isFinite(portfolioClockTime(sess)) ? ' &mdash; ' + escapeHtml(new Date(portfolioClockTime(sess)).toLocaleTimeString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
     }
     appendSessionHeader();
     // Chips
@@ -331,13 +362,13 @@ function buildStudentPortfolioSessionHtml(sess) {
     html += '<div class="artifact-box"><h5>Teacher Notes</h5><div class="rich-html">' + notesContent + '</div></div>';
     html += '</div>';
 
-    html += buildStudentPortfolioPhotosHtml(sess);
+    html += buildStudentPortfolioPhotosHtml(sess, photos);
 
     html += '</div>'; // .session-card
     return html;
 }
 
-function buildStudentPortfolioPhotosHtml(sess) {
+function buildStudentPortfolioPhotosHtml(sess, photos) {
     var html = '';
     // Image strip
     var images = sess.images && sess.images.length ? sess.images : sess.photos;
@@ -345,12 +376,14 @@ function buildStudentPortfolioPhotosHtml(sess) {
         html += '<div class="photo-strip">';
         for (var imi = 0; imi < images.length; imi++) {
             var img = images[imi] || {};
+            var entry = photos && photos[imi];
+            var caption = escapeHtml(entry && entry.included ? entry.exportedName : img.name || 'Image');
             if (isSafeWftImageDataUrl(img.dataUrl)) {
-                html += '<div class="photo-thumb"><img src="' + escapeHtmlAttr(img.dataUrl) + '" alt="' + escapeHtmlAttr(img.name || 'Image') + '" class="export-image"><div class="thumb-caption">' + escapeHtml(img.name || 'Image') + '</div></div>';
+                html += '<div class="photo-thumb"><img src="' + escapeHtmlAttr(img.dataUrl) + '" alt="' + escapeHtmlAttr(img.name || 'Image') + '" class="export-image"><div class="thumb-caption">' + caption + '</div></div>';
             } else {
                 var location = img.driveFileId || img.originalDataUrl || img.dataUrl
                     ? 'See the Photos folder in this ZIP.' : 'Image not available in export';
-                html += '<div class="photo-thumb"><div class="photo-placeholder">' + location + '</div><div class="thumb-caption">' + escapeHtml(img.name || 'Image') + '</div></div>';
+                html += '<div class="photo-thumb"><div class="photo-placeholder">' + location + '</div><div class="thumb-caption">' + caption + '</div></div>';
             }
         }
         html += '</div>';
@@ -417,7 +450,7 @@ function buildStudentPortfolioDocument(studentName, html) {
         + '.photo-thumb{border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background:white;max-width:200px;}'
         + '.photo-thumb .export-image{width:100%;height:auto;display:block;}'
         + '.photo-placeholder{width:200px;height:100px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#475569;font-size:14px;text-align:center;padding:12px;}'
-        + '.thumb-caption{font-size:11px;color:#64748b;padding:6px 8px;text-align:center;background:#f8fafc;}'
+        + '.thumb-caption{font-size:12px;color:#475569;overflow-wrap:anywhere;padding:6px 8px;text-align:center;background:#f8fafc;}'
 
         // Print styles
         + '@media print{body{background:white;padding:0;}.session-card{break-inside:avoid;border:1px solid #ddd;}.artifact-grid{grid-template-columns:repeat(3,1fr);}}'
@@ -632,6 +665,7 @@ function addAvailableImagesToStudentFolder(folder, studentName, studentData, opt
     var sessions = getStudentSessions(studentData);
     var imageFolder = folder.folder("Photos");
     var manifest = [];
+    var bySession = new Map();
     var tasks = [];
     var includeImages = options && options.includeImages;
     var usedNames = Object.create(null);
@@ -652,12 +686,16 @@ function addAvailableImagesToStudentFolder(folder, studentName, studentData, opt
 
         manifest.push({
             sessionIndex: sessionIndex + 1,
+            sessionId: session.id || "",
+            sessionTitle: getSessionTitle(session),
+            imageIndex: imageIndex + 1,
             sessionDate: getSessionDate(session),
             originalName: image.name || "",
             exportedName: fileName,
             driveFileId: image.driveFileId || "",
             included: false
         });
+        bySession.get(session).push(manifest[manifest.length - 1]);
 
         if (image.dataUrl || image.originalDataUrl || image.driveFileId) {
             (function(img, exportName, exportStem, entry) {
@@ -686,6 +724,7 @@ function addAvailableImagesToStudentFolder(folder, studentName, studentData, opt
     function addSessionImages(session, sessionIndex) {
         var images = Array.isArray(session.images) && session.images.length ? session.images : session.photos || [];
         if (!Array.isArray(images)) images = [];
+        bySession.set(session, []);
 
         for (var j = 0; j < images.length; j += 1) {
             var image = images[j] || {};
@@ -700,7 +739,7 @@ function addAvailableImagesToStudentFolder(folder, studentName, studentData, opt
     if (!tasks.length) {
         imageFolder.file("No available photos.txt", "No locally available images or downloadable Drive image IDs were found for this student. Historical photos without bytes or a Drive ID are metadata-only; included=false in photos-manifest.json.");
         imageFolder.file("photos-manifest.json", JSON.stringify(manifest, null, 2));
-        return Promise.resolve();
+        return Promise.resolve(bySession);
     }
 
     return runTasksWithConcurrency(tasks, 3, function(done, total) {
@@ -709,14 +748,12 @@ function addAvailableImagesToStudentFolder(folder, studentName, studentData, opt
         imageFolder.file("photos-manifest.json", JSON.stringify(manifest, null, 2));
         var failed = results.find(function(result) { return result && result.error; });
         if (failed) throw new Error("A requested available photo could not be exported for " + studentName + ": " + failed.error);
+        return bySession;
     });
 }
 
 function addStudentExportFiles(folder, studentName, studentData, schoolYear, options) {
     var safeStudentName = sanitizeFileName(studentName);
-    var richPortfolioHtml = buildStudentPortfolioHtml(studentName, studentData, schoolYear);
-    folder.file("Portfolio.html", richPortfolioHtml);
-    folder.file(safeStudentName + " - Portfolio.html", richPortfolioHtml);
     folder.file(safeStudentName + " - Portfolio Summary.html", buildStudentSummaryHtml(studentName, studentData, schoolYear));
     var copy = cloneWftJson(studentData || { sessions: [] });
     (copy.sessions || []).forEach(function(session) {
@@ -733,7 +770,11 @@ function addStudentExportFiles(folder, studentName, studentData, schoolYear, opt
     folder.file(safeStudentName + " - All Writing.json", JSON.stringify(copy, null, 2));
     folder.file(safeStudentName + " - Writing Sessions.csv", buildStudentSessionsCsv(studentName, studentData));
     folder.file(safeStudentName + " - Corrected Writing.txt", buildCorrectedWritingText(studentName, studentData));
-    return addAvailableImagesToStudentFolder(folder, studentName, studentData, options || {});
+    return addAvailableImagesToStudentFolder(folder, studentName, studentData, options || {}).then(function(photos) {
+        var richPortfolioHtml = buildStudentPortfolioHtml(studentName, studentData, schoolYear, photos);
+        folder.file("Portfolio.html", richPortfolioHtml);
+        folder.file(safeStudentName + " - Portfolio.html", richPortfolioHtml);
+    });
 }
 
 function suggestSchoolYear() {
@@ -857,10 +898,10 @@ async function createSingleStudentArchiveZip(studentName, options) {
 
             setWftArchiveStatus("Creating portfolio export for " + studentName + "...");
 
-            zip.file(portfolioFileName, buildStudentPortfolioHtml(studentName, studentData, suggestSchoolYear()));
-
             var photos = options && options.includeImages ? addAvailableImagesToStudentFolder(zip, studentName, studentData, options) : Promise.resolve();
-            photos.then(function() { return zip.generateAsync({
+            photos.then(function(entries) {
+                zip.file(portfolioFileName, buildStudentPortfolioHtml(studentName, studentData, suggestSchoolYear(), entries));
+                return zip.generateAsync({
                 type: "blob",
                 compression: "DEFLATE",
                 compressionOptions: { level: 6 }

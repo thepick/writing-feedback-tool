@@ -36,6 +36,8 @@ function setup(portfolio, sourceId = 'old', target = 'Alice') {
         wftDebugError() {}, wftSyncLog() {},
         getPendingPortfolioSync: () => pending,
         hasMissingPendingPortfolioPhotos: () => false,
+        // This fixture supplies the replacement ID. Native session-retention tests cover durable identity assignment.
+        ensurePendingPortfolioIdentity: value => assert.ok(value.sessionData.id),
         clearPendingPortfolioSync: () => { app.pendingCleared = true; },
         getCurrentPortfolioSessionSignature: () => 'current-signature',
         lastSyncedPortfolioSessionSignature: 'previous-signature'

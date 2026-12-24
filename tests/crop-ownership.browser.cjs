@@ -110,7 +110,15 @@ async function evaluateCropScenario(scenario) {
         if (['class-reset', 'roster-clear', 'student-delete', 'failed-class-reset-keeps-crop'].includes(scenario)) {
             localStorage.setItem('wft_portfolio', JSON.stringify({ Alice: { sessions: [{ id: 'synthetic', originalText: 'Synthetic saved writing.' }] } }));
             if (scenario === 'roster-clear') await clearAllStudents();
-            else if (scenario === 'student-delete') await removeStudent('Alice');
+            else if (scenario === 'student-delete') {
+                localStorage.setItem('wft_students', JSON.stringify(students));
+                renderStudentList();
+                await removeStudent('Alice');
+                if (students.includes('Alice') || selectedStudent !== '' || JSON.parse(localStorage.getItem('wft_students')).includes('Alice') ||
+                    Object.hasOwn(JSON.parse(localStorage.getItem('wft_portfolio')), 'Alice')) {
+                    throw new Error('Alice must be deleted and deselected before releasing the pending crop');
+                }
+            }
             else if (scenario === 'class-reset') await resetCurrentClassData();
             else {
                 const setItem = Storage.prototype.setItem;

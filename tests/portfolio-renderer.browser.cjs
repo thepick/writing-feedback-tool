@@ -162,6 +162,8 @@ async function exercise(page, scenario) {
                 finally { await context.close(); }
             }
             const [expected, actual] = observations;
+            const uncertain = scenario === 'odd-dates' || scenario === 'legacy-ids';
+            if (uncertain) expected.created.forEach(chart => { chart.config.options.showLine = false; });
             // Ignore only the added non-color series styles; portfolio-ux asserts those exact behaviors.
             actual.created.forEach(chart => {
                 chart.config.data.datasets.forEach(dataset => { delete dataset.borderDash; delete dataset.pointStyle; });
@@ -190,6 +192,7 @@ async function exercise(page, scenario) {
             }
             function normalizedStats(text, index) {
                 if (index >= 3) return text;
+                if (uncertain && index === 0) return 'Unknown';
                 if (scenario === 'unsafe-markup' || text === '-') return 'Not scored';
                 return scenario === 'odd-dates' && index === 1 ? '80%' : text;
             }
@@ -204,7 +207,12 @@ async function exercise(page, scenario) {
                 // Date is shown once in the heading, with only the time in the metadata.
                 expected[field] = expected[field].replace(/(submission - )\d{2}\/\d{2}\/\d{4}, /g, '$1');
                 if (scenario === 'odd-dates') {
-                    expected[field] = expected[field].replace('<div class="stat-trend trend-flat">Same as last</div>',
+                    expected[field] = expected[field].replace('submission - Invalid Date - Writing type:', 'submission - Writing type:');
+                    assert.doesNotMatch(actual[field], /Invalid Date/);
+                }
+                if (uncertain) {
+                    expected[field] = expected[field].replaceAll(' Over Time</h4>', ' by Piece</h4>')
+                        .replace('<div class="stat-trend trend-flat">Same as last</div>',
                         '<div class="stat-trend">Writing order uncertain</div>');
                 }
                 let statIndex = 0;

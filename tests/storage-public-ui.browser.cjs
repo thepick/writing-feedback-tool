@@ -48,7 +48,7 @@ async function runStorageScenario(browser,scenario,cases){
    check('Public portfolio selection renders exact saved writing',await page.locator('#portfolioContent').textContent().then(t=>t.includes('Original synthetic exact writing.')));
    const downloadEvent=page.waitForEvent('download');await page.locator('#exportSelectedStudentBtn').click();const download=await downloadEvent;
    const zip=await JSZip.loadAsync(fs.readFileSync(await download.path())),names=Object.keys(zip.files),html=await zip.file('Alice - Portfolio.html').async('string');
-   check('Actual student download contains only selected portfolio',download.suggestedFilename()==='Alice - Writing Portfolio.zip'&&names.length===1&&html.includes('Original synthetic exact writing.')&&!html.includes('Bob writing must not export'));
+   check('Actual student download contains only selected portfolio',download.suggestedFilename()==='Alice - Writing Portfolio (no photos).zip'&&names.length===1&&html.includes('Original synthetic exact writing.')&&!html.includes('Bob writing must not export'));
    const popupEvent=page.waitForEvent('popup');await page.getByRole('button',{name:'Re-print Notebook Summary',exact:true}).click();const popup=await popupEvent;
    await popup.getByRole('button',{name:'Print / Save as PDF',exact:true}).waitFor();
    check('Saved notebook opens for review before explicit printing',await popup.evaluate(()=>window.nativePrintCalls===0));
@@ -60,14 +60,19 @@ async function runStorageScenario(browser,scenario,cases){
    return{names,printed};
   }
   async function checkWritingViews(names,printed){
-   await page.locator('#toolTabBtn').click();await page.locator('#studentWriting').fill('Synthetic writing\n'.repeat(60));
-   check('Current public writing flow keeps retained Expand button hidden',!await page.locator('#expandTextBtn').isVisible());
-   const zen=await page.evaluate(()=>{
-    const writing=document.getElementById('studentWriting').value;
-    toggleZenMode();const entered=zenModeActive&&document.getElementById('studentWriting').classList.contains('zen-mode')&&document.getElementById('expandTextBtn').textContent==='Collapse';
-    toggleZenMode();return{entered,exited:!zenModeActive&&!document.getElementById('studentWriting').classList.contains('zen-mode'),writingKept:document.getElementById('studentWriting').value===writing};
-   });
-   check('Retained Zen API enters and exits with writing unchanged',zen.entered&&zen.exited&&zen.writingKept);
+   await page.locator('#toolTabBtn').click();
+   const writing='Synthetic writing\n'.repeat(60),editor=page.locator('#studentWriting'),expand=page.locator('#expandTextBtn');
+   await editor.fill('Short draft.');
+   check('Expand stays hidden for a short draft',!await expand.isVisible());
+   await editor.fill(writing);
+   await expand.waitFor({state:'visible'});
+   check('Overflowing desktop draft offers Expand',await expand.innerText()==='Expand'&&await editor.evaluate(el=>el.scrollHeight>el.clientHeight));
+   await expand.click();
+   const entered=await page.evaluate(()=>zenModeActive&&studentWriting.classList.contains('zen-mode')&&expandTextBtn.textContent==='Collapse');
+   await expand.click();
+   const exited=await page.evaluate(()=>!zenModeActive&&!studentWriting.classList.contains('zen-mode')&&expandTextBtn.textContent==='Expand');
+   const zen={entered,exited,writingKept:await editor.inputValue()===writing};
+   check('Expand and Collapse preserve exact writing',zen.entered&&zen.exited&&zen.writingKept);
    const diagnostics=await page.evaluate(()=>{markWftPortfolioDirty('native-diagnostics-check');return window.WFT_SYNC_DIAGNOSTICS();});
    check('Public diagnostics truthfully expose dirty state without token bytes',diagnostics.pendingPortfolioPush===true&&!JSON.stringify(diagnostics).includes('synthetic-token'));
    // Diff controls belong to scored reports. A short practice never has corrections.
@@ -88,7 +93,7 @@ async function runStorageScenario(browser,scenario,cases){
    await page.locator('#diffControls').waitFor({state:'visible'});
    await page.locator('#diffBtnOriginal').click();check('Original diff uses escaped exact text and active button',await page.locator('#correctedStory').textContent().then(t=>t.includes('Original <writing> & exact'))&&await page.locator('#diffBtnOriginal').evaluate(el=>el.classList.contains('active')));
    await page.locator('#diffBtnCorrected').click();check('Corrected diff restores supplied corrected snapshot',await page.locator('#correctedStory').textContent()==='Corrected exact writing.');
-   observed={downloadNames:names,printed,zen,diagnostics,zenDisposition:'CSS hides initial Expand button; main-app initialization/input callbacks check overflow. The tested typed flow stays hidden; retained API state/byte contract is tested separately. No ordinary button-entry UI execution claimed.'};
+   observed={downloadNames:names,printed,zen,diagnostics};
   }
   async function checkReadCallback(){
    observed=await page.evaluate(()=>new Promise(resolve=>readJsonFileFromDrive(WFT_PORTFOLIO_FILENAME,data=>resolve(data))));

@@ -984,6 +984,9 @@ function normalizeWftSessionDate(session, fallbackCreatedAt) {
         } else if (session.date && !isNaN(Date.parse(session.date))) {
             session.createdAt = session.date;
         } else {
+            // Storage needs a stable timestamp even when the source has no time.
+            // This value is not evidence of when the student wrote the piece.
+            session.createdAtInferred = true;
             session.createdAt = fallbackCreatedAt || new Date().toISOString();
         }
     }
@@ -6739,7 +6742,7 @@ function normalizePortfolioData(portfolio) {
                 occurrences.set(signature, occurrence);
                 safe.id = 'legacy_' + signature + '_' + occurrence;
             }
-            safe.date = safe.date || (safe.createdAt ? new Date(safe.createdAt).toLocaleDateString('en-GB') : 'Unknown date');
+            safe.date = safe.date || (safe.createdAt && !safe.createdAtInferred ? new Date(safe.createdAt).toLocaleDateString('en-GB') : 'Unknown date');
             safe.title = safe.title || 'Untitled';
             safe.categoryScores = safe.categoryScores || {};
             delete safe.ocrText;
@@ -7287,7 +7290,7 @@ function removeStudentSession(studentName, sessionId) {
 }
 
 function practiceEntryLabel(session) {
-    var time = Date.parse(session.createdAt);
+    var time = portfolioClockTime(session);
     var excerpt = Array.from(String(session.originalText || '').trim().replace(/\s+/g, ' '));
     return (isNaN(time) ? '' : new Date(time).toLocaleTimeString() + ' · ') +
         excerpt.slice(0, 72).join('') + (excerpt.length > 72 ? '…' : '');
@@ -7948,8 +7951,8 @@ function showWftChartUnavailableMessage(canvasId) {
     });
 }
 
-function renderWftPortfolioScoreStatHtml(label, score, trendHtml) {
-    return '<div class="portfolio-stat-card"><div class="stat-label">' + label + '</div><div class="stat-value">' + (score != null ? score + '%' : 'Not scored') + '</div>' + trendHtml + '</div>';
+function renderWftPortfolioScoreStatHtml(label, score, trendHtml, unknown) {
+    return '<div class="portfolio-stat-card"><div class="stat-label">' + label + '</div><div class="stat-value">' + (unknown ? 'Unknown' : formatStudentPortfolioScore(score)) + '</div>' + trendHtml + '</div>';
 }
 
 function formatWftTrend(trend) {
@@ -7960,26 +7963,16 @@ function formatWftTrend(trend) {
     return (trend > 0 ? 'Up ' : 'Down ') + amount + ' from previous writing';
 }
 
-function renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys) {
-    function calculateTrend() {
-        var prevOverall = getNumericAssessmentScore(prevSession && prevSession.overall);
-        return latestOverall != null && prevOverall != null ? latestOverall - prevOverall : null;
-    }
-
+function renderWftPortfolioStatsHtml(history, portfolioCategoryKeys) {
     function renderTrendHtml() {
-        if (ambiguousSessionOrder(latestSession, prevSession)) return '<div class="stat-trend">Writing order uncertain</div>';
+        if (history.latestUnknown || history.previousUnknown) return '<div class="stat-trend">Writing order uncertain</div>';
+        var trend = history.trend;
         if (trend == null) return '';
         var direction = trend > 0 ? 'up' : trend < 0 ? 'down' : 'flat';
         return '<div class="stat-trend trend-' + direction + '">' + formatWftTrend(trend) + '</div>';
     }
 
-    var latestSession = sessions[sessions.length - 1];
-    var prevSession = sessions.length >= 2 ? sessions[sessions.length - 2] : null;
-    var overalls = sessions.map(function(session) { return getNumericAssessmentScore(session.overall); }).filter(function(value) { return value != null; });
-    var avgOverall = overalls.length ? Math.round(overalls.reduce(function(a, b) { return a + b; }, 0) / overalls.length) : null;
-    var latestOverall = getNumericAssessmentScore(latestSession.overall);
-    var trend = calculateTrend();
-    var bestOverall = overalls.length ? Math.max.apply(null, overalls) : null;
+    var sessions = history.sessions;
     var categoryAverages = getCategoryAverageMap(sessions);
     var weakestCategory = null;
     var strongestCategory = null;
@@ -7990,9 +7983,9 @@ function renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys) {
     });
     var trendHtml = renderTrendHtml();
     return '<div class="portfolio-stats-grid">'
-        + renderWftPortfolioScoreStatHtml('Latest Score', latestOverall, trendHtml)
-        + renderWftPortfolioScoreStatHtml('Average Score', avgOverall, '')
-        + renderWftPortfolioScoreStatHtml('Best Score', bestOverall, '')
+        + renderWftPortfolioScoreStatHtml('Latest Score', history.latest, trendHtml, history.latestUnknown)
+        + renderWftPortfolioScoreStatHtml('Average Score', history.average, '')
+        + renderWftPortfolioScoreStatHtml('Best Score', history.best, '')
         + '<div class="portfolio-stat-card"><div class="stat-label">Submissions</div><div class="stat-value">' + sessions.length + '</div></div>'
         + '<div class="portfolio-stat-card"><div class="stat-label">Strongest Area</div><div class="stat-value" style="font-size:0.85rem;">' + escapeHtml(strongestCategory || '-') + '</div></div>'
         + '<div class="portfolio-stat-card"><div class="stat-label">Focus Area</div><div class="stat-value" style="font-size:0.85rem;">' + escapeHtml(weakestCategory || '-') + '</div></div>'
@@ -8008,7 +8001,7 @@ function renderWftPortfolioSessionHeaderHtml(sess, scoreColor) {
 }
 
 function renderWftPortfolioSessionMetaHtml(sess) {
-    return '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (sess.createdAt ? ' - ' + escapeHtml(new Date(sess.createdAt).toLocaleTimeString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
+    return '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (Number.isFinite(portfolioClockTime(sess)) ? ' - ' + escapeHtml(new Date(portfolioClockTime(sess)).toLocaleTimeString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
 }
 
 function renderWftPortfolioTeacherNotesHtml(feedback) {
@@ -8124,15 +8117,18 @@ function getWftPortfolioComparisonContext(sessions) {
     return 'Saved assessment context: ' + latestContext + '. Task difficulty may differ.';
 }
 
-function getWftPortfolioChartSummary(labels, overallData, sessions) {
+function getWftPortfolioChartSummary(labels, history) {
+    var overallData = history.overalls;
     var lastIndex = overallData.length - 1;
     var latest = overallData[lastIndex];
     var previous = lastIndex > 0 ? overallData[lastIndex - 1] : null;
     var summary;
-    if (ambiguousSessionOrder(sessions[lastIndex], sessions[lastIndex - 1])) {
+    if (history.latestUnknown) {
         summary = 'Writing order uncertain. The saved dates do not establish which piece came last.';
     } else if (latest == null) {
         summary = 'The latest overall score is not scored.';
+    } else if (history.previousUnknown) {
+        summary = 'Latest overall score: ' + latest + '% on ' + labels[lastIndex] + '. The previous piece is uncertain.';
     } else if (lastIndex === 0) {
         summary = 'Overall score: ' + latest + '% on ' + labels[lastIndex] + '. Save another session to compare progress.';
     } else if (previous == null) {
@@ -8142,8 +8138,9 @@ function getWftPortfolioChartSummary(labels, overallData, sessions) {
     } else {
         summary = 'Overall score ' + (latest > previous ? 'increased' : 'decreased') + ' from ' + previous + '% on ' + labels[lastIndex - 1] + ' to ' + latest + '% on ' + labels[lastIndex] + '.';
     }
-    var context = getWftPortfolioComparisonContext(sessions);
-    return summary + (context ? ' ' + context : '') + ' Saved sessions are listed oldest to newest. Category scores are out of 10; missing scores are marked Not scored.';
+    var context = history.trend != null ? getWftPortfolioComparisonContext(history.sessions) : '';
+    var order = history.uncertain ? ' The saved dates and times do not establish the order of all pieces.' : ' Saved sessions are listed oldest to newest.';
+    return summary + (context ? ' ' + context : '') + order + ' Category scores are out of 10. Missing scores are marked Not scored.';
 }
 
 function renderWftPortfolioScoreHistoryHtml(name, sessions, overallData, catDatasets) {
@@ -8177,7 +8174,7 @@ function renderWftPortfolioChartLegendHtml(catDatasets) {
     return html + '</fieldset>';
 }
 
-function setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDatasets) {
+function setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDatasets, uncertain) {
     var ctxOverall = document.getElementById(chartId);
     var ctxCat = document.getElementById(catChartId);
     if (!ctxOverall || !ctxCat || ctxOverall._wftChartSetupStarted) return;
@@ -8218,6 +8215,7 @@ function setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDa
                 },
                 options: {
                     responsive: true,
+                    showLine: uncertain ? false : undefined,
                     scales: { y: { min: overallMin, max: overallMax, ticks: { callback: function(v) { return v + '%'; } } } },
                     plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(c) { return c.parsed.y + '%'; } } } }
                 }
@@ -8229,6 +8227,7 @@ function setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDa
                 data: { labels: labels, datasets: catDatasets },
                 options: {
                     responsive: true,
+                    showLine: uncertain ? false : undefined,
                     scales: { y: { min: catMin, max: catMax, ticks: { callback: function(v) { return v + '/10'; }, stepSize: 1 } } },
                     plugins: { legend: { display: false, position: 'bottom', labels: { boxWidth: 12, font: { size: 11 }, usePointStyle: true } } }
                 }
@@ -8327,14 +8326,15 @@ function renderStudentPortfolio() {
         contentEl.innerHTML = '<div class="portfolio-empty">No sessions recorded yet for ' + escapeHtml(name) + '. Analyze a piece of their writing, then press Save portfolio &amp; sync Drive to save it here.</div>';
         return;
     }
-    var sessions = chronologicalSessions(studentData.sessions);
+    var history = portfolioScoreHistory(studentData.sessions);
+    var sessions = history.sessions;
     var portfolioCategoryKeys = getPortfolioCategoryKeys(sessions);
-    var statsHtml = renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys);
+    var statsHtml = renderWftPortfolioStatsHtml(history, portfolioCategoryKeys);
 
     var labels = sessions.map(function(session, i) {
         return getSessionDate(session) || ('Session ' + (i + 1));
     });
-    var overallData = sessions.map(function(session) { return getNumericAssessmentScore(session.overall); });
+    var overallData = history.overalls;
     var chartId = 'portfolioOverallChart_' + Date.now();
     var catChartId = 'portfolioCatChart_' + Date.now();
     var chartSummaryId = chartId + '_summary';
@@ -8371,19 +8371,20 @@ function renderStudentPortfolio() {
         hydratePortfolioDriveImages(contentEl);
         return;
     }
+    var chartScope = history.uncertain ? 'by Piece' : 'Over Time';
     contentEl.innerHTML = statsHtml
-        + '<p id="' + chartSummaryId + '" class="portfolio-chart-summary">' + escapeHtml(getWftPortfolioChartSummary(labels, overallData, sessions)) + '</p>'
+        + '<p id="' + chartSummaryId + '" class="portfolio-chart-summary">' + escapeHtml(getWftPortfolioChartSummary(labels, history)) + '</p>'
         + '<div class="portfolio-charts-row">'
-        + '<div class="portfolio-chart-wrap"><h4>Overall Score Over Time</h4><canvas id="' + chartId + '" class="portfolio-chart-canvas" role="img" aria-label="Overall score over time for ' + escapeHtml(name) + ' (percent)" aria-describedby="' + chartSummaryId + ' ' + chartTableHintId + '"></canvas></div>'
-        + '<div class="portfolio-chart-wrap"><h4>Category Scores Over Time</h4><canvas id="' + catChartId + '" class="portfolio-chart-canvas" role="img" aria-label="Category scores over time for ' + escapeHtml(name) + ' (out of 10)" aria-describedby="' + chartSummaryId + ' ' + chartTableHintId + '"></canvas>' + renderWftPortfolioChartLegendHtml(catDatasets) + '</div>'
+        + '<div class="portfolio-chart-wrap"><h4>Overall Score ' + chartScope + '</h4><canvas id="' + chartId + '" class="portfolio-chart-canvas" role="img" aria-label="Overall score ' + chartScope.toLowerCase() + ' for ' + escapeHtml(name) + ' (percent)" aria-describedby="' + chartSummaryId + ' ' + chartTableHintId + '"></canvas></div>'
+        + '<div class="portfolio-chart-wrap"><h4>Category Scores ' + chartScope + '</h4><canvas id="' + catChartId + '" class="portfolio-chart-canvas" role="img" aria-label="Category scores ' + chartScope.toLowerCase() + ' for ' + escapeHtml(name) + ' (out of 10)" aria-describedby="' + chartSummaryId + ' ' + chartTableHintId + '"></canvas>' + renderWftPortfolioChartLegendHtml(catDatasets) + '</div>'
         + '</div>'
-        + '<p id="' + chartTableHintId + '" class="portfolio-chart-table-hint">The score history table below contains every chart value without hovering. Category lines also use different dashes and markers.</p>'
+        + '<p id="' + chartTableHintId + '" class="portfolio-chart-table-hint">The score history table below contains every chart value without hovering. ' + (history.uncertain ? 'Points are separate because the order is uncertain.' : 'Category lines also use different dashes and markers.') + '</p>'
         + renderWftPortfolioScoreHistoryHtml(name, sessions, overallData, catDatasets)
         + '<div class="portfolio-sessions-list"><h4>Saved Work</h4>' + sessionCardsHtml + '</div>';
 
     hydratePortfolioDriveImages(contentEl);
 
-    setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDatasets);
+    setupWftPortfolioCharts(chartId, catChartId, labels, overallData, catDatasets, history.uncertain);
 }
 
 function saveCurrentSessionToPortfolio(analysisData) {
@@ -8621,6 +8622,9 @@ function manualSaveToDrive(reviewed) {
         assertPendingOwner(pendingPortfolioSync);
         prepareCurrentAnalysisForPortfolioSync();
         pendingBeforeCommit = getPendingPortfolioSync();
+        if (pendingPortfolioSessionHasUploadableImages(pendingBeforeCommit)) {
+            ensurePendingPortfolioIdentity(pendingBeforeCommit);
+        }
         pendingOwnerSignature = getPendingPortfolioOwnerSignature(pendingBeforeCommit);
     } catch (ePrepareBeforeDrive) {
         wftDebugError('Could not prepare portfolio sync:', ePrepareBeforeDrive);
@@ -9015,10 +9019,37 @@ function assertPendingOwner(pending) {
     if (!pending || !stored || !stored.sessionData || stored.studentName !== pending.studentName
         || stored.ownerGeneration !== pending.ownerGeneration || stored.detached !== pending.detached
         || stored.ownerConfirmedAt !== pending.ownerConfirmedAt
+        || stored.sessionData.originalText !== pending.sessionData.originalText
+        // Saving a dated copy can fill in a missing or invalid legacy date in memory.
+        || (stored.sessionData.createdAt !== pending.sessionData.createdAt &&
+            (!stored.sessionData.id || (stored.sessionData.createdAt && !isNaN(Date.parse(stored.sessionData.createdAt)))))
         || stored.sessionData.id !== pending.sessionData.id || stored.signature !== pending.signature) {
         throw new Error('Pending report changed in another tab. Review that report before saving.');
     }
     return raw;
+}
+
+function ensurePendingPortfolioIdentity(pending) {
+    var session = pending.sessionData;
+    var raw = assertPendingOwner(pending);
+    if (session.id) return;
+    if (hasMissingPendingPortfolioPhotos(pending)) throw new Error(PENDING_CHANGED_NOTICE);
+
+    // Keep the live photos and the quota-stripped copy separate. Publish the
+    // identity in memory only after the same stored report accepts it.
+    var stored = raw && JSON.parse(raw);
+    var expected = pendingPortfolioSyncPersistence === 'photos-in-tab' ? stripPendingPortfolioImageDataUrls(pending) : pending;
+    if (stored && JSON.stringify(stored) !== JSON.stringify(expected)) throw new Error(PENDING_CHANGED_NOTICE);
+    var normalized = Object.assign({}, session);
+    normalizeWftSessionDate(normalized);
+    if (pendingNeedsRecovery(Object.assign({}, pending, { sessionData: normalized }))) throw new Error(PENDING_CHANGED_NOTICE);
+    var identity = { id: normalized.id, createdAt: normalized.createdAt };
+    if (normalized.createdAtInferred) identity.createdAtInferred = true;
+    if (stored) Object.assign(stored.sessionData, identity);
+    var next = stored && JSON.stringify(stored);
+    if (pending !== pendingPortfolioSync || wftLocal.getItem(PENDING_PORTFOLIO_SYNC_KEY) !== raw) throw new Error(PENDING_CHANGED_NOTICE);
+    if (stored) wftLocal.setItem(PENDING_PORTFOLIO_SYNC_KEY, next);
+    Object.assign(session, identity);
 }
 
 function persistPendingPortfolioSync() {
@@ -9220,6 +9251,7 @@ function commitPendingPortfolioSync(expectedPending) {
             updatePendingPortfolioPersistenceNotice(pending);
             return false;
         }
+        ensurePendingPortfolioIdentity(pending);
         previous = { wft_portfolio: wftLocal.getItem('wft_portfolio'), wft_deletions: wftLocal.getItem(WFT_DELETIONS_STORAGE_KEY) };
         if (pending.replaceSource) {
             if (!commitPendingPortfolioReplacement(pending)) return false;

@@ -1308,6 +1308,7 @@ function updateOcrControls() {
 }
 
 function syncSelectedImageState() {
+    trackEditorPhotos();
     if (_cropSession && !isCurrentCropSession(_cropSession)) closeCropModal();
     if (selectedImages.length) {
         selectedImageDataUrl = selectedImages[0].dataUrl || "";
@@ -1642,6 +1643,7 @@ async function handleSelectedImages(files) {
 
     var prepared = [];
     isPreparingImages = true;
+    trackEditorPhotos();
     try {
         setOcrStatus(imageFiles.length === 1 ? "Preparing image..." : "Preparing " + imageFiles.length + " images...", "");
         updateOcrControls();
@@ -1675,6 +1677,7 @@ async function handleSelectedImages(files) {
         setOcrStatus(e.message || "Could not prepare the selected images.", "error");
     } finally {
         isPreparingImages = false;
+        trackEditorPhotos();
         updateOcrControls();
     }
 }

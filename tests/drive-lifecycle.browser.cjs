@@ -111,15 +111,26 @@ async function checkPollingScenario(scenario, context, page, check, requests) {
         check('visible lifecycle performs native sync', requests.length > 0);
     } else {
         if (scenario !== 'poll-lifecycle') check('ineligible environment fails production polling gate before timer', await page.evaluate(() => !shouldPollWftCloudNow()));
-        await page.evaluate(() => { startWftSyncPolling(); startWftSyncPolling(); }); await page.clock.runFor(60000);
+        const startId = await page.evaluate(() => {
+            const baseline = wftSyncState.syncRunId;
+            const sync = syncWftNow;
+            window.pollCalls = [];
+            syncWftNow = (...args) => { window.pollCalls.push(args[0]); return sync(...args); };
+            startWftSyncPolling(); startWftSyncPolling();
+            return baseline;
+        });
+        await page.clock.runFor(60000);
         if (scenario !== 'poll-lifecycle') {
             check('ineligible environment fails production polling gate', await page.evaluate(() => !shouldPollWftCloudNow()));
             check('ineligible timer emits no request', requests.length === 0);
         }
         else {
             await page.waitForFunction(() => wftSyncState.lastPollAt > 0 && !wftSyncState.isSyncing);
-            const runId = await page.evaluate(() => wftSyncState.syncRunId);
-            check('repeated start retains one timer and real poll completes', requests.length > 0 && runId === 1); await page.evaluate(() => stopWftSyncPolling()); const n = requests.length; await page.clock.runFor(60000); check('poll timer stops', await page.evaluate(() => wftSyncState.syncRunId) === runId);
+            const { runId, calls } = await page.evaluate(() => ({ runId: wftSyncState.syncRunId, calls: window.pollCalls }));
+            check('repeated start triggers one real poll', requests.length > 0 && runId === startId + 1 && calls.length === 1 && calls[0] === 'poll');
+            await page.evaluate(() => stopWftSyncPolling()); const n = requests.length;
+            await page.clock.runFor(60000);
+            check('poll timer stops', await page.evaluate(id => wftSyncState.syncRunId === id && window.pollCalls.length === 1, runId));
             await context.setOffline(true); await page.evaluate(() => window.dispatchEvent(new Event('offline'))); check('offline visible in UI', await page.evaluate(() => document.body.textContent.includes('Offline - will sync later')));
             await context.setOffline(false); await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.evaluate(async () => { if (wftSyncState.currentSyncPromise) await wftSyncState.currentSyncPromise; }); check('online handler performs real sync', requests.length > n);
         }

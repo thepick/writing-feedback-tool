@@ -371,7 +371,7 @@ function pass(name) {
         }
         await scored.close();
         for (const score of ['', 'N/A', null]) {
-            const html=await p.evaluate(score=>buildStudentPortfolioHeaderHtml('Student',[{overall:score},{overall:64}],'Year'),score);
+            const html=await p.evaluate(score=>buildStudentPortfolioHeaderHtml('Student',[{date:'2026-12-12',overall:score},{date:'2026-12-11',overall:64}],'Year'),score);
             assert.match(html,/Not scored/);
             assert.doesNotMatch(html,/NaN|percentage points/);
         }

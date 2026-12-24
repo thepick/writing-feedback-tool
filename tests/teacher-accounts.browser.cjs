@@ -988,6 +988,17 @@ function pass(name) {
                 wftLocal.setItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY,JSON.stringify({text:'Previous sign-in story',selectedStudent:n}));
                 selectedImages=[{name:'old.png',dataUrl:uri}];
             },[nora,icon]);
+            const peerDevice=await openDevice('G');
+            p=await peerDevice.context().newPage();
+            await p.goto(url);await ready();await login('G');await connected('G');
+            const photoTab=p;
+            await write(p,'The last lighthouse.');
+            await el('imageUploadInput').setInputFiles({name:'lighthouse.png',mimeType:'image/png',
+                buffer:fs.readFileSync(path.join(root,'apple-touch-icon.png'))});
+            await p.waitForFunction(()=>!isPreparingImages && selectedImages.length===1);
+            const photo=await p.evaluate(()=>selectedImages[0].dataUrl);
+            assert.ok(photo.startsWith('data:image/'));
+            assert.equal(await p.evaluate(()=>buildWftEmergencyBackupObject().currentWritingDraft.photos[0].dataUrl),photo);
             p=teacher;await finishArchive();
             assert.doesNotMatch(JSON.stringify(accounts.G),/silver trail/);
             p=returning;
@@ -1015,6 +1026,42 @@ function pass(name) {
             pass('Remote removal preserves unsynced reports, upload receipts and drafts even after a quota failure and two reloads');
             p=teacher;await admin();await add(nora);await sync();
             await analyze(nora,'The new class drew an oak.');await save();await sync();
+            p=peerDevice;
+            assert.equal(await sync(),false);
+            assert.match(await el('driveSyncTextHeader').textContent(),/tab with the student’s photos/);
+            assert.equal(await photoTab.evaluate(()=>selectedImages[0].dataUrl),photo);
+            p=photoTab;
+            assert.equal(await sync(),true);
+            await p.reload();await connected('G');
+            assert.equal(await p.evaluate(()=>selectedImages.length),0);
+            await p.locator('#recoveredList summary').first().click();
+            assert.match(await el('recoveredList').innerText(),/last lighthouse/);
+            const [copy]=await Promise.all([p.waitForEvent('download'),p.getByText('Download full records (JSON)').click()]);
+            const batch=JSON.parse(fs.readFileSync(await copy.path(),'utf8'));
+            assert.equal(batch.work.find(row=>row.name===nora).photos[0].dataUrl,photo);
+            assert.ok(!JSON.stringify(accounts.G).includes('lighthouse'));
+            pass('A peer waits for the photo tab to recover the original bytes before a remote name is reused');
+            await p.evaluate(()=>wftLocal.setItem(WFT_RECOVERED_PREFIX+'damaged','{unreadable'));
+            await p.reload();await connected('G');
+            await p.locator('#recoveredList summary').first().click();
+            assert.match(await el('recoveredList').innerText(),/last lighthouse/);
+            await el('recoveredWork').evaluate(e=>e.scrollIntoView({block:'start'}));
+            const [raw]=await Promise.all([p.waitForEvent('download'),p.getByText('Download unreadable copy').click()]);
+            assert.equal(fs.readFileSync(await raw.path(),'utf8'),'{unreadable');
+            assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth===innerWidth));
+            await shot('partial-recovery');
+            assert.equal(await p.evaluate(()=>wftLocal.getItem(WFT_RECOVERED_PREFIX+'damaged')),'{unreadable');
+            await p.evaluate(()=>{
+                wftLocal.setItem(WFT_RECOVERED_PREFIX+'damaged',JSON.stringify({savedAt:new Date().toISOString(),
+                    work:[{name:'Unreadable',sessions:[{date:{toString:null}}]}]}));
+                showRecoveredWork();
+            });
+            await p.locator('#recoveredList summary').first().click();
+            assert.match(await el('recoveredList').innerText(),/last lighthouse/);
+            assert.ok(await p.getByText('Download unreadable copy').isVisible());
+            pass('A damaged recovery copy can be downloaded without hiding the valid copy');
+            await p.context().close();
+
             p=oldDevice;await sync();
             assert.ok(await p.evaluate(uri=>!wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY) &&
                 JSON.stringify(buildWftEmergencyBackupObject()).includes(uri) && !selectedImages.length,icon));

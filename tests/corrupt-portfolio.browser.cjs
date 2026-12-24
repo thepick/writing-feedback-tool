@@ -167,15 +167,6 @@ async function exerciseCloudCorruption() {
     const delayedUpload = new Promise(resolve => saveFileToDrive(WFT_PORTFOLIO_FILENAME, valid, 'application/json', error => resolve(!!error)));
     await lookupReady; localStorage.setItem('wft_portfolio', '{'); releaseLookup([{ id: 'canonical' }]);
     const uploadLookupFailed = await delayedUpload;
-    // The media callback must report a delayed failure and retain pending sync.
-    localStorage.setItem('wft_portfolio', JSON.stringify({ Alice: { sessions: [{ ...entry('photo'), images: [{ dataUrl: 'data:image/jpeg;base64,AAAA', name: 'synthetic.jpg' }] }] } }));
-    let releasePhoto;
-    uploadBlobToDrive = (name, blob, type, callback) => { releasePhoto = callback; };
-    WFT_IMAGE_COMPRESSION_V1 = false;
-    const mediaRun = new Promise(resolve => syncPendingPortfolioMedia(error => resolve(!!error)));
-    localStorage.setItem('wft_portfolio', '{'); releasePhoto({ id: 'synthetic-photo' });
-    const delayedMediaFailed = await mediaRun;
-    const delayedMediaBytesKept = localStorage.getItem('wft_portfolio') === '{';
     // Unreadable per-student cloud data must not be treated as a missing file and overwritten.
     WFT_SPLIT_STUDENT_FILES_V1 = true;
     ensureDriveFolderPromise = () => Promise.resolve('synthetic-folder');
@@ -192,7 +183,40 @@ async function exerciseCloudCorruption() {
     const splitWritesAfterFailures = splitWrites;
     wftDriveFetch = () => Promise.resolve({ text: () => Promise.resolve('{"format":"student-portfolio-v1","studentId":"synthetic-student","sessions":[]}') });
     const splitEmpty = await new Promise(resolve => loadStudentFileFromDrive('synthetic-student', (error, data) => resolve(!error && Array.isArray(data.sessions) && !data.sessions.length)));
-    return { readSnapshotFailed, readSaveFailed, readDisplay, readBytesKept, empty, cloudFailures, duplicateFailed, duplicateBytesKept, delayed, legacyDelayedKept, legacyInvalidKept, uploads, actualUploads, uploadLookupFailed, delayedMediaFailed, delayedMediaBytesKept, splitFailures, splitWritesAfterFailures, splitEmpty };
+    return { readSnapshotFailed, readSaveFailed, readDisplay, readBytesKept, empty, cloudFailures, duplicateFailed, duplicateBytesKept, delayed, legacyDelayedKept, legacyInvalidKept, uploads, actualUploads, uploadLookupFailed, splitFailures, splitWritesAfterFailures, splitEmpty };
+}
+
+async function exerciseMediaCorruption(disconnected) {
+    stopWftSyncPolling(); scheduleWftCloudSync = () => {};
+    WFT_IMAGE_COMPRESSION_V1 = false;
+    const photo = { id: 'photo', originalText: 'Keep photo', images: [{ dataUrl: 'data:image/jpeg;base64,AAAA', name: 'synthetic.jpg' }] };
+    const valid = JSON.stringify({ Alice: { sessions: [photo] } });
+    localStorage.setItem('wft_portfolio', valid);
+    const connect = () => {
+        googleUser = { id: 'synthetic-owner' };
+        driveAccessToken = wftSyncState.accessToken = 'synthetic-token';
+        wftSyncState.signedIn = true;
+    };
+    if (!disconnected) connect();
+    markWftPortfolioDirty('photo-save');
+    const receipt = localStorage.getItem('wft_portfolio_upload');
+    if (disconnected) connect();
+    const intent = JSON.parse(receipt);
+    if (intent.disconnected !== disconnected || intent.account !== (disconnected ? '' : googleUser.id)) {
+        throw new Error('Unexpected photo upload owner');
+    }
+    let releasePhoto;
+    uploadBlobToDrive = (name, blob, type, callback) => { releasePhoto = callback; };
+    const mediaRun = new Promise(resolve => syncPendingPortfolioMedia(error => resolve(error?.message || '')));
+    if (disconnected) {
+        if (releasePhoto) throw new Error('Unapproved photo reached Drive upload');
+    } else {
+        if (typeof releasePhoto !== 'function') throw new Error('Photo upload must start before corrupting the portfolio');
+        localStorage.setItem('wft_portfolio', '{');
+        releasePhoto({ id: 'synthetic-photo' });
+    }
+    return { error: await mediaRun, bytesKept: localStorage.getItem('wft_portfolio') === (disconnected ? valid : '{'),
+        pending: wftSyncState.pendingPortfolioPush && localStorage.getItem('wft_portfolio_upload') === receipt };
 }
 
 function assertDeniedReadsAndEmptyPortfolios(extra) {
@@ -207,9 +231,18 @@ function assertRejectedCloudPayloads(extra) {
     assert.equal(extra.legacyDelayedKept, true); assert.equal(extra.legacyInvalidKept, true); assert.equal(extra.uploads, 0);
 }
 
-function assertDelayedUploadAndMedia(extra) {
-    assert.equal(extra.actualUploads, 0); assert.equal(extra.uploadLookupFailed, true);
-    assert.equal(extra.delayedMediaFailed, true); assert.equal(extra.delayedMediaBytesKept, true);
+async function checkMediaCorruption(browser, disconnected) {
+    // Each photo save needs its own upload receipt, independent of earlier recovery cases.
+    const page = await browser.newPage();
+    await page.route('**/*', serveTestFile);
+    await page.goto('http://127.0.0.1:8765', { waitUntil: 'load' });
+    const result = await page.evaluate(exerciseMediaCorruption, disconnected);
+    await page.close();
+    if (disconnected) assert.match(result.error, /made while disconnected/);
+    else assert.ok(result.error, 'Corruption during a photo upload must fail');
+    assert.equal(result.bytesKept, true);
+    assert.equal(result.pending, true);
+    return result;
 }
 
 function assertRejectedStudentFiles(extra) {
@@ -243,7 +276,9 @@ async function runCorruptPortfolioSuite() {
         const extra = await page.evaluate(exerciseCloudCorruption);
         assertDeniedReadsAndEmptyPortfolios(extra);
         assertRejectedCloudPayloads(extra);
-        assertDelayedUploadAndMedia(extra);
+        assert.equal(extra.actualUploads, 0); assert.equal(extra.uploadLookupFailed, true);
+        extra.disconnectedMedia = await checkMediaCorruption(browser, true);
+        extra.delayedMedia = await checkMediaCorruption(browser, false);
         assertRejectedStudentFiles(extra);
         console.log(JSON.stringify({ suite: 'corrupt-portfolio.browser', cases, extra, passed: true }));
     } finally { await browser.close(); }

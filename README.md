@@ -96,6 +96,8 @@ If the tool is hosted somewhere else, the built-in Google Sign-In configuration 
 
 ## GitHub Pages notes
 
+The [release workflow](GITHUB_UPDATE_GUIDE.md#release-checks-and-publication) publishes tested site files from `main` through the `wft-pages` branch. See [Classroom reliability](docs/classroom-reliability.md) for storage ownership, recovery, testing boundaries and safety checks.
+
 This project uses a browser-only OAuth redirect flow, so no backend server is required for Google Sign-In.
 
 If you deploy to a different GitHub Pages URL, make sure the Google OAuth client has been updated to include:
@@ -177,11 +179,13 @@ Because this is a browser-based tool:
 Install the test dependencies once (Playwright and JSZip; the browser suites drive the installed Microsoft Edge), then run:
 
 ```powershell
-npm install
+npm ci --ignore-scripts
 node scripts/check-test-runner.cjs
-node scripts/run-tests.cjs --out ./test-results
+npm test
 node scripts/run-tests.cjs --out ./test-results-focused --suite tests/openrouter-failures.browser.cjs
 ```
+
+Use `npm test` for a local release check. The repository discovers new suites automatically. Keep `scripts/release-suites.json` up to date when adding or renaming suites so that an accidental removal fails the check.
 
 The runner syntax checks the application, tests and scripts, then runs each discovered top-level `tests/*.cjs` suite and the root migration test in a separate process, sequentially. A failed or timed-out suite makes the final exit status nonzero. Logs and `suite-results.json` record the inventory, selection, status and duration; suites with case reports also save their JSON. Focused selections are marked partial. Reports are refreshed each run, and expected missing or empty reports fail. There are no automatic retries. Browser tests intercept external services and use synthetic writing and accounts.
 
@@ -189,4 +193,4 @@ Case-report requirements for repository suites are declared in `scripts/case-rep
 
 Reports must contain a nonempty `cases` or `checks` array with an explicit boolean `pass` or `passed` result for every entry, or a positive integer `count`, `total` or `cases` equal to the numeric `passed` count. Empty objects, malformed result rows, incomplete summaries and explicit failure flags fail validation.
 
-Native coverage is optional evidence tooling: `WFT_COVERAGE_PRELOAD` selects an external reviewed collector, and `WFT_SUPPLEMENTAL_MANIFEST` selects a JSON array of external drivers. String paths require reports. For a driver that intentionally emits none, use an explicit entry such as `{ "file": "scripts/check-test-runner.cjs", "reportRequired": false }`; paths resolve from the invoking working directory. Supplied reports are validated even when optional. Existing manifests with reportless string drivers must use this object form. The runner alone does not certify coverage. Source hashes, the eight loaded scripts, executable-line denominators and excluded frozen reference contexts must be verified separately. VM snippets do not establish native browser coverage; branch coverage and live service behavior remain unmeasured.
+Native coverage is optional evidence tooling: `WFT_COVERAGE_PRELOAD` selects an external reviewed collector, and `WFT_SUPPLEMENTAL_MANIFEST` selects a JSON array of external drivers. String paths require reports. For a driver that intentionally emits none, use an explicit entry such as `{ "file": "scripts/check-test-runner.cjs", "reportRequired": false }`; paths resolve from the invoking working directory. Supplied reports are validated even when optional. Existing manifests with reportless string drivers must use this object form. The runner alone does not certify coverage. Source hashes, the scripts loaded by the current index, executable-line denominators and excluded frozen reference contexts must be verified separately. VM snippets do not establish native browser coverage; branch coverage and live service behavior remain unmeasured.
