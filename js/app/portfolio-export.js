@@ -92,6 +92,24 @@ function sessionCalendarDate(session) {
     return date;
 }
 
+function sessionOrderTime(session) {
+    var created = Date.parse(session && session.createdAt);
+    if (Number.isFinite(created)) return created;
+    var day = sessionCalendarDate(session);
+    return day instanceof Date ? day.getTime() : null;
+}
+
+function chronologicalSessions(sessions) {
+    return sessions.slice().sort(function(a, b) {
+        return (sessionOrderTime(a) ?? -Infinity) - (sessionOrderTime(b) ?? -Infinity);
+    });
+}
+
+function ambiguousSessionOrder(first, second) {
+    return !!second && (sessionOrderTime(first) === null || sessionOrderTime(second) === null ||
+        sessionOrderTime(first) === sessionOrderTime(second));
+}
+
 function getSessionDate(session) {
     var date = sessionCalendarDate(session);
     return date instanceof Date ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : date;
@@ -185,11 +203,7 @@ function buildStudentSummaryHtml(studentName, studentData, schoolYear) {
 }
 
 function buildStudentPortfolioHtml(studentName, studentData, schoolYear) {
-    var sessions = getStudentSessions(studentData).slice().sort(function(a, b) {
-        var aTime = a && a.createdAt ? Date.parse(a.createdAt) : 0;
-        var bTime = b && b.createdAt ? Date.parse(b.createdAt) : 0;
-        return bTime - aTime;
-    });
+    var sessions = chronologicalSessions(getStudentSessions(studentData)).reverse();
     if (!sessions.length) {
         return buildExportHtmlDocument(studentName + " - Portfolio", '<div class="empty">No writing sessions recorded yet.</div>');
     }
@@ -228,7 +242,8 @@ function buildStudentPortfolioHeaderHtml(studentName, sessions, schoolYear) {
         if (weakestCategory == null || categoryAverages[key] < categoryAverages[weakestCategory]) weakestCategory = key;
     });
 
-    var trendText = formatWftTrend(trend);
+    var trendText = ambiguousSessionOrder(latestSession, prevSession)
+        ? 'Writing order uncertain' : formatWftTrend(trend);
 
     var html = '';
     html += '<div class="portfolio-page">';
@@ -325,14 +340,17 @@ function buildStudentPortfolioSessionHtml(sess) {
 function buildStudentPortfolioPhotosHtml(sess) {
     var html = '';
     // Image strip
-    if (sess.images && sess.images.length) {
+    var images = sess.images && sess.images.length ? sess.images : sess.photos;
+    if (Array.isArray(images) && images.length) {
         html += '<div class="photo-strip">';
-        for (var imi = 0; imi < sess.images.length; imi++) {
-            var img = sess.images[imi];
+        for (var imi = 0; imi < images.length; imi++) {
+            var img = images[imi] || {};
             if (isSafeWftImageDataUrl(img.dataUrl)) {
                 html += '<div class="photo-thumb"><img src="' + escapeHtmlAttr(img.dataUrl) + '" alt="' + escapeHtmlAttr(img.name || 'Image') + '" class="export-image"><div class="thumb-caption">' + escapeHtml(img.name || 'Image') + '</div></div>';
             } else {
-                html += '<div class="photo-thumb"><div class="photo-placeholder">&#128247; Image not available in export</div><div class="thumb-caption">' + escapeHtml(img.name || 'Image') + '</div></div>';
+                var location = img.driveFileId || img.originalDataUrl || img.dataUrl
+                    ? 'See the Photos folder in this ZIP.' : 'Image not available in export';
+                html += '<div class="photo-thumb"><div class="photo-placeholder">' + location + '</div><div class="thumb-caption">' + escapeHtml(img.name || 'Image') + '</div></div>';
             }
         }
         html += '</div>';
@@ -398,7 +416,7 @@ function buildStudentPortfolioDocument(studentName, html) {
         + '.photo-strip{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;}'
         + '.photo-thumb{border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background:white;max-width:200px;}'
         + '.photo-thumb .export-image{width:100%;height:auto;display:block;}'
-        + '.photo-placeholder{width:200px;height:100px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#94a3b8;font-size:12px;text-align:center;padding:12px;}'
+        + '.photo-placeholder{width:200px;height:100px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#475569;font-size:14px;text-align:center;padding:12px;}'
         + '.thumb-caption{font-size:11px;color:#64748b;padding:6px 8px;text-align:center;background:#f8fafc;}'
 
         // Print styles
@@ -847,7 +865,7 @@ async function createSingleStudentArchiveZip(studentName, options) {
                 compression: "DEFLATE",
                 compressionOptions: { level: 6 }
             }); }).then(function(blob) {
-                fileName = safeStudentName + " - Writing Portfolio.zip";
+                fileName = safeStudentName + ' - Writing Portfolio' + (options && options.includeImages ? ' (photos requested)' : ' (no photos)') + '.zip';
                 resolve({ blob: blob, fileName: fileName, portfolioFileName: portfolioFileName });
             }).catch(function(e) {
                 reject(e);
@@ -1175,7 +1193,12 @@ async function archiveCurrentSchoolYear() {
 function exportSelectedStudentPortfolio() {
     var select = document.getElementById("portfolioStudentSelect");
     var studentName = select && select.value ? select.value : "";
-    var includeImages = document.getElementById("studentExportImages").checked;
+    if (exportSelectedStudentPortfolio.busy) return;
+    var checkbox = document.getElementById('studentExportImages');
+    var includeImages = checkbox.checked;
+    var status = document.getElementById('studentExportStatus');
+    var button = document.getElementById('exportSelectedStudentBtn');
+    var scope = includeImages ? 'with available photos' : 'without photos';
 
     if (!studentName) {
         alert("Please select a student above first, then click Export This Student.");
@@ -1192,6 +1215,7 @@ function exportSelectedStudentPortfolio() {
         return sameStoredStudent(studentName, view.raw, current);
     }
     function stopStaleExport() {
+        status.textContent = 'Portfolio changed. No file was downloaded.';
         alert('This portfolio changed. No file was downloaded. Select the student again and review the writing before exporting.');
         select.value = '';
         refreshPortfolioDropdown();
@@ -1199,6 +1223,11 @@ function exportSelectedStudentPortfolio() {
     }
     try { if (!stillCurrent()) return stopStaleExport(); }
     catch (e) { return stopStaleExport(); }
+    exportSelectedStudentPortfolio.busy = true;
+    checkbox.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    updateExportSelectedStudentButton();
+    status.textContent = 'Preparing ' + studentName + '’s ZIP ' + scope + '…';
     return createSingleStudentArchiveZip(studentName, { includeImages: includeImages, verify: stillCurrent })
         .then(function(result) {
             if (!result.blob || result.blob.size < 500) {
@@ -1206,12 +1235,20 @@ function exportSelectedStudentPortfolio() {
             }
             if (!stillCurrent()) return stopStaleExport();
             downloadBlob(result.blob, result.fileName);
+            status.textContent = 'Download started for ' + result.fileName + '. Check the ZIP before sharing.';
             setWftArchiveStatus("Student export complete: " + studentName + ". Open the downloaded zip, then open " + (result.portfolioFileName || (studentName + " - Portfolio.html")) + ".");
         })
         .catch(function(e) {
             wftDebugError("[WFT Archive] Student export failed:", e);
+            status.textContent = 'Export failed. Check your connection and try again.';
             setWftArchiveStatus("Student export failed.");
             alert("The student export could not be completed. " + (e && e.message ? e.message : e));
+        })
+        .finally(function() {
+            exportSelectedStudentPortfolio.busy = false;
+            checkbox.disabled = false;
+            button.removeAttribute('aria-busy');
+            updateExportSelectedStudentButton();
         });
 }
 

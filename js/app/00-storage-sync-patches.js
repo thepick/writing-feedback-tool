@@ -5614,7 +5614,9 @@ function syncWftDeletionsIfNeeded(reason) {
                 mergedHash = getDeletionsFingerprint(merged);
 
                 if (mergedHash !== localHash) {
-                    saveDeletionsLocalOnly(merged, "cloud-merge");
+                    if (Object.keys(merged.deletedStudents).length || Object.keys(merged.restoredStudents).length) {
+                        await acceptRemoteRosterHistory(localDeletions, merged);
+                    } else saveDeletionsLocalOnly(merged, 'cloud-merge');
                 }
 
                 if ((hadPending || files.length > 1) && mergedHash !== cloudHash) {
@@ -6242,7 +6244,9 @@ function syncWftNow(reason, options) {
                 wftSyncState.portfolioConflict = '';
                 if (!manualSyncInProgress) updateSyncPortfolioButtonState();
                 if (getPendingPortfolioSync()) setDriveSyncStatus("syncing", "New writing is ready to sync to portfolio");
-                else setDriveSyncStatus("synced", "Synced");
+                else if (document.getElementById('recoveredWork')?.hidden === false) {
+                    setDriveSyncStatus('', 'Review recovered work on this device');
+                } else setDriveSyncStatus("synced", "Synced");
                 checkDuplicateSyncFilesStatus();
             }
 
@@ -6721,9 +6725,20 @@ function normalizePortfolioData(portfolio) {
             normalized[studentName] = { sessions: [] };
             return;
         }
-        normalized[studentName] = { sessions: studentData.sessions.map(function(session, index) {
+        var occurrences = new Map();
+        normalized[studentName] = { sessions: studentData.sessions.map(function(session) {
             var safe = session && typeof session === 'object' ? cloneWftJson(session) : {};
-            safe.id = safe.id || ('sess_' + studentName.replace(/\s+/g, '_') + '_' + index + '_' + Date.now());
+            // A legacy entry must get the same identity on every device. Keep
+            // separate attempts even when their original records are identical.
+            if (!safe.id) {
+                var original = stableStringify([studentName, safe]);
+                var second = 0;
+                for (var pos = original.length - 1; pos >= 0; pos--) second = Math.imul(second, 37) + original.charCodeAt(pos) | 0;
+                var signature = getWftHash(original) + '_' + second;
+                var occurrence = (occurrences.get(signature) || 0) + 1;
+                occurrences.set(signature, occurrence);
+                safe.id = 'legacy_' + signature + '_' + occurrence;
+            }
             safe.date = safe.date || (safe.createdAt ? new Date(safe.createdAt).toLocaleDateString('en-GB') : 'Unknown date');
             safe.title = safe.title || 'Untitled';
             safe.categoryScores = safe.categoryScores || {};
@@ -7622,7 +7637,7 @@ function updateExportSelectedStudentButton() {
     var sel = document.getElementById('portfolioStudentSelect');
     if (!btn || !sel) return;
     var view = renderStudentPortfolio.view;
-    btn.disabled = !(sel.value && view && view.name === sel.value && view.hasSessions);
+    btn.disabled = !!exportSelectedStudentPortfolio.busy || !(sel.value && view && view.name === sel.value && view.hasSessions);
     var hint = document.getElementById('portfolioExportHint');
     if (hint) hint.textContent = !sel.value ? 'Select a student with saved writing to export.'
         : !view || view.name !== sel.value ? 'Reopen the portfolio to verify the saved writing.'
@@ -7952,6 +7967,7 @@ function renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys) {
     }
 
     function renderTrendHtml() {
+        if (ambiguousSessionOrder(latestSession, prevSession)) return '<div class="stat-trend">Writing order uncertain</div>';
         if (trend == null) return '';
         var direction = trend > 0 ? 'up' : trend < 0 ? 'down' : 'flat';
         return '<div class="stat-trend trend-' + direction + '">' + formatWftTrend(trend) + '</div>';
@@ -8113,7 +8129,9 @@ function getWftPortfolioChartSummary(labels, overallData, sessions) {
     var latest = overallData[lastIndex];
     var previous = lastIndex > 0 ? overallData[lastIndex - 1] : null;
     var summary;
-    if (latest == null) {
+    if (ambiguousSessionOrder(sessions[lastIndex], sessions[lastIndex - 1])) {
+        summary = 'Writing order uncertain. The saved dates do not establish which piece came last.';
+    } else if (latest == null) {
         summary = 'The latest overall score is not scored.';
     } else if (lastIndex === 0) {
         summary = 'Overall score: ' + latest + '% on ' + labels[lastIndex] + '. Save another session to compare progress.';
@@ -8257,6 +8275,7 @@ function renderStudentPortfolio() {
     var name = sel.value;
     if (!renderStudentPortfolio.view || renderStudentPortfolio.view.name !== name) {
         document.getElementById('studentExportImages').checked = false;
+        if (!exportSelectedStudentPortfolio.busy) document.getElementById('studentExportStatus').textContent = '';
     }
     var snapshot = null;
     if (name) {
@@ -8308,11 +8327,7 @@ function renderStudentPortfolio() {
         contentEl.innerHTML = '<div class="portfolio-empty">No sessions recorded yet for ' + escapeHtml(name) + '. Analyze a piece of their writing, then press Save portfolio &amp; sync Drive to save it here.</div>';
         return;
     }
-    var sessions = studentData.sessions.slice().sort(function(a, b) {
-        var aTime = a.createdAt ? Date.parse(a.createdAt) : 0;
-        var bTime = b.createdAt ? Date.parse(b.createdAt) : 0;
-        return aTime - bTime;
-    });
+    var sessions = chronologicalSessions(studentData.sessions);
     var portfolioCategoryKeys = getPortfolioCategoryKeys(sessions);
     var statsHtml = renderWftPortfolioStatsHtml(sessions, portfolioCategoryKeys);
 
@@ -8348,6 +8363,14 @@ function renderStudentPortfolio() {
         sessionCardsHtml += renderWftPortfolioSessionCardHtml(name, sessions[si], si);
     }
 
+    if (sessions.every(isPracticeNotebook)) {
+        contentEl.innerHTML = '<div class="portfolio-sessions-list"><h4>Practice writing (' + sessions.length + ')</h4>'
+            + sessionCardsHtml + '</div><details class="practice-history"><summary>Score history</summary>'
+            + '<p>Practice writing is not scored.</p>'
+            + renderWftPortfolioScoreHistoryHtml(name, sessions, overallData, catDatasets) + '</details>';
+        hydratePortfolioDriveImages(contentEl);
+        return;
+    }
     contentEl.innerHTML = statsHtml
         + '<p id="' + chartSummaryId + '" class="portfolio-chart-summary">' + escapeHtml(getWftPortfolioChartSummary(labels, overallData, sessions)) + '</p>'
         + '<div class="portfolio-charts-row">'

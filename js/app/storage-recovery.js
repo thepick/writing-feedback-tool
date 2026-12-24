@@ -61,6 +61,7 @@ if (wftSignInOnly) wftStoragePrefix = 'wft:locked:';
 
 function setWftWorkspaceLocked(locked) {
     wftWorkspaceLocked = locked;
+    if (typeof showRecoveredWork === 'function') showRecoveredWork();
     document.body.classList.toggle('workspace-locked', locked);
     var gate = document.getElementById('workspaceGate');
     if (!gate) return;
@@ -305,6 +306,16 @@ function getWftStudentChangeRecoveryError() {
 }
 
 function restoreWftStudentChangeStorage(previous) {
+    // A retry is safe only while storage still contains the interrupted write.
+    // Never serialize the guard into an emergency backup.
+    var observed = previous._afterFailure;
+    if (observed) {
+        try {
+            if (Object.keys(previous).some(function(key) {
+                return !observed.has(key) || observed.get(key) !== wftLocal.getItem(key);
+            })) return false;
+        } catch (error) { return false; }
+    }
     var restored = true;
     Object.keys(previous).reverse().forEach(function(key) {
         try {
@@ -316,6 +327,13 @@ function restoreWftStudentChangeStorage(previous) {
             wftDebugError('Student change could not restore ' + key + ':', e);
         }
     });
+    if (!restored) {
+        var snapshot = new Map();
+        Object.keys(previous).forEach(function(key) {
+            try { snapshot.set(key, wftLocal.getItem(key)); } catch (error) { /* Block unsafe retries. */ }
+        });
+        Object.defineProperty(previous, '_afterFailure', { value: snapshot, configurable: true });
+    }
     return restored;
 }
 
@@ -367,7 +385,7 @@ function buildWftEmergencyBackupObject() {
     if (typeof WFT_WRITING_DRAFT_PREFIX === 'string') {
         try {
             for (var draftKey of wftLocal.keys()) {
-                if (draftKey.indexOf(WFT_WRITING_DRAFT_PREFIX) === 0) keysToBackup.push(draftKey);
+                if (draftKey.startsWith(WFT_WRITING_DRAFT_PREFIX) || (typeof WFT_RECOVERED_PREFIX === 'string' && draftKey.startsWith(WFT_RECOVERED_PREFIX))) keysToBackup.push(draftKey);
             }
             backup.tabWritingDrafts = {};
             for (var tabDraftKey of wftTab.keys()) {

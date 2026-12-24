@@ -144,8 +144,18 @@ function assertSuccessfulRetry(retry, scenario, alertsBeforeRetry) {
             const downloaded = await downloadPromise;
             const exported = JSON.parse(fs.readFileSync(await downloaded.path(), 'utf8'));
             assert.deepEqual(exported.studentChangeRecovery, failed.original);
-            const alertsBeforeRetry = await page.evaluate(() => recoveryAlerts.length);
             await page.evaluate(() => { Storage.prototype.setItem = recoverySetItem; driveAccessToken = ''; wftSyncState.signedIn = false; wftSyncState.accessToken = ''; });
+            if (scenario === 'portfolio-restore') {
+                assert.equal(await page.evaluate(()=>{
+                    const raw = localStorage.wft_portfolio;
+                    const newer = JSON.stringify({Bob:{sessions:[{id:'newer',originalText:'A new report'}]}});
+                    localStorage.wft_portfolio = newer;
+                    const blocked = !restoreWftStudentChangeStorage(wftStudentChangeRecovery) && localStorage.wft_portfolio === newer;
+                    localStorage.wft_portfolio = raw;
+                    return blocked;
+                }),true,'A newer save from another tab must block a rollback retry');
+            }
+            const alertsBeforeRetry = await page.evaluate(() => recoveryAlerts.length);
             await page.evaluate(async scenario => { if (scenario === 'portfolio-restore') await removeStudent('Alice'); else await resetCurrentClassData(); }, scenario);
             const retry = await page.evaluate(() => ({ portfolio: getPortfolioData(), backup: buildWftEmergencyBackupObject(), pending: !!getPendingPortfolioSync(), alerts: recoveryAlerts.length }));
             assertSuccessfulRetry(retry, scenario, alertsBeforeRetry);

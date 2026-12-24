@@ -190,7 +190,7 @@ function addStudent(copyName) {
 
 function rosterRecordChanged(name, versions) {
     try {
-        return !sameStoredStudent(name, versions.raw, wftLocal.getItem('wft_portfolio'));
+        return !sameStoredStudent(name, versions.raw, readWftStudentChangeStorage('wft_portfolio'));
     } catch (e) { return true; }
 }
 
@@ -6900,6 +6900,15 @@ function acceptExtractedWritingText(context, text) {
 async function requestWritingAnalysis() {
     if (isAnalyzing || !requireValidWordTarget()) return;
     async function run(lock) {
+        try {
+            if (wftWritingDraft && wftWritingDraft.owner && wftWritingDraft.generation !== writingOwnerGeneration(wftWritingDraft.owner)) {
+                reportAnalysisIssue('The roster changed. Copy this text and reload before choosing the correct student.');
+                return;
+            }
+        } catch (error) {
+            reportAnalysisIssue('Could not verify the saved draft. Copy your writing and check browser storage before analyzing.');
+            return;
+        }
         if (!lock || manualSyncInProgress) {
             reportAnalysisIssue('Another analysis or save is in progress. Wait for it to finish and try again.');
             return;

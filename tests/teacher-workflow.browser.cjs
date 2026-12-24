@@ -225,7 +225,10 @@ function pass(name) {
         });
         assert.deepEqual(counts,{detectWritingGenreInfo:1,countWords:1,updateAnalyzeBtnState:1});
         pass('11 · one count, genre detection and button update per edit');
-        await page.evaluate(s=>localStorage.setItem('wft_portfolio', JSON.stringify({'Lina Silver':{sessions:[s]}})),session);
+        // A practice-only portfolio omits charts. Exercise chart fallback on mixed work.
+        await page.evaluate(s=>localStorage.setItem('wft_portfolio', JSON.stringify({'Lina Silver':{sessions:[
+            s,{id:'scored',title:'Lina’s letter',createdAt:'2026-01-03T12:00:00Z',overall:85,categoryScores:{Grammar:8}}
+        ]}})),session);
         await el('portfolioTabBtn').click(); await el('portfolioStudentSelect').selectOption({label:'Lina Silver'});
         await page.locator('.chart-fallback').waitFor();
         assert.equal(await page.locator('.portfolio-chart-legend').count(),0);

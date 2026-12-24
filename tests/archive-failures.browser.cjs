@@ -39,7 +39,9 @@ async function runArchiveScenario({ kind, mode }) {
     populateStudentDropdown(); refreshPortfolioDropdown(); document.getElementById('portfolioStudentSelect').value = 'Synthetic';
     renderStudentPortfolio();
     if (!wftSaveWritingDraft(true)) throw Error('Synthetic draft setup could not save');
-    if (navigator.locks) await navigator.locks.request(wftWritingDraftKey('Synthetic'), function() {});
+    // The unlinked writer acquires the shared workspace lock before the draft lock.
+    if (navigator.locks) await navigator.locks.request(WFT_PRIMARY_OWNER, function() {});
+    if (wftReadDraft('Synthetic').record?.current.text !== 'Protected current writing.') throw Error('Draft setup not published');
     document.getElementById('archiveIncludeImages').checked = false;
     driveAccessToken = wftSyncState.accessToken = 'synthetic-token'; wftSyncState.signedIn = true; wftSyncState.tokenExpiresAt = Date.now() + 600000;
     driveFolderId = wftSyncState.folderId = 'synthetic-root'; clearWftSyncBlockState();

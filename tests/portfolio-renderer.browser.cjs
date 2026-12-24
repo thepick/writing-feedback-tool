@@ -203,6 +203,10 @@ async function exercise(page, scenario) {
                 if (typeof expected[field] !== 'string') continue;
                 // Date is shown once in the heading, with only the time in the metadata.
                 expected[field] = expected[field].replace(/(submission - )\d{2}\/\d{2}\/\d{4}, /g, '$1');
+                if (scenario === 'odd-dates') {
+                    expected[field] = expected[field].replace('<div class="stat-trend trend-flat">Same as last</div>',
+                        '<div class="stat-trend">Writing order uncertain</div>');
+                }
                 let statIndex = 0;
                 if (expected[field] === '<div class="portfolio-empty">Select a student above to view their progress charts and session history.</div>') expected[field] = '<div class="portfolio-empty">Select a student above to view saved writing and progress.</div>';
                 expected[field] = expected[field].replace('then press Sync to Portfolio to save it here.', 'then press Save portfolio &amp; sync Drive to save it here.');

@@ -192,7 +192,10 @@ function wftConfirm(message, options) {
         });
         document.addEventListener('keydown', onKeyDown);
 
-        wftOpenDialog(dialog, cancelBtn, function() { close(false); });
+        // Keep the warning in view when the action row is below the fold.
+        var longMessage = cancelBtn.getBoundingClientRect().bottom > dialog.getBoundingClientRect().bottom;
+        if (longMessage) title.tabIndex = -1;
+        wftOpenDialog(dialog, longMessage ? title : cancelBtn, function() { close(false); });
     });
 }
 

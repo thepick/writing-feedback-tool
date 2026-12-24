@@ -314,6 +314,7 @@ function initializeWritingDrafts() {
         }
     } catch (e) { }
     wftLoadWritingDraft(selectedStudent, false);
+    showRecoveredWork();
     document.getElementById('studentWriting').addEventListener('input', function() { wftSaveWritingDraft(); });
     document.getElementById('writingGenreSelect').addEventListener('change', function() { wftSaveWritingDraft(); });
     window.addEventListener('pagehide', function() { wftSaveWritingDraft(); });
@@ -339,6 +340,7 @@ var wftSourcePresence = null;
 if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('storage', function(event) {
         if (wftWorkspaceLocked) return;
+        if (event.key && event.key.startsWith(wftStoragePrefix + WFT_RECOVERED_PREFIX)) showRecoveredWork();
         if (event.key === wftStoragePrefix + PENDING_PORTFOLIO_SYNC_KEY ||
             event.key === wftStoragePrefix + 'wft_portfolio_upload') {
             reconcilePeerSave();
@@ -425,6 +427,172 @@ function stageRosterReport(change, writes, removed) {
         } : {};
         stagePendingOwnerChange(change, writes, pending, patch);
     }
+}
+
+// A returning device can have work that the device removing the roster never saw.
+// Copy that work locally before accepting a new owner for the same display name.
+var WFT_RECOVERED_PREFIX = 'wft_removed_work_v1:';
+
+async function acceptRemoteRosterHistory(previous, incoming) {
+    var changed = new Set();
+    for (var collection of ['deletedStudents', 'restoredStudents']) {
+        for (var key of Object.keys(incoming[collection])) {
+            var deleted = isStudentDeletedByTombstone(incoming[collection][key].studentName, incoming, true);
+            if (deleted !== (collection === 'deletedStudents')) continue;
+            var field = deleted ? 'deletedAt' : 'restoredAt';
+            var prior = previous[collection][key];
+            if (!prior || prior[field] !== incoming[collection][key][field]) changed.add(key);
+        }
+    }
+    if (!changed.size) return saveDeletionsLocalOnly(incoming, 'cloud-merge');
+    var history = wftLocal.getItem(WFT_DELETIONS_STORAGE_KEY);
+    var owners = new Set(classDraftOwners().concat(Object.keys(getLocalPortfolioSnapshot())));
+    var redirectRaw = wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY);
+    var redirect = redirectRaw && JSON.parse(redirectRaw);
+    if (redirect && redirect.selectedStudent) owners.add(redirect.selectedStudent);
+    for (var tabKey of wftTab.keys()) {
+        if (tabKey.startsWith(WFT_WRITING_DRAFT_PREFIX)) owners.add(decodeURIComponent(tabKey.slice(WFT_WRITING_DRAFT_PREFIX.length)));
+    }
+    var names = Array.from(owners).filter(function(name) { return changed.has(getDeletedStudentKey(name)); });
+    if (!names.length) return saveDeletionsLocalOnly(incoming, 'cloud-merge');
+    function retry() { throw portfolioSyncProblem('Writing changed during sync. Let draft saves finish and retry.'); }
+    return withClassDraftLocks(names.sort(), function() {
+        if (history !== wftLocal.getItem(WFT_DELETIONS_STORAGE_KEY) || !wftSessionCurrent()) retry();
+        var portfolioRaw = wftLocal.getItem('wft_portfolio');
+        var portfolio = getLocalPortfolioSnapshot();
+        var copies = [], resets = [], removed = false;
+        for (var name of names) {
+            var record = portfolio[name];
+            // A deletion of a specific session means it was already accounted for.
+            // A name-only deletion is not evidence that an offline report was archived.
+            var sessions = record ? record.sessions.filter(function(entry) {
+                var move = (incoming.sessionMoves || {})[JSON.stringify([name, entry.id])];
+                return !incoming.deletedSessions[getDeletedSessionKey(name, entry.id)] && !(move && move.to !== name);
+            }) : [];
+            var draft = wftReadDraft(name).record;
+            var generation = draft ? draft.generation : '';
+            var journal = wftReadDraftJournal(name);
+            if (journal && journal.generation !== generation) journal = null;
+            var current = wftWritingDraft && wftWritingDraft.owner === name && wftWritingDraft.generation === generation
+                ? wftDraftSnapshot() : null;
+            var hasDraft = function(value) {
+                return value && (value.current.text || value.recovery || value.current.source);
+            };
+            var signInDraft = redirect && redirect.selectedStudent === name ? redirect : null;
+            var photos = current ? selectedImages : [];
+            if (current && (isPreparingImages || isAnalyzing)) retry();
+            if (sessions.length || hasDraft(draft) || hasDraft(journal) || current && current.text || signInDraft || photos.length) {
+                copies.push({ name: name, sessions: sessions, draft: draft, journal: journal,
+                    editor: current, signInDraft: signInDraft, photos: photos });
+            }
+            if (sessions.length) {
+                record.sessions = record.sessions.filter(function(entry) { return !sessions.includes(entry); });
+                if (!record.sessions.length) delete portfolio[name];
+                removed = true;
+            }
+            resets.push({ name: name, generation: createWftId('draft-owner') });
+        }
+        if (copies.length) {
+            var id = WFT_RECOVERED_PREFIX + createWftId('work');
+            var data = JSON.stringify({ savedAt: new Date().toISOString(), work: copies,
+                upload: removed ? JSON.parse(wftLocal.getItem('wft_portfolio_upload') || 'null') : null });
+            wftLocal.setItem(id, data);
+            if (wftLocal.getItem(id) !== data) retry();
+            showRecoveredWork();
+        }
+        if (portfolioRaw !== wftLocal.getItem('wft_portfolio')) retry();
+        if (redirectRaw !== wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY)) retry();
+        if (redirect && names.includes(redirect.selectedStudent)) wftLocal.removeItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY);
+        if (removed) savePortfolioLocalOnly(portfolio, 'separate-removed-work');
+        for (var reset of resets) {
+            wftLocal.setItem(wftWritingDraftKey(reset.name), JSON.stringify({
+                version: 1, generation: reset.generation, revision: createWftId('draft'),
+                deleted: true, current: { text: '', genre: '__auto__', source: null }
+            }));
+            if (wftWritingDraft && wftWritingDraft.owner === reset.name) leavePreviousWriter();
+        }
+        saveDeletionsLocalOnly(incoming, 'cloud-merge');
+    }, retry);
+}
+
+function leavePreviousWriter() {
+    selectedStudent = '';
+    document.getElementById('studentSelect').value = '';
+    clearDisplayedAnalysis();
+    wftLoadWritingDraft('', true);
+    populateStudentDropdown();
+    wftDraftStatus('The roster changed on another device. Check recovered work before choosing a student.');
+}
+
+function showRecoveredWork() {
+    var panel = document.getElementById('recoveredWork');
+    if (!panel) return;
+    panel.hidden = true;
+    var list = document.getElementById('recoveredList');
+    list.replaceChildren();
+    if (wftWorkspaceLocked || !wftSessionCurrent()) return;
+    try {
+        for (let key of wftLocal.keys()) {
+            if (!key.startsWith(WFT_RECOVERED_PREFIX)) continue;
+            let raw = wftLocal.getItem(key);
+            let batch = JSON.parse(raw);
+            let details = document.createElement('details');
+            let label = document.createElement('summary');
+            label.textContent = 'Review ' + batch.work.map(function(row) { return row.name; }).join(', ') +
+                ' · ' + new Date(batch.savedAt).toLocaleString();
+            details.append(label);
+            for (let row of batch.work) {
+                var title = document.createElement('strong');
+                title.textContent = row.name;
+                details.append(title);
+                var texts = new Set();
+                for (let session of row.sessions) {
+                    var report = document.createElement('p');
+                    report.textContent = 'Report · ' + getSessionDate(session) + ' · ' + getSessionOriginalText(session);
+                    details.append(report);
+                }
+                if (row.photos?.length) {
+                    var note = document.createElement('p');
+                    note.textContent = row.photos.length === 1 ? 'Download includes one photo.' : 'Download includes ' + row.photos.length + ' photos.';
+                    details.append(note);
+                }
+                for (let source of [row.editor, row.signInDraft, row.draft?.current, row.draft?.recovery, row.journal?.current, row.journal?.recovery]) {
+                    if (source && source.text) texts.add(source.text);
+                }
+                for (let text of texts) {
+                    var draft = document.createElement('p');
+                    draft.textContent = 'Draft · ' + text;
+                    details.append(draft);
+                }
+            }
+            let download = document.createElement('button');
+            download.type = 'button';
+            download.className = 'secondary-btn';
+            download.textContent = 'Download full records (JSON)';
+            download.onclick = function() {
+                if (wftWorkspaceLocked || !wftSessionCurrent() || wftLocal.getItem(key) !== raw) return showRecoveredWork();
+                downloadBlob(new Blob([raw], { type: 'application/json' }), 'Recovered writing ' + batch.savedAt.replace(/:/g, '-') + '.json');
+            };
+            let discard = document.createElement('button');
+            discard.type = 'button';
+            discard.className = 'secondary-btn';
+            discard.textContent = 'Discard this recovery copy';
+            discard.onclick = async function() {
+                if (!await wftConfirm('This removes the recovered reports and drafts listed here from this browser. Download and check your copy first.', {
+                    title: 'Discard recovered work?', confirmText: 'Discard copy', danger: true
+                })) return;
+                if (!wftWorkspaceLocked && wftSessionCurrent() && wftLocal.getItem(key) === raw) wftLocal.removeItem(key);
+                showRecoveredWork();
+                (list.querySelector('summary') || document.getElementById('toolTabBtn')).focus();
+            };
+            details.append(download, discard);
+            list.append(details);
+        }
+        panel.hidden = !list.childElementCount;
+        if (panel.hidden && document.getElementById('driveSyncTextHeader')?.textContent === 'Review recovered work on this device') {
+            setDriveSyncStatus('', 'Recovery review complete');
+        }
+    } catch (error) { wftDebugWarn('Could not list recovered work.', error); }
 }
 
 // Bulk actions also remove unassigned writing and drafts outside the roster.
