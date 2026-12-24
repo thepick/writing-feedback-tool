@@ -3,7 +3,10 @@
 var wftIdentityFailure = null;
 
 function rosterOwnerStamp(name) {
-    return JSON.stringify([wftStudentId(name), writingOwnerGeneration(name)]);
+    try {
+        if (wftIdentityFailure) return null;
+        return JSON.stringify([wftStudentId(name, readWftRequiredStorage('wft_settings')), writingOwnerGeneration(name)]);
+    } catch (e) { return null; }
 }
 
 function studentIdentityConflict(name) {

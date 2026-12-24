@@ -207,6 +207,10 @@ async function removeStudent(name) {
     try {
         draftBefore = wftReadDraft(name).raw;
         ownerBefore = rosterOwnerStamp(name);
+        if (ownerBefore === null) {
+            alert('The student record could not be verified. Download Emergency Backup and check the saved class before deleting.');
+            return;
+        }
         reviewedVersions = renderStudentList.versions;
         if (renderStudentList.owners && (renderStudentList.owners.get(name) !== ownerBefore || rosterRecordChanged(name, reviewedVersions))) {
             alert('This student changed in another tab. Reload and review the roster before continuing.');
@@ -441,6 +445,10 @@ async function renameStudent(oldName) {
     }
 
     var ownerBefore = rosterOwnerStamp(oldName);
+    if (ownerBefore === null) {
+        alert('The student record could not be verified. Download Emergency Backup and check the saved class before renaming.');
+        return;
+    }
     var reviewedVersions = renderStudentList.versions;
     if (renderStudentList.owners && (renderStudentList.owners.get(oldName) !== ownerBefore || rosterRecordChanged(oldName, reviewedVersions))) {
         alert('This student changed in another tab. Reload and review the roster before continuing.');
