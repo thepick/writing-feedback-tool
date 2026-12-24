@@ -72,6 +72,7 @@ function refreshWritingDraftJournalWarning(owner) {
     } catch (e) { wftDraftJournalWarnings[owner] = true; }
 }
 function wftDraftStatus(message) {
+    if (wftIdentityFailure) message = 'Read-only. Keep a backup before reviewing this class.';
     wftWritingDraftStatusMessage = message;
     var warningOwners = Object.keys(wftDraftJournalWarnings).sort().map(function(owner) { return owner || 'Unassigned writing'; });
     var status = document.getElementById('writingDraftStatus');
@@ -563,7 +564,12 @@ async function acceptRemoteRosterHistory(previous, incoming) {
             if (deleted !== (collection === 'deletedStudents')) continue;
             var field = deleted ? 'deletedAt' : 'restoredAt';
             var prior = previous[collection][key];
-            if (!prior || prior[field] !== incoming[collection][key][field]) changed.add(key);
+            var marker = incoming[collection][key];
+            // The other device may have undone a rename before syncing. Only
+            // skip recovery for the exact same active name AND verified ID.
+            if (!deleted && marker.studentId && marker.studentId === marker.previousStudentId &&
+                students.includes(marker.studentName) && wftStudentId(marker.studentName) === marker.studentId) continue;
+            if (!prior || prior[field] !== marker[field] || prior.studentId !== marker.studentId) changed.add(key);
         }
     }
     if (!changed.size) return saveDeletionsLocalOnly(incoming, 'cloud-merge');
@@ -620,8 +626,7 @@ async function acceptRemoteRosterHistory(previous, incoming) {
                     editor: current, signInDraft: signInDraft, photos: photos });
             }
             var restoration = incoming.restoredStudents[getDeletedStudentKey(name)];
-            if (record && restoration && restoration.previousStudentId && restoration.previousStudentId === record.studentId &&
-                restoration.studentId && restoration.studentId !== record.studentId) {
+            if (record && retiredStudentId(restoration, record.studentId)) {
                 // All prior writing is now either staged for recovery or individually accounted for.
                 delete portfolio[name];
                 removed = true;
@@ -877,6 +882,32 @@ function prepareWritingDraftStudentChange(change) {
         // Unresolved shared versions must survive roster edits; this tab's newer writing is already journaled.
         if (stored.raw === wftWritingDraft.raw && !wftWritingDraft.conflicted && !(stored.record && stored.record.unresolvedConflict)) writes[wftWritingDraftKey(wftWritingDraft.owner)] = JSON.stringify({ version: 1, studentId: wftWritingDraft.studentId || undefined, generation: wftWritingDraft.generation, revision: createWftId('draft'), writer: wftWritingDraft.writer, recoveredOwner: !!wftWritingDraft.allowMissingOwner, unresolvedConflict: !!wftWritingDraft.conflicted, current: wftDraftSnapshot(), recovery: wftWritingDraft.recovery });
     }
+    if (change.addOnly) {
+        var prior = new Set(change.priorRoster || students);
+        var redirectRaw = wftLocal.getItem(WFT_OAUTH_TEXTAREA_DRAFT_KEY);
+        var redirect = redirectRaw && JSON.parse(redirectRaw);
+        var copies = [];
+        for (var name of change.students) {
+            if (prior.has(name)) continue;
+            // The old display name cannot establish ownership for a new ID.
+            // Stage the copy and generation change in the roster transaction.
+            var old = wftReadDraft(name).record;
+            var journal = wftReadDraftJournal(name);
+            var returning = redirect && redirect.selectedStudent === name ? redirect : null;
+            if ((!old || old.deleted) && !journal && !returning) continue;
+            if (wftWritingDraft.owner === name) throw studentIdentityConflict(name);
+            copies.push({ name: name, sessions: [], draft: old, journal: journal, signInDraft: returning });
+            if (returning) writes[WFT_OAUTH_TEXTAREA_DRAFT_KEY] = null;
+            writes[wftWritingDraftKey(name)] = JSON.stringify({ version: 1, deleted: true,
+                generation: createWftId('draft-owner'), revision: createWftId('draft'),
+                current: { text: '', genre: '__auto__', source: null }, recovery: null });
+        }
+        if (copies.length) {
+            var recoveryKey = WFT_RECOVERED_PREFIX + createWftId('work');
+            if (wftLocal.getItem(recoveryKey) !== null) throw new Error('Recovery changed');
+            writes[recoveryKey] = JSON.stringify({ savedAt: new Date().toISOString(), event: 'enrollment', work: copies });
+        }
+    }
     stageRosterReport(change, writes, removed);
     return writes;
 }
@@ -885,6 +916,7 @@ function finishWritingDraftStudentChange(change, writes) {
     Object.keys(writes || {}).forEach(function(key) {
         if (key.indexOf(WFT_WRITING_DRAFT_PREFIX) === 0) refreshWritingDraftJournalWarning(decodeURIComponent(key.slice(WFT_WRITING_DRAFT_PREFIX.length)));
     });
+    if (Object.keys(writes || {}).some(function(key) { return key.startsWith(WFT_RECOVERED_PREFIX); })) showRecoveredWork();
     var nextOwner = change.selectedStudent || '';
     var select = document.getElementById('studentSelect');
     // Add/rename targets do not exist in the old dropdown yet.

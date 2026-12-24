@@ -81,8 +81,9 @@ function renderStudentList() {
     if (!renderStudentList.versions || renderStudentList.versions.raw !== raw) {
         renderStudentList.versions = { raw: raw };
     }
+    var directory = rosterRenderDirectory();
     students.forEach(function(name) {
-        try { renderStudentList.owners.set(name, rosterOwnerStamp(name)); }
+        try { renderStudentList.owners.set(name, rosterOwnerStamp(name, directory)); }
         catch (e) { renderStudentList.owners.set(name, null); }
         var li = document.createElement('li');
         li.className = 'student-item';
@@ -117,10 +118,11 @@ function populateStudentDropdown() {
     document.getElementById('firstStudent').hidden = showChoice;
     document.getElementById('studentChoice').hidden = !showChoice;
     select.innerHTML = '<option value="">-- Choose a student --</option>';
+    var directory = rosterRenderDirectory();
     students.forEach(function(name) {
         var option = document.createElement("option");
         option.value = name;
-        option.dataset.studentId = wftStudentId(name);
+        option.dataset.studentId = directory?.get(name)?.id || '';
         option.textContent = name;
         select.appendChild(option);
     });
@@ -6920,6 +6922,7 @@ function prepareWritingAnalysisDetailInput(quickRubric, flowData) {
 }
 
 function acceptExtractedWritingText(context, text) {
+    if (wftIdentityFailure) return false;
     if (!text) {
         alert("Please paste student writing first.");
         return false;
@@ -6932,6 +6935,7 @@ function acceptExtractedWritingText(context, text) {
 
 // All interactive entry points, including the shortcut, use this guard.
 async function requestWritingAnalysis() {
+    if (wftIdentityFailure) return false;
     if (isAnalyzing || !requireValidWordTarget()) return;
     async function run(lock) {
         try {
@@ -7077,6 +7081,7 @@ function requestStopAnalysis() {
 }
 
 function clearWritingArea() {
+    if (wftIdentityFailure) return false;
     if (!document.getElementById('studentWriting').value) return;
     if (!wftRememberWritingReplacement()) return;
     activePortfolioReassessmentSource = null;

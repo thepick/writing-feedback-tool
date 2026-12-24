@@ -3433,7 +3433,10 @@
     body.workspace-locked > dialog[open] button { max-width:100%; white-space:normal; }
     #studentIdentityWarning { max-width:52rem; margin:12px auto; padding:16px; border-left:4px solid #b91c1c; background:white; color:#1e293b; overflow-wrap:anywhere; }
     #studentIdentityWarning p { margin:0 0 12px; }
-    #studentIdentityWarning button { min-height:44px; max-width:100%; white-space:normal; }
+    #identityReadOnly { padding:12px; border-left:4px solid #b91c1c; margin-bottom:12px; }
+    #identityReadOnly p { margin:0 0 8px; }
+    #identityReadOnly button { margin:4px 0; }
+    #identityReadOnly button, #studentIdentityWarning button { min-height:44px; max-width:100%; white-space:normal; }
     #workspaceGate { max-width:32rem; margin:clamp(16px,10vh,100px) auto; padding:24px; background:white; border-radius:12px; color:#1e293b; line-height:1.55; overflow-wrap:anywhere; }
     #workspaceGate[hidden], #workspaceGate button[hidden] { display:none; }
     #workspaceGate h1 { font-size:1.45rem; line-height:1.25; }
@@ -3567,8 +3570,9 @@
                 </select>
             </div>
             <div class="roster-controls" style="margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; align-items:center;">
+                <strong id="portfolioExportOwner" style="flex-basis:100%;min-width:0;overflow-wrap:anywhere" hidden></strong>
                 <label class="student-export-photos"><input type="checkbox" id="studentExportImages"> Include photos in this student’s ZIP</label>
-                <button type="button" class="secondary-btn" id="exportSelectedStudentBtn" aria-describedby="portfolioExportHint" onclick="exportSelectedStudentPortfolio()" disabled="disabled">Export This Student</button>
+                <button type="button" class="secondary-btn" id="exportSelectedStudentBtn" aria-describedby="portfolioExportOwner portfolioExportHint" onclick="exportSelectedStudentPortfolio()" disabled="disabled">Export This Student</button>
                 <span id="studentExportStatus" class="helper-text" role="status"></span>
                 <span id="portfolioExportHint" class="helper-text" style="margin:0;">Select a student with saved writing to export.</span>
             </div>
@@ -3638,6 +3642,12 @@
                             <label for="studentWriting">Student writing</label>
                             <a id="jumpToAnalyze" href="#analyzeBtn" hidden>Jump to Analyze</a>
                         </div>
+                        <aside id="identityReadOnly" hidden>
+                            <p id="identityReadOnlyReason"></p>
+                            <button type="button" class="secondary-btn" id="copyBlockedWriting">Copy writing</button>
+                            <button type="button" class="secondary-btn" id="backupBlockedWriting">Download Emergency Backup</button>
+                            <span role="status" id="blockedCopyStatus"></span>
+                        </aside>
                         <div class="writing-box-wrap">
                             <textarea id="studentWriting" placeholder="Paste student writing here..."></textarea>
                             <button type="button" class="textarea-overlay-btn" id="clearTextBtn" onclick="clearWritingArea()" title="Clear text">Clear text</button>
@@ -4022,17 +4032,17 @@
 <script src="js/app/dialogs.js?v=student-identity-v2-1"></script>
 <script src="js/app/storage-recovery.js?v=student-identity-v2-1"></script>
 <script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=student-identity-v2-1"></script>
-<script src="js/app/portfolio-export.js?v=student-identity-v2-1"></script>
+<script src="js/app/00-storage-sync-patches.js?v=student-identity-v2-2"></script>
+<script src="js/app/portfolio-export.js?v=student-identity-v2-2"></script>
 <script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
 <script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
 <script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
 <script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
 <script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
 <script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/student-identity.js?v=student-identity-v2-1"></script>
-<script src="js/app/writing-drafts.js?v=student-identity-v2-1"></script>
-<script src="js/app/10-main-app.js?v=student-identity-v2-1"></script>
+<script src="js/app/student-identity.js?v=student-identity-v2-2"></script>
+<script src="js/app/writing-drafts.js?v=student-identity-v2-2"></script>
+<script src="js/app/10-main-app.js?v=student-identity-v2-2"></script>
 <script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
 
 
