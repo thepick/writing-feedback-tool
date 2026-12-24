@@ -60,7 +60,14 @@ var wftSignInOnly = (function() {
 if (wftSignInOnly) wftStoragePrefix = 'wft:locked:';
 
 function setWftWorkspaceLocked(locked) {
+    var unlocking = wftWorkspaceLocked && !locked;
     wftWorkspaceLocked = locked;
+    if (unlocking && typeof initializeStudentIdentity === 'function') {
+        initializeStudentIdentity();
+        if (typeof wftWritingDraft !== 'undefined' && wftWritingDraft && !wftWritingDraft.studentId && wftWritingDraft.owner) {
+            wftWritingDraft.studentId = wftStudentId(wftWritingDraft.owner);
+        }
+    }
     if (typeof showRecoveredWork === 'function') showRecoveredWork();
     document.body.classList.toggle('workspace-locked', locked);
     var gate = document.getElementById('workspaceGate');
@@ -293,6 +300,7 @@ function validateWftRequiredStorage(key, data) {
 }
 
 function preflightWftRequiredStorage() {
+    if (typeof wftIdentityFailure !== 'undefined' && wftIdentityFailure) throw wftIdentityFailure;
     if (wftApiKeyStorageRecovery && wftApiKeyStorageRecovery.some(function(entry) { return entry.key === 'wft_settings'; })) throw getWftApiKeyStorageError();
     readWftRequiredStorage('wft_settings');
     readWftRequiredStorage('wft_students');
