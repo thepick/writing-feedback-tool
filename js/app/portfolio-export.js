@@ -1118,7 +1118,7 @@ async function verifyWftArchiveCoverage(connection) {
         var cloud = await downloadWftJsonFilePromise(file.id, true);
         assertWftArchiveConnection(connection);
         validateWftPortfolioShape(cloud);
-        var active = bindPortfolioStudents(applyDeletionsToPortfolio(cloud, getDeletionsData()), getRawSettings());
+        var active = bindPortfolioStudents(applyDeletionsToPortfolio(cloud, getDeletionsData(), { remote: true }), getRawSettings());
         for (var name of Object.keys(active)) {
             var saved = local[name];
             if (saved) checkedStudentId(name, [saved.studentId, active[name].studentId]);

@@ -5,8 +5,15 @@ var wftIdentityFailure = null;
 // Render-only snapshot. Mutations must re-read storage at confirmation.
 function rosterRenderDirectory() {
     if (wftIdentityFailure || wftSignInOnly) return null;
-    try { return studentDirectory(readWftRequiredStorage('wft_settings')); }
-    catch (e) { return null; }
+    try {
+        var settings = readWftRequiredStorage('wft_settings');
+        if (settings.studentIdentityVersion === 2) return studentDirectory(settings);
+        // A V1 record may exist before its active lookup. Render and the
+        // confirmation stamp must use the same lookup semantics.
+        return new Map(Object.keys(settings.studentIdMap || {}).map(function(name) {
+            return [name, { id: wftStudentId(name, settings) }];
+        }));
+    } catch (e) { return null; }
 }
 
 function rosterOwnerStamp(name, directory) {
@@ -157,6 +164,7 @@ function uncertainLegacySession(name, session, history, remote) {
     var marker = history.restoredStudents[key];
     if (!marker) return false;
     if (marker.previousStudentId && marker.previousStudentId !== marker.studentId) return true;
+    if (marker.sameStudent === true && marker.reason !== 'teacher_readd' && !marker.studentId && !marker.previousStudentId) return false;
     var restored = Date.parse(marker.restoredAt);
     // A pre-ID rename recorded the destination and session key atomically.
     // Do not accept stale moves from before the current enrollment.
@@ -386,6 +394,13 @@ function stageStudentDirectory(change, settings, previous) {
         var marker = history.restoredStudents[getDeletedStudentKey(name)];
         if (!id) id = prior.includes(from) ? legacyStudentId(from, getDeletionsData().restoredStudents[getDeletedStudentKey(from)]) : newStudentId();
         if (marker && (from !== name || !prior.includes(name))) marker.studentId = id;
+        if (marker && from !== name && getDeletedStudentKey(name) === getDeletedStudentKey(from)) {
+            var previousMarker = getDeletionsData().restoredStudents[getDeletedStudentKey(from)];
+            if (previousMarker && previousMarker.studentId === id && previousMarker.previousStudentId) {
+                marker.previousStudentId = previousMarker.previousStudentId;
+                if (previousMarker.earlierStudentIds) marker.earlierStudentIds = previousMarker.earlierStudentIds;
+            }
+        }
         next.set(name, {id: id, record: record.record});
     });
     return writeStudentDirectory(settings, next);

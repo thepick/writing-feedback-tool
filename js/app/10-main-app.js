@@ -517,14 +517,7 @@ async function renameStudent(oldName) {
             delete portfolio[oldName];
         }
         var deletions = getDeletionsData();
-        var sameLabel = getDeletedStudentKey(newName) === getDeletedStudentKey(oldName);
-        var previous = deletions.restoredStudents[getDeletedStudentKey(oldName)];
         clearStudentDeletion(newName, deletions);
-        if (sameLabel && previous && previous.studentId === wftStudentId(oldName) && previous.previousStudentId) {
-            var correction = deletions.restoredStudents[getDeletedStudentKey(newName)];
-            correction.previousStudentId = previous.previousStudentId;
-            if (previous.earlierStudentIds) correction.earlierStudentIds = previous.earlierStudentIds;
-        }
         // Keep exact owner/ID pairs in the synced change log. A later rename
         // back must supersede the old marker even on a second device.
         var moved = portfolio[newName];

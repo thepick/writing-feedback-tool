@@ -4838,6 +4838,9 @@ function restoreStudentDeletion(studentName, reason, deletions) {
         reason: reason || "teacher_restore"
     };
 
+    // Restoring a deleted record explicitly is different from enrolling
+    // another student. Older markers with no intent remain unverified.
+    if (retired && reason !== 'teacher_readd' && !retired.studentId) deletions.restoredStudents[key].sameStudent = true;
     if (retired && retired.studentId) {
         var replacement = deletions.restoredStudents[key];
         replacement.previousStudentId = retired.studentId;
@@ -5012,7 +5015,8 @@ function moveMatchesStudent(move, owner, restoration) {
     return Date.parse(move.movedAt) > Date.parse(restoration.restoredAt);
 }
 
-function applyDeletionsToPortfolio(portfolio, deletions, review) {
+function applyDeletionsToPortfolio(portfolio, deletions, options) {
+    var review = options && options.review;
     var cleanPortfolio = normalizePortfolioShape(portfolio || {});
     var cleanDeletions = normalizeDeletionsData(deletions || {});
     var moves = cleanDeletions.sessionMoves || {};
@@ -5052,7 +5056,10 @@ function applyDeletionsToPortfolio(portfolio, deletions, review) {
 
             var studentId = session.studentId || portfolio[studentName].studentId || '';
             var reuse = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
-            var ambiguous = !studentId && reuse && typeof uncertainLegacySession === 'function' &&
+            // A pure deletion filter can return unbound work. Check ownership
+            // before any Drive import or lookup that could give it a local ID.
+            var binding = options?.remote || Object.hasOwn(settings.studentIdMap || {}, studentName);
+            var ambiguous = binding && !studentId && reuse && typeof uncertainLegacySession === 'function' &&
                 uncertainLegacySession(studentName, session, cleanDeletions, true);
             if (!studentId && !ambiguous && !(reuse && reuse.previousStudentId) && settings.studentIdMap &&
                 Object.hasOwn(settings.studentIdMap, studentName)) studentId = settings.studentIdMap[studentName];
@@ -5404,7 +5411,7 @@ function downloadAndMergeDuplicatePortfolios(files, localPortfolio) {
     files.forEach(function (file) {
         chain = chain.then(function (current) {
             return downloadWftJsonFilePromise(file.id, true).then(function (data) {
-                return mergeWftPortfolios(current, applyDeletionsToPortfolio(data, getDeletionsData()));
+                return mergeWftPortfolios(current, applyDeletionsToPortfolio(data, getDeletionsData(), { remote: true }));
             });
         });
     });
@@ -5468,7 +5475,7 @@ function mergeWftStudents(localStudents, cloudStudents) {
         // For a case-only correction both spellings share a key. Honor the
         // accepted history when one of the two rosters has the corrected label.
         // mergeStudentDirectories still verifies both IDs before publishing.
-        var restored = deletions.restoredStudents[getDeletedStudentKey(name)];
+        var restored = deletions.restoredStudents?.[getDeletedStudentKey(name)];
         if (!restored || !restored.studentId || byKey[key] !== restored.studentName) byKey[key] = name;
     }
 
@@ -5641,7 +5648,7 @@ function syncWftDeletionsIfNeeded(reason) {
         var before = wftLocal.getItem(WFT_DELETIONS_STORAGE_KEY);
         function verify(data) {
             // Use the same name normalization and ID checks as the actual merge.
-            applyDeletionsToPortfolio(data, log);
+            applyDeletionsToPortfolio(data, log, { remote: true });
         }
         var files = await findWftFilesByNamePromise(WFT_PORTFOLIO_FILENAME);
         for (var file of files) verify(await downloadWftJsonFilePromise(file.id, true));
@@ -6081,7 +6088,7 @@ function syncWftPortfolioIfNeeded(reason) {
                     validateWftPortfolioShape(cloudPortfolio);
                     var review = new Map();
                     var history = getDeletionsData();
-                    cloudNormalized = applyDeletionsToPortfolio(cloudPortfolio, history, review);
+                    cloudNormalized = applyDeletionsToPortfolio(cloudPortfolio, history, { remote: true, review: review });
                     if (review.size) {
                         await reviewLegacyDriveWriting(review, cloudNormalized, history, localPortfolio, canonical.id, cloudPortfolio);
                         if (hasNewerLocalPortfolio()) return false;
