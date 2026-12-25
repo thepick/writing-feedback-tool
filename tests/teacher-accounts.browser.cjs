@@ -1056,7 +1056,14 @@ function pass(name) {
                     work:[{name:'Unreadable',sessions:[{date:{toString:null}}]}]}));
                 showRecoveredWork();
             });
-            await p.locator('#recoveredList summary').first().click();
+            // The valid entry was left open while we downloaded the damaged
+            // copy. Refreshing its neighbor must preserve that reading state.
+            const valid = p.locator('#recoveredList details').filter({ hasText: 'last lighthouse' });
+            assert.equal(await valid.evaluate(entry => entry.open), true);
+            assert.match(await el('recoveredList').innerText(),/last lighthouse/);
+            await valid.locator('summary').click();
+            assert.equal(await valid.evaluate(entry => entry.open), false);
+            await valid.locator('summary').click();
             assert.match(await el('recoveredList').innerText(),/last lighthouse/);
             assert.ok(await p.getByText('Download unreadable copy').isVisible());
             pass('A damaged recovery copy can be downloaded without hiding the valid copy');
