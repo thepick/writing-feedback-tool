@@ -7,9 +7,9 @@ var wftWritingDraftStatusMessage = '';
 
 function wftWritingDraftKey(owner) { return WFT_WRITING_DRAFT_PREFIX + encodeURIComponent(owner || ''); }
 // Names locate compatible storage keys. A bound draft can only be used by its original student.
-function wftDraftMatchesStudent(state) {
+function wftDraftMatchesStudent(state, history) {
     return !state.blocked && !(state.owner && wftIdentityFailure) && state.studentId === wftStudentId(state.owner)
-        && !pendingRosterChange(state.owner, state.studentId);
+        && !pendingRosterChange(state.owner, state.studentId, history);
 }
 function assertWritingOwner(record, studentId) {
     if (!record || record.deleted) return;
@@ -160,7 +160,7 @@ function wftLoadWritingDraft(owner, clearPhotos) {
         wftDraftStatus('Saved draft could not be read. Its bytes were kept. Copy new writing before leaving this tab.');
     }
 }
-function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
+function wftSaveWritingDraft(force, ownerTransition, resolveConflict, history) {
     var state = wftWritingDraft;
     if (!state) return false;
     if (!ownerTransition && state.owner !== (selectedStudent || '')) {
@@ -168,7 +168,7 @@ function wftSaveWritingDraft(force, ownerTransition, resolveConflict) {
         return false;
     }
     try {
-        if (!state.blocked && !wftDraftMatchesStudent(state)) throw new Error('Draft owner changed');
+        if (!state.blocked && !wftDraftMatchesStudent(state, history)) throw new Error('Draft owner changed');
     } catch (e) {
         wftDraftStatus('The student changed. Copy your writing and reload before saving.');
         return false;
@@ -357,7 +357,6 @@ function initializeWritingDrafts() {
     } catch (e) { }
     wftLoadWritingDraft(selectedStudent, false);
     showRecoveredWork();
-    document.getElementById('studentWriting').addEventListener('input', function() { wftSaveWritingDraft(); });
     document.getElementById('writingGenreSelect').addEventListener('change', function() { wftSaveWritingDraft(); });
     window.addEventListener('pagehide', function() { wftSaveWritingDraft(); });
     document.addEventListener('visibilitychange', function() { if (document.hidden) wftSaveWritingDraft(); });
@@ -406,7 +405,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     });
 }
 
-function pendingRecoveryReason(pending, forDisplay) {
+function pendingRecoveryReason(pending, forDisplay, history) {
     if (!pending) return '';
     if (pending.detached) return 'owner';
     try {
@@ -417,8 +416,8 @@ function pendingRecoveryReason(pending, forDisplay) {
         var roster = wftLocal.getItem('wft_students');
         if (roster !== null && !JSON.parse(roster).includes(name)) return 'owner';
         if (pending.ownerGeneration != null && pending.ownerGeneration !== writingOwnerGeneration(name)) return 'owner';
-        var deletions = getDeletionsData();
-        if (isStudentDeletedByTombstone(name, deletions, true)) return 'owner';
+        var deletions = history || getDeletionsData();
+        if (pendingRosterChange(name, studentId, deletions)) return 'owner';
         var restored = deletions.restoredStudents[getDeletedStudentKey(name)];
         if (restored) {
             // Never let an ID repair timestamp establish ownership after name reuse.

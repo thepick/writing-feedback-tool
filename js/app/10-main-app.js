@@ -6463,7 +6463,7 @@ function clearDisplayedAnalysis() {
     renderTeacherAuditView(null);
 }
 
-function syncUiState() {
+function syncUiState(history) {
     if (_cropSession && !isCurrentCropSession(_cropSession)) closeCropModal();
     var ta = document.getElementById("studentWriting");
     var btn = document.getElementById("analyzeBtn");
@@ -6483,7 +6483,7 @@ function syncUiState() {
     updateGenreReviewBox(words);
     // Also update analyze button pulse animation
     updateAnalyzeBtnState();
-    updateSyncPortfolioButtonState();
+    updateSyncPortfolioButtonState(history?.deletedStudents ? history : undefined);
 }
 
 
@@ -7147,7 +7147,13 @@ window.addEventListener('hashchange', function(event) {
     reportJumpOrigin = null;
 });
 
-studentWriting.addEventListener("input", syncUiState);
+studentWriting.addEventListener("input", function() {
+    // Share only this keystroke's snapshot. The queued draft write checks
+    // the current owner again after acquiring its lock.
+    var history = getDeletionsData();
+    try { wftSaveWritingDraft(false, false, false, history); }
+    finally { syncUiState(history); }
+});
 studentWriting.addEventListener("keydown", function(e) {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !document.getElementById("analyzeBtn").disabled) {
         document.getElementById("analyzeBtn").click();

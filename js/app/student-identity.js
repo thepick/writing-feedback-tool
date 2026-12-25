@@ -513,6 +513,7 @@ function initializeStudentIdentity() {
             if (journal && journal.generation !== (draft.record?.generation || '')) journal = null;
             if ((!draft.record || draft.record.deleted) && !journal) return;
             var id = draft.record?.studentId || journal?.studentId || entry?.id;
+            if (deleted && history.deletedStudents[key].studentId && history.deletedStudents[key].studentId !== id) return;
             if (!deleted && !retiredStudentId(marker, id) && !priorLegacyOwner(name, marker, id)) return;
             // Startup may also find an earlier draft under this name. Save
             // it before changing its generation, just as for a roster pull.
@@ -533,6 +534,8 @@ function initializeStudentIdentity() {
             var marker = history.restoredStudents[key];
             var deleted = isStudentDeletedByTombstone(name, history, true);
             var id = (deleted || marker) && portfolioStudentId(name, portfolio[name]);
+            // A name match cannot retire a different student's unlisted work.
+            if (deleted && history.deletedStudents[key].studentId && history.deletedStudents[key].studentId !== id) return;
             var retired = retiredStudentId(marker, id);
             if (deleted || retired) {
                 var sessions = unaccountedStudentSessions(name, portfolio[name], history);

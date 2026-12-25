@@ -9398,7 +9398,7 @@ function clearPendingPortfolioSync() {
     catch (e) { wftDebugError('Pending writing cleared, but sync button refresh failed:', e); }
 }
 
-function updateSyncPortfolioButtonState() {
+function updateSyncPortfolioButtonState(history) {
     var pending = getPendingPortfolioSync();
     updatePendingPortfolioPersistenceNotice(pending);
     var hasAnalysis = !!latestAnalysisData;
@@ -9406,7 +9406,7 @@ function updateSyncPortfolioButtonState() {
     var currentSignature = getCurrentPortfolioSessionSignature();
     var removed = hasAnalysis && latestAnalysisData.removedFromPortfolio;
     var ids = ['syncPortfolioBtnTop', 'syncPortfolioBtnBottom'];
-    var needsRecovery = pendingRecoveryReason(pending, true);
+    var needsRecovery = pendingRecoveryReason(pending, true, history);
     for (var i = 0; i < ids.length; i++) {
         var btn = document.getElementById(ids[i]);
         if (!btn) continue;

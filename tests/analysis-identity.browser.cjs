@@ -109,7 +109,10 @@ async function evaluateAnalysisIdentity(scenario) {
         old.release(); await older;
         const resetKept = students.length === 0 && selectedStudent === '' && getPendingPortfolioSync().detached === true;
         await resolvePreviousReport(false); // A teacher must release the previous class's report first.
-        students = ['Bob']; selectedStudent = 'Bob'; populateStudentDropdown(); select.value = 'Bob';
+        // Reset retired both names. Restart through an actual new enrollment.
+        if (select.querySelector('option[value="Bob"]')) throw Error('Retired student still selectable');
+        if (addStudent('Bob') !== 'Bob') throw Error('Could not enroll the new Bob');
+        changeStudent('Bob');
         writing.value = text;
         const newer = gate(); calls = 0;
         callOpenRouter = async () => { const response = responses[calls++]; if (calls === 1) { newer.enter(); await newer.waiting; } return response; };

@@ -682,6 +682,7 @@ async function publishArchive(p, browser, paused, text, name) {
     assert.ok(!changed.uploads.includes('portfolio'));
     assert.equal(changed.files.portfolio[name].sessions[0].originalText, 'Edited on another device.');
     // Resume on the original branch with the exact contents we approved.
+    const beforeAcknowledgment = await p.evaluate(() => ({ ...localStorage }));
     const saved = await sync(p, broken.files);
     assert.equal(saved.error, undefined);
     const refs = saved.files.portfolio.__syncMeta.unassigned;
@@ -722,6 +723,15 @@ async function publishArchive(p, browser, paused, text, name) {
     assert.deepEqual((await downloadRecovery(fresh, text)).work, archive.work);
     assert.equal((await snapshot(fresh)).portfolio[name]?.sessions.length || 0, 0);
     await fresh.context().close();
+    // The writer may have closed after the upload but before its readback.
+    const interrupted = await open(browser, beforeAcknowledgment);
+    assert.match(await interrupted.innerText('#recoveredList'), /Waiting for sync/);
+    const resumed = await sync(interrupted, pull.files);
+    assert.equal(resumed.error, undefined);
+    assert.ok(!resumed.uploads.includes(file));
+    assert.doesNotMatch(await interrupted.innerText('#recoveredList'), /Waiting for sync/);
+    assert.deepEqual((await downloadRecovery(interrupted, text)).work, archive.work);
+    await interrupted.context().close();
     return archive;
 }
 
