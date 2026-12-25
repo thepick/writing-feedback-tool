@@ -801,6 +801,9 @@ function checkExportAccount(connection) {
 function getActivePortfolioForExport(connection) {
     checkExportAccount(connection);
     preflightWftRequiredStorage();
+    if (wftLocal.getItem('wft_unverified_archives')) {
+        throw portfolioSyncProblem('A separate Drive backup could not be verified. Repair it and sync before exporting student writing.');
+    }
     var deletions = normalizeDeletionsData(readWftRequiredStorage(WFT_DELETIONS_STORAGE_KEY));
     var portfolio = getLocalPortfolioSnapshot();
     if (typeof applyDeletionsToPortfolio === "function") {
@@ -809,6 +812,11 @@ function getActivePortfolioForExport(connection) {
     Object.keys(portfolio).forEach(function(name) {
         if (pendingRosterChange(name, portfolio[name].studentId, deletions)) delete portfolio[name];
     });
+    // A different tab may have received a decision while this tab still
+    // displays an older portfolio. Recheck the workspace at export time.
+    var decisions = driveRecoveryBatches().map(function(row) { return row.batch; })
+        .filter(function(batch) { return batch.archived || batch.keepSeparate; });
+    excludeSeparatedWriting(portfolio, separationIndex(decisions), true);
     return normalizePortfolioData(portfolio || {});
 }
 
