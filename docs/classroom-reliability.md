@@ -55,7 +55,17 @@ Regression tests in `student-id-migration.browser.cjs` and `identity-export.brow
 - Storage checks reduce conflicting writes. They do not make multiple browser writes atomic. If a retry cannot verify the previous state, retain the current work and ask the teacher to review it.
 - The application still shares state between large browser scripts. Keep date comparisons in the shared history function, recovery handling in the draft layer and pending identity checks at the save boundary. Move additional code only with behavioral tests for its callers.
 
+## When devices disagree
+
+Before replacing a shared portfolio, sync checks every incoming essay against the active student ID, applicable deletion history and verified separate copies. A spelling change keeps the same ID. Reusing a name creates a new ID. Unseen writing from the retired student belongs in Recovered work.
+
+A decision to keep an essay separate applies to the reviewed version. It takes precedence over a peer's approval of that same piece. If the writing changes, check the new version before deciding again. Review and download copies from Recovered work privately.
+
+If a backup disappears, open Recovered work on the device that kept the verified copy. Choose **Repair Drive backup**, confirm and sync. For a damaged file, restore the file in Drive first. Other students' work can still be read. Shared portfolio uploads pause until verification succeeds. Devices that cannot identify the missing writing also pause student exports. Sync each device after repair.
+
 ## Release evidence
+
+Start with `npm run test:sync` for the generated ownership checks. Use `npm run test:upgrade` for browser scenarios with historical apps, two writers, a blank reader, recovery downloads and ZIP contents. Keep the pinned history available as in the release workflow. Both checks run before publication. The workflow replays the browser upgrade cases against the verified production files.
 
 Run all discovered suites, including the root migration suite. A missing contract report, failed assertion, failed process, syntax error or timeout must stop publication. Review the failing scenario before changing an expectation. A test must prove its setup succeeded before checking a late callback. The corrected crop test verifies deletion first, and the upload test separates disconnected-account behavior from a delayed corruption failure.
 

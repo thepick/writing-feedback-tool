@@ -89,6 +89,7 @@
   "tests/student-upgrade.browser.cjs",
   "tests/teacher-accounts.browser.cjs",
   "tests/teacher-flow.browser.cjs",
+  "tests/sync-matrix.cjs",
   "tests/teacher-followup.browser.cjs",
   "tests/teacher-integrity.browser.cjs",
   "tests/teacher-records.browser.cjs",

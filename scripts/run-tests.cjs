@@ -22,11 +22,24 @@ function listJavaScriptFiles(dir) {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? listJavaScriptFiles(path.join(dir, entry.name)) : /\.(js|cjs)$/.test(entry.name) ? [path.join(dir, entry.name)] : []);
 }
 
-function getSyntaxResults(root, timeout) {
+function getSyntaxResults(root) {
     const files = [path.join(root, 'google-drive-migration.js'), ...listJavaScriptFiles(path.join(root, 'js')), ...listJavaScriptFiles(path.join(root, 'tests')), ...listJavaScriptFiles(path.join(root, 'scripts')), path.join(root, 'test-google-drive-migration.cjs')];
+    // Parse without executing. Starting a separate Node process for every file
+    // dominated small runs and repeated that cost for every runner fixture.
+    const vm = require('node:vm');
     return files.map(file => {
-        const check = cp.spawnSync(process.execPath, ['--check', file], { encoding: 'utf8', timeout });
-        return { file: path.relative(root, file).replaceAll('\\', '/'), status: check.status, error: check.error?.message || check.stderr || null };
+        const name = path.relative(root, file).replaceAll('\\', '/');
+        try {
+            const source = fs.readFileSync(file, 'utf8');
+            if (name.endsWith('.cjs')) {
+                vm.compileFunction(source, ['exports','require','module','__filename','__dirname'], {filename: name});
+            } else {
+                new vm.Script(source, {filename: name});
+            }
+            return { file: name, status: 0, error: null };
+        } catch (error) {
+            return { file: name, status: 1, error: error.stack };
+        }
     });
 }
 
@@ -95,7 +108,7 @@ function runTests(options) {
     fs.mkdirSync(out, { recursive: true });
     const result = { root, inventory, selected: suites, partial: selected.length > 0, started: new Date().toISOString(), syntax: [], suites: [], supplemental: [], complete: false, passed: false };
     const persist = () => fs.writeFileSync(path.join(out, 'suite-results.json'), JSON.stringify(result, null, 2));
-    result.syntax = getSyntaxResults(root, timeout);
+    result.syntax = getSyntaxResults(root);
     persist();
     if (result.syntax.some(row => row.status !== 0)) return result;
     function run(file, label, supplemental, reportRequired) {

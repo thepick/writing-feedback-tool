@@ -15,6 +15,15 @@ try {
     fs.writeFileSync(path.join(root, 'tests/blank.cjs'), 'require("node:fs").writeFileSync(process.env.WFT_TEST_REPORT, "");');
     const reportSuites = [...Object.keys(reports), 'missing', 'malformed', 'blank'].map(name => 'tests/' + name + '.cjs');
     const run = name => runTests({ root, out: path.join(root, 'out-' + name), selected: ['tests/' + name + '.cjs'], timeout: name === 'timeout' ? 5000 : 15000, reportSuites });
+    for (const name of ['js/bad.js','scripts/bad.cjs']) {
+        const file = path.join(root, name);
+        fs.writeFileSync(file, 'const broken = ;');
+        const rejected = runTests({ root, out: path.join(root, 'syntax'), selected: ['tests/pass.cjs'] });
+        assert.equal(rejected.passed, false);
+        assert.equal(rejected.suites.length, 0);
+        assert.match(rejected.syntax.find(row => row.file === name).error, /SyntaxError/);
+        fs.unlinkSync(file);
+    }
     const required = require('./upgrade-cases.json').map(name => ({ name, passed: true }));
     const simulateUpgrade = data => {
         fs.writeFileSync(path.join(root, 'tests/student-upgrade.browser.cjs'),

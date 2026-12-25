@@ -581,14 +581,15 @@ function pendingRosterChange(name, id, history) {
     return !!((marker.studentId && marker.studentId !== id) || priorLegacyOwner(name, marker, id));
 }
 
-function unaccountedStudentSessions(name, record, history) {
+function unaccountedStudentSessions(name, record, history, renameTarget) {
     // A name-only deletion is not evidence that an offline report was archived.
     var restoration = history.restoredStudents[getDeletedStudentKey(name)];
     return record.sessions.filter(function(entry) {
         var move = (history.sessionMoves || {})[JSON.stringify([name, entry.id])];
         var id = entry.studentId || record.studentId;
         var moved = move && move.to !== name && moveMatchesStudent(move, id, restoration);
-        return !moved && !isStudentSessionDeleted(entry.id, id, history,
+        // A move records the destination, not which revision is newest.
+        return (!moved || (move.to === renameTarget && entry.studentId)) && !isStudentSessionDeleted(entry.id, id, history,
             entry.updatedAt || entry.createdAt, entry.lamportClock, name);
     });
 }
@@ -638,7 +639,10 @@ async function acceptRemoteRosterHistory(previous, incoming) {
         var copies = [], resets = [], removed = false;
         for (var name of names) {
             var record = portfolio[name];
-            var sessions = record ? unaccountedStudentSessions(name, record, incoming) : [];
+            // Keep this portfolio in place until settings can atomically
+            // move it. An unseen essay has no individual move marker yet.
+            var sessions = record && !renamedStudentTarget(name, record.studentId, incoming)
+                ? unaccountedStudentSessions(name, record, incoming) : [];
             var draft = wftReadDraft(name).record;
             var generation = draft ? draft.generation : '';
             var journal = wftReadDraftJournal(name);
@@ -701,8 +705,8 @@ function leavePreviousWriter() {
 }
 
 function recoveryLabel(batch, portfolio) {
+    if (batch.missing) return batch.repair ? 'Repair pending' : 'Drive backup unavailable';
     if (batch.archived) return 'Kept separately on Drive';
-    if (batch.keepSeparate) return 'Waiting for sync';
     if (batch.event === 'enrollment') return 'Earlier draft before enrollment';
     if (typeof batch.event === 'string' && batch.event.startsWith('legacy-owner-')) return 'Owner unverified';
     if (typeof batch.event !== 'string' || !batch.event.startsWith('legacy-drive-')) return 'Review after roster change';
@@ -715,6 +719,8 @@ function recoveryLabel(batch, portfolio) {
         return id && current && id === wftStudentId(current, settings) && row.sessions.length &&
             row.sessions.every(function(session) { return sameLegacyPiece(portfolio()[current], session, id); });
     })) return 'Already restored';
+    if (batch.superseded) return 'Writing changed on Drive';
+    if (batch.keepSeparate) return 'Waiting for sync';
     return batch.reason === 'canceled' ? 'Review canceled' : 'Owner unverified';
 }
 
@@ -725,6 +731,39 @@ function recoveryActions(details, key, raw, batch) {
     }
     var note = document.createElement('p');
     note.setAttribute('role', 'status');
+    if (batch.missing) {
+        note.textContent = batch.missing === 'repairable'
+            ? 'This device has a verified copy. Repair can recreate a missing file. If the file is damaged, restore it in Drive first.'
+            : 'Restore this file from Drive or sync from a device with a verified copy.';
+        details.append(note, batch.driveFile);
+        if (batch.missing !== 'repairable') return;
+        var repair = document.createElement('button');
+        repair.type = 'button';
+        repair.className = 'secondary-btn';
+        repair.textContent = batch.repair ? 'Cancel repair' : 'Repair Drive backup';
+        repair.onclick = async function() {
+            if (!current()) return showRecoveredWork();
+            if (!batch.repair && !await wftConfirm('Recreate this missing Drive file using the verified writing on this device? Existing files will stay unchanged.', {
+                title: 'Repair this backup?', confirmText: 'Repair Drive backup'
+            })) return;
+            if (!current()) return showRecoveredWork();
+            try {
+                batch.repair = !batch.repair;
+                wftLocal.setItem(key, JSON.stringify(batch));
+                showRecoveredWork(key);
+                if (batch.repair && driveAccessToken && isWftTokenValid()) await flushWftCloudSyncNow('manual');
+            } catch (error) {
+                if (wftSessionCurrent() && prefix === wftStoragePrefix) setDriveSyncStatus('error', 'Backup repair could not finish. Keep this tab open and retry sync.');
+            }
+        };
+        details.append(repair);
+        return;
+    }
+    if (batch.superseded) {
+        note.textContent = 'The shared writing changed before separation finished. This older copy stays on this device. Check the newer writing before using it.';
+        details.append(note);
+        return;
+    }
     note.textContent = batch.keepSeparate ? 'Sync again to finish saving this writing separately.' :
         'New writing stays on this device until sync succeeds. Keep these pieces separate if you are unsure who wrote them.';
     details.append(note);
@@ -761,10 +800,16 @@ function recoveryActions(details, key, raw, batch) {
 function showRecoveredWork(focusKey) {
     var panel = document.getElementById('recoveredWork');
     if (!panel) return;
-    panel.hidden = true;
     var list = document.getElementById('recoveredList');
+    var focused = document.activeElement?.closest?.('#recoveredList details');
+    var announcement = document.getElementById('recoveryAnnouncement');
+    var priorStatus = new Map(Array.from(list.querySelectorAll('details'), function(el) {
+        return [el.dataset.recoveryKey, el.dataset.status];
+    }));
+    var openKeys = new Set(Array.from(list.querySelectorAll('details[open]'), function(el) { return el.dataset.recoveryKey; }));
+    if (typeof focusKey !== 'string') focusKey = focused?.dataset.recoveryKey;
     list.replaceChildren();
-    if (wftWorkspaceLocked || !wftSessionCurrent()) return;
+    if (wftWorkspaceLocked || !wftSessionCurrent()) { panel.hidden = true; return; }
     try {
         var needsReview = false, portfolio;
         for (let key of wftLocal.keys()) {
@@ -774,11 +819,17 @@ function showRecoveredWork(focusKey) {
                 raw = wftLocal.getItem(key);
                 batch = readRecoveryBatch(raw);
                 let details = document.createElement('details');
+                details.dataset.recoveryKey = key;
+                details.open = openKeys.has(key);
                 let label = document.createElement('summary');
                 let status = 'Review';
                 try { status = recoveryLabel(batch, function() { return portfolio || (portfolio = getLocalPortfolioSnapshot()); }); }
                 catch (e) { /* A damaged portfolio must not prevent backup downloads. */ }
-                if (status !== 'Already restored' && !batch.archived) needsReview = true;
+                details.dataset.status = status;
+                if (announcement && priorStatus.has(key) && priorStatus.get(key) !== status) {
+                    announcement.textContent = 'Recovered work: ' + status + '.';
+                }
+                if (batch.missing || (status !== 'Already restored' && !batch.archived && !batch.superseded)) needsReview = true;
                 label.textContent = status + ' · ' + Array.from(new Set(batch.work.map(function(row) { return row.name; }))).join(', ') +
                     ' · ' + new Date(batch.savedAt).toLocaleString();
                 details.append(label);
@@ -806,7 +857,7 @@ function showRecoveredWork(focusKey) {
                         details.append(draft);
                     }
                 }
-                if (batch.driveFile && batch.expectedId && !batch.archived && status !== 'Already restored') {
+                if (batch.missing || (batch.driveFile && batch.expectedId && !batch.archived && status !== 'Already restored')) {
                     recoveryActions(details, key, raw, batch);
                 }
                 let download = document.createElement('button');
@@ -833,9 +884,11 @@ function showRecoveredWork(focusKey) {
                 details.append(download, discard);
                 list.append(details);
                 if (key === focusKey) {
-                    details.open = true;
+                    if (!focused || focused.open) details.open = true;
                     panel.hidden = false;
-                    label.focus();
+                    label.focus({ preventScroll: true });
+                    var bounds = label.getBoundingClientRect();
+                    if (bounds.top < 0 || bounds.bottom > window.innerHeight) label.scrollIntoView({ block: 'nearest' });
                 }
             } catch (error) {
                 needsReview = true;
@@ -938,10 +991,11 @@ function prepareRemoteDraftRenames(existing, merged, previous) {
     var history = getDeletionsData();
     var names = new Map(merged.students.map(function(name) { return [name.toLowerCase(), name]; }));
     for (var oldName of students) {
-        var newName = names.get(oldName.toLowerCase());
-        if (!newName || oldName === newName) continue;
-        var marker = history.restoredStudents[getDeletedStudentKey(oldName)];
         var id = wftStudentId(oldName, existing);
+        var target = renamedStudentTarget(oldName, id, history);
+        var newName = names.get((target || oldName).toLowerCase());
+        if (!newName || oldName === newName) continue;
+        var marker = history.restoredStudents[getDeletedStudentKey(newName)];
         if (!id || id !== wftStudentId(newName, merged) || !marker ||
             marker.studentName !== newName || marker.studentId !== id) continue;
         // Settings may arrive without the next Drive download. Keep the raw

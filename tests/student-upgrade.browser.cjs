@@ -646,6 +646,15 @@ async function mixedVersion(browser, { historyOnly = false, uuid = false, suppli
     await reader.context().close();
     await upgraded.context().close();
     assert.match(await p.textContent('#recoveredWork'), /A heron flew/);
+    const html = await exportMira(p);
+    assert.match(html, /city skyline/);
+    assert.ok(html.includes(owner));
+    assert.doesNotMatch(html, /A heron flew/);
+    assert.ok(!html.includes(oldId));
+    await p.context().close();
+}
+
+async function exportMira(p) {
     await p.route('**/jszip@*/dist/jszip.min.js', r => r.fulfill({
         path: require.resolve('jszip/dist/jszip.min.js'), contentType: 'application/javascript'
     }));
@@ -655,12 +664,7 @@ async function mixedVersion(browser, { historyOnly = false, uuid = false, suppli
     const zip = await require('jszip').loadAsync(fs.readFileSync(await download.path()));
     const pages = zip.file(/Portfolio\.html$/);
     assert.equal(pages.length, 1);
-    const html = await pages[0].async('string');
-    assert.match(html, /city skyline/);
-    assert.ok(html.includes(owner));
-    assert.doesNotMatch(html, /A heron flew/);
-    assert.ok(!html.includes(oldId));
-    await p.context().close();
+    return pages[0].async('string');
 }
 
 async function publishArchive(p, browser, paused, text, name) {
@@ -839,6 +843,266 @@ async function partialRestore(browser, cancelSecond, action) {
     await p.context().close();
 }
 
+// The two writers share a starting roster, not a storage namespace. Pass
+// only actual uploaded Drive files to readers, never a snapshot of a writer.
+async function checkedSync(p, files, options) {
+    const result = await sync(p, files, options);
+    assert.equal(result.error, undefined);
+    return result.files;
+}
+
+async function saveEssay(p, name, id, originalText) {
+    await p.evaluate(({ name, id, originalText }) => {
+        if (!students.includes(name)) throw Error('Missing test enrollment: ' + name);
+        saveStudentSession(name, { id, originalText, createdAt: new Date().toISOString() });
+    }, { name, id, originalText });
+}
+
+async function correctMira(p) {
+    await p.evaluate(async () => {
+        wftTextInput = async () => 'Myra';
+        await renameStudent('Mira');
+    });
+    assert.ok(await p.evaluate(() => students.includes('Myra') && !students.includes('Mira')));
+}
+
+const unseenText = 'Two beavers cut a tree down.';
+const classmateText = 'A red kite flew above the trees.';
+const legacyText = 'A red dragonfly landed on my shoulder.';
+
+function archiveOf(files) {
+    const refs = files.portfolio.__syncMeta?.unassigned;
+    assert.equal(refs?.length, 1, 'Expected one referenced recovery file');
+    assert.ok(files[refs[0]]?.work?.length);
+    return refs[0];
+}
+
+async function twoWriters(browser, replace, renameReplacement = false) {
+    const a = await open(browser, {});
+    await a.evaluate(() => { addStudent('Seth'); addStudent('Mira'); });
+    let files = await snapshot(a);
+    const prior = files.settings.studentIdMap.Mira;
+    if (!replace) {
+        await saveEssay(a, 'Mira', 'shared', 'We found a beaver dam.');
+        files = await checkedSync(a, files);
+    }
+    const b = await open(browser, await a.evaluate(() => ({ ...localStorage })));
+    await saveEssay(a, 'Mira', 'unseen', unseenText);
+    files = await checkedSync(a, files);
+    assert.ok(files.portfolio.Mira.sessions.some(s => s.id === 'unseen' && s.studentId === prior));
+    assert.ok(!JSON.stringify((await snapshot(b)).portfolio).includes(unseenText));
+    await a.context().close();
+    if (replace) {
+        await b.evaluate(async () => { await removeStudent('Mira'); addStudent('Mira'); });
+        const owner = (await snapshot(b)).settings.studentIdMap.Mira;
+        assert.ok(owner && owner !== prior);
+        if (renameReplacement) await correctMira(b);
+    } else await correctMira(b);
+    files = await checkedSync(b, files);
+    await saveEssay(b, 'Seth', 'classmate', classmateText);
+    files = await checkedSync(b, files);
+    const c = await open(browser, {});
+    files = await checkedSync(c, files);
+    await reload(c);
+    for (const state of [files, await snapshot(b), await snapshot(c)]) {
+        assert.deepEqual(state.portfolio.Seth.sessions.map(s => s.originalText), [classmateText]);
+        if (replace) {
+            const replacement = state.settings.studentIdMap[renameReplacement ? 'Myra' : 'Mira'];
+            assert.ok(replacement && replacement !== prior);
+            assert.ok(!JSON.stringify(state.portfolio).includes(unseenText));
+        } else {
+            assert.equal(state.settings.studentIdMap.Myra, prior);
+            assert.ok(!state.portfolio.Mira);
+            assert.deepEqual(state.portfolio.Myra.sessions.map(s => [s.id, s.studentId, s.originalText]).sort(),
+                [['shared', prior, 'We found a beaver dam.'], ['unseen', prior, unseenText]]);
+        }
+    }
+    if (replace) {
+        const copy = await downloadRecovery(c, unseenText);
+        assert.deepEqual(copy.work, files[archiveOf(files)].work);
+        assert.ok(copy.work.some(row => row.studentId === prior && row.sessions.some(s => s.id === 'unseen')));
+        await saveEssay(c, 'Seth', 'another', 'I let out more string.');
+        files = await checkedSync(c, files);
+        assert.deepEqual(files.portfolio.Seth.sessions.map(s => s.id).sort(), ['another', 'classmate']);
+    }
+    await Promise.all([b, c].map(p => p.context().close()));
+}
+
+async function heldEssay(browser, multiple = false) {
+    const old = await open(browser, {}, legacy);
+    await old.evaluate(() => { addStudent('Mira'); addStudent('Seth'); });
+    await saveEssay(old, 'Mira', 'original', legacyText);
+    if (multiple) await saveEssay(old, 'Mira', 'changing', 'The first draft of my story.');
+    const original = await snapshot(old);
+    await old.context().close();
+    const p = await open(browser, {});
+    await p.evaluate(() => { wftConfirm = async () => false; });
+    const paused = await sync(p, original);
+    assert.match(paused.error || '', /Student ID conflict/i);
+    assert.deepEqual(paused.files.portfolio, original.portfolio);
+    assert.match(await p.innerText('#recoveredList'), /Review canceled/i);
+    await keepSeparate(p, legacyText);
+    assert.match(await p.innerText('#recoveredList'), /Waiting for sync/i);
+    return { p, files: paused.files };
+}
+
+async function conflictingApproval(browser) {
+    const { p: b, files } = await heldEssay(browser);
+    const a = await open(browser, {});
+    // A restored from the same starting revision before B published the decision.
+    await checkedSync(a, files);
+    assert.equal((await snapshot(a)).portfolio.Mira.sessions[0].originalText, legacyText);
+    let shared = await checkedSync(b, files);
+    const file = archiveOf(shared);
+    assert.ok(!shared.portfolio.Mira?.sessions.length);
+    await saveEssay(a, 'Seth', 'classmate', classmateText);
+    shared = await checkedSync(a, shared);
+    const c = await open(browser, {});
+    shared = await checkedSync(c, shared);
+    // Include a legitimate piece for the same student so a real ZIP must be
+    // produced and the test cannot pass just by disabling the export button.
+    const current = 'The new spring garden is green.';
+    await saveEssay(c, 'Mira', 'current', current);
+    shared = await checkedSync(c, shared);
+    await reload(c);
+    const html = await exportMira(c);
+    assert.ok(html.includes(current));
+    assert.ok(!html.includes(legacyText), 'A separate essay returned to the student ZIP');
+    assert.equal(archiveOf(shared), file);
+    assert.deepEqual((await downloadRecovery(c, legacyText)).work, shared[file].work);
+    for (const state of [shared, await snapshot(a), await snapshot(c)]) {
+        assert.ok(!JSON.stringify(state.portfolio).includes(legacyText));
+        assert.equal(state.portfolio.Seth.sessions[0].originalText, classmateText);
+    }
+    await Promise.all([a, b, c].map(page => page.context().close()));
+}
+
+async function missingSeparateCopy(browser) {
+    const { p, files } = await heldEssay(browser);
+    const stale = await open(browser, {});
+    await checkedSync(stale, files);
+    assert.equal((await snapshot(stale)).portfolio.Mira.sessions[0].originalText, legacyText);
+    await saveEssay(p, 'Seth', 'classmate', classmateText);
+    const shared = await checkedSync(p, files);
+    const file = archiveOf(shared);
+    const copy = shared[file];
+    delete shared[file];
+    const uncertain = await sync(stale, shared);
+    assert.ok(uncertain.error && !uncertain.uploads.includes('portfolio'));
+    await reload(stale);
+    await assert.rejects(stale.evaluate(() => portfolioForZip({})), /backup/i);
+    const fresh = await open(browser, {});
+    const missing = await sync(fresh, shared);
+    assert.match(missing.error || '', /missing|archive|separate|backup/i);
+    assert.ok(!missing.uploads.includes('portfolio'));
+    assert.deepEqual((await snapshot(fresh)).portfolio.Seth?.sessions.map(s => s.originalText), [classmateText],
+        'A missing archive blocked an unaffected student');
+    const writer = await sync(p, missing.files);
+    assert.match(writer.error || '', /missing|archive|separate|backup/i);
+    assert.ok(!writer.uploads.includes('portfolio'));
+    const details = p.locator('#recoveredList details').filter({ hasText: legacyText }).first();
+    if (!await details.evaluate(d => d.open)) await details.locator('summary').click();
+    await details.getByRole('button', { name: 'Repair Drive backup' }).click();
+    const repaired = await checkedSync(p, writer.files);
+    assert.deepEqual(repaired[file], copy);
+    await checkedSync(stale, repaired);
+    assert.equal(await stale.evaluate(() => JSON.stringify(portfolioForZip({})).includes('dragonfly')), false);
+    await stale.context().close();
+    await checkedSync(fresh, repaired);
+    assert.deepEqual((await downloadRecovery(fresh, legacyText)).work, copy.work);
+    await Promise.all([fresh, p].map(page => page.context().close()));
+}
+
+async function legacyEcho(browser) {
+    const { p, files } = await heldEssay(browser);
+    const old = await open(browser, {}, legacy);
+    await checkedSync(old, files, { preId: true });
+    const separated = await checkedSync(p, files);
+    const file = archiveOf(separated);
+    await saveEssay(old, 'Seth', 'classmate', classmateText);
+    const echoed = await checkedSync(old, separated, { preId: true });
+    assert.equal(echoed.portfolio.Mira.sessions[0].originalText, legacyText);
+    await old.context().close();
+    await p.evaluate(text => { wftConfirm = async message => message.includes(text); }, classmateText);
+    let shared = await checkedSync(p, echoed);
+    await saveEssay(p, 'Seth', 'extra', 'A comet streaked overhead.');
+    shared = await checkedSync(p, shared);
+    assert.equal(archiveOf(shared), file);
+    assert.deepEqual(shared[file], separated[file]);
+    assert.ok(!shared.portfolio.Mira?.sessions.length);
+    assert.deepEqual(shared.portfolio.Seth.sessions.map(s => s.id).sort(), ['classmate', 'extra']);
+    await p.context().close();
+}
+
+async function peerDecision(browser, partial = false) {
+    const { p, files } = await heldEssay(browser, partial);
+    if (!partial) {
+        // Previous release kept the enrollment in the event and bound the
+        // portfolio ID through the filename, without separate fields.
+        await p.evaluate(() => {
+            const row = driveRecoveryBatches().find(row => row.batch.keepSeparate);
+            delete row.batch.portfolioId;
+            delete row.batch.enrollment;
+            wftLocal.setItem(row.key, JSON.stringify(row.batch));
+        });
+        await reload(p);
+    }
+    const peer = await open(browser, {});
+    const approved = await checkedSync(peer, files);
+    assert.equal(approved.portfolio.Mira.sessions[0].studentId, (await snapshot(peer)).settings.studentIdMap.Mira,
+        'An approved owner must be published before unrelated writing is saved');
+    await saveEssay(peer, 'Mira', 'second', 'I caught a lizard.');
+    const shared = await checkedSync(peer, approved);
+    const revised = 'My revised story about the forest.';
+    if (partial) shared.portfolio.Mira.sessions.find(s => s.id === 'changing').originalText = revised;
+    assert.ok(shared.portfolio.Mira.sessions.some(s => s.id === 'original'));
+    await peer.context().close();
+    const resolved = await checkedSync(p, shared);
+    await reload(p);
+    assert.doesNotMatch(await p.innerText('#recoveredList'), /Waiting for sync/i);
+    assert.match(await p.textContent('#recoveredList'), /dragonfly/);
+    const html = await exportMira(p);
+    assert.ok(html.includes('I caught a lizard.'));
+    assert.ok(!html.includes(legacyText), 'A peer approval overrode a queued separation');
+    if (partial) assert.ok(html.includes(revised));
+    assert.deepEqual(resolved.portfolio.Mira.sessions.map(s => s.id).sort(), partial ? ['changing','second'] : ['second']);
+    const fresh = await open(browser, {});
+    await checkedSync(fresh, resolved);
+    assert.deepEqual((await downloadRecovery(fresh, legacyText)).work, resolved[archiveOf(resolved)].work);
+    await fresh.context().close();
+    await p.context().close();
+}
+
+async function renameDuringReview(browser) {
+    const { p, files } = await heldEssay(browser);
+    await correctMira(p);
+    await saveEssay(p, 'Seth', 'classmate', classmateText);
+    const shared = await checkedSync(p, files);
+    const file = archiveOf(shared);
+    const fresh = await open(browser, {});
+    await checkedSync(fresh, shared);
+    assert.deepEqual((await downloadRecovery(fresh, legacyText)).work, shared[file].work);
+    assert.equal((await snapshot(fresh)).portfolio.Seth.sessions[0].originalText, classmateText);
+    assert.ok(!shared.portfolio.Myra?.sessions.length);
+    await Promise.all([p, fresh].map(page => page.context().close()));
+}
+
+async function recoveryFocus(browser) {
+    const { p, files } = await heldEssay(browser);
+    const summary = p.locator('#recoveredList summary').first();
+    assert.ok(await summary.evaluate(el => el.parentElement.open && document.activeElement === el));
+    const shared = await checkedSync(p, files);
+    archiveOf(shared);
+    assert.ok(await summary.evaluate(el => el.parentElement.open && document.activeElement === el),
+        'Drive readback collapsed the recovery panel or lost keyboard focus');
+    assert.match(await p.textContent('#recoveryAnnouncement[role=status]'), /Kept separately on Drive/);
+    await p.focus('#portfolioTabBtn');
+    await checkedSync(p, shared);
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'portfolioTabBtn');
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320);
+    await p.context().close();
+}
+
 async function unrelatedDeletion(browser) {
     const old = await open(browser, { wft_settings: { students: ['Bill'] }, wft_students: ['Bill'] }, legacy);
     const bytes = await old.evaluate(() => {
@@ -897,6 +1161,11 @@ async function unrelatedDeletion(browser) {
             retryWithWriting: b => partialRestore(b, true, 'retry'),
             upgradeCanceledReview: b => partialRestore(b, true, 'preArchive'),
             renamedRecovery: b => partialRestore(b, true, 'rename'),
+            renameWithPeer: b => twoWriters(b, false),
+            replacementWithPeer: b => twoWriters(b, true),
+            renamedReplacementWithPeer: b => twoWriters(b, true, true),
+            conflictingApproval, missingSeparateCopy, legacyEcho, peerDecision, renameDuringReview, recoveryFocus,
+            partialPeerDecision: b => peerDecision(b, true),
             legacyTabDraft,
             replaceRename: b => peers(b, 'replaceRename'),
             undatedRestore: b => partialRestore(b, false), cancelSecond: b => partialRestore(b, true),

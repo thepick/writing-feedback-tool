@@ -256,6 +256,9 @@ async function verifiedDriveRecovery(filename, source) {
     var files = await findWftFilesByNamePromise(filename, true);
     assertWftArchiveConnection(connection);
     var id = files[0]?.id;
+    if (id && source && id === source.portfolioId) {
+        throw portfolioOwnershipProblem('Drive returned the active portfolio instead of the separate backup. No writing was replaced.');
+    }
     if (!id && source) id = await uploadWftJsonFilePromise(filename, source);
     assertWftArchiveConnection(connection);
     var copy = id && await downloadWftJsonFilePromise(id);
@@ -269,37 +272,219 @@ async function verifiedDriveRecovery(filename, source) {
     return copy;
 }
 
-async function loadDriveRecovery(refs, detachedFrom) {
+// Only a complete copy whose contents match the Drive filename can repair
+// a missing file. Never substitute another batch with the same student name.
+async function localDriveRecovery(local, portfolioId) {
+    var batch = local?.batch;
+    if (!batch?.archived) return;
+    var enrollment = batch.enrollment || /^legacy-(?:drive|owner)-(.+)$/.exec(batch.event)?.[1];
+    if (!enrollment) return;
+    var copy = { format: 'wft-unassigned-v1', portfolioId: batch.portfolioId || portfolioId,
+        enrollment: enrollment, work: batch.work };
+    if (await recoveryFilename(copy) === batch.driveFile) return copy;
+}
+
+function markDriveRecovery(filename, copy) {
+    var local = recoveryForFile(filename);
+    var flags = { driveFile: filename, archived: true, portfolioId: copy.portfolioId, enrollment: copy.enrollment };
+    if (local && stableStringify(local.batch.work) === stableStringify(copy.work)) {
+        var batch = Object.assign(local.batch, flags);
+        delete batch.keepSeparate;
+        delete batch.missing;
+        delete batch.repair;
+        delete batch.superseded;
+        var raw = JSON.stringify(batch);
+        if (raw !== local.raw) wftLocal.setItem(local.key, raw);
+    } else {
+        keepRecoveryCopy('drive-archive', copy.work, null, 'unverified', flags);
+    }
+}
+
+async function loadDriveRecovery(refs, portfolioId, detached, copies, missing) {
     var connection = captureWftArchiveConnection();
+    var prefix = wftStoragePrefix;
+    function check() {
+        assertWftArchiveConnection(connection);
+        if (prefix !== wftStoragePrefix || !wftSessionCurrent() || wftWorkspaceLocked) throw studentIdentityConflict();
+    }
     for (var filename of refs) {
         var local = recoveryForFile(filename);
-        if (local?.batch.archived) continue;
+        // An interrupted attempt can leave an uncommitted file next to the
+        // original. Retry its review before treating it as a published decision.
+        if (detached && local && !local.batch.archived) continue;
+        var backup = await localDriveRecovery(local, portfolioId);
+        check();
         var copy;
         try {
-            copy = await verifiedDriveRecovery(filename);
+            var repairing = backup && local.batch.repair && wftLocal.getItem(local.key) === local.raw;
+            copy = await verifiedDriveRecovery(filename, repairing ? backup : undefined);
         } catch (error) {
-            assertWftArchiveConnection(connection);
-            // Detached files can be incomplete or belong to another class.
-            // They do not authorize a portfolio replacement.
-            if (!detachedFrom || (!error.wftPortfolioRecovery && error.status !== 404)) throw error;
-            wftDebugWarn('Could not read an unlinked Drive backup.', error);
+            check();
+            if (!error.wftPortfolioRecovery && error.status !== 404) throw error;
+            if (detached && !local?.batch.archived) continue;
+            missing.push(filename);
+            if (backup) copies.set(filename, backup);
+            if (local && wftLocal.getItem(local.key) === local.raw) {
+                local.batch.missing = backup ? 'repairable' : 'restore';
+                delete local.batch.repair;
+                wftLocal.setItem(local.key, JSON.stringify(local.batch));
+            }
             continue;
         }
-        assertWftArchiveConnection(connection);
-        if (!wftSessionCurrent() || wftWorkspaceLocked) throw studentIdentityConflict();
-        if (detachedFrom && copy.portfolioId !== detachedFrom) continue;
-        if (local && wftLocal.getItem(local.key) === local.raw) {
-            if (stableStringify(local.batch.work) !== stableStringify(copy.work)) {
-                throw portfolioSyncProblem('A recovery copy changed on this device. Download it before retrying sync.');
+        check();
+        if (detached && copy.portfolioId !== portfolioId) continue;
+        copies.set(filename, copy);
+        markDriveRecovery(filename, copy);
+    }
+    if (refs.size) showRecoveredWork();
+}
+
+// A Drive backup is a durable separation decision. Match session IDs and
+// immutable owners, never just a display name. Older untagged copies need
+// an exact essay comparison when the label or enrollment has changed.
+function separationIndex(copies) {
+    var byId = new Map();
+    for (var copy of copies) {
+        for (var row of copy.work) {
+            for (var piece of row.sessions) {
+                var key = getSessionKey(piece);
+                if (!key) continue;
+                if (!byId.has(key)) byId.set(key, []);
+                byId.get(key).push({ name: row.name, id: piece.studentId || row.studentId, piece: piece });
             }
-            local.batch.archived = true;
-            delete local.batch.keepSeparate;
-            wftLocal.setItem(local.key, JSON.stringify(local.batch));
-            showRecoveredWork();
-        } else {
-            keepRecoveryCopy('drive-archive', copy.work, null, 'unverified', { driveFile: filename, archived: true });
         }
     }
+    return byId;
+}
+
+function separatedPiece(index, name, owner, piece) {
+    var candidates = index.get(getSessionKey(piece));
+    if (!candidates) return false;
+    var id = piece.studentId || owner;
+    return candidates.some(function(row) {
+        if (row.id && id && row.id !== id) return false;
+        return row.name === name || (id && row.id === id) ||
+            getSessionOriginalText(piece) === getSessionOriginalText(row.piece);
+    });
+}
+
+function excludeSeparatedWriting(portfolio, index, exporting) {
+    if (!index.size) return false;
+    var changed = false;
+    for (var name of Object.keys(portfolio)) {
+        var record = portfolio[name];
+        if (!isWftPortfolioStudentKey(name)) continue;
+        var kept = record.sessions.filter(function(piece) {
+            if (!separatedPiece(index, name, record.studentId, piece)) return true;
+            // A later revision must not silently vanish with its predecessor.
+            if (!exporting && !index.get(getSessionKey(piece)).some(function(row) {
+                return sameRecoveryVersion(name, piece, row.piece);
+            })) throw portfolioSyncProblem('A separated essay has a different revision for ' + name +
+                '. Both copies were kept. Download a backup and review the writing before syncing.');
+            return false;
+        });
+        if (kept.length === record.sessions.length) continue;
+        changed = true;
+        if (kept.length) record.sessions = kept;
+        else delete portfolio[name];
+    }
+    return changed;
+}
+
+// A session may be revised or renamed, but cannot simply disappear when
+// replacing a shared file. Validate the original inputs, before filtering.
+function assertPortfolioCoverage(sources, merged, history, copies) {
+    var active = new Map(), archived = separationIndex(copies.values());
+    for (var name of Object.keys(merged)) {
+        var record = merged[name];
+        for (var piece of record.sessions) {
+            active.set(getSessionKey(piece), { name: name, id: piece.studentId || record.studentId });
+        }
+    }
+    for (var source of sources) {
+        var portfolio = normalizePortfolioShape(source);
+        for (var name of Object.keys(portfolio)) {
+            var key = getDeletedStudentKey(name);
+            var deletion = history.deletedStudents[key];
+            var removed = deletion && isStudentDeletedByTombstone(name, history, true) &&
+                !renamedStudentTarget(name, renameSourceId(name, history), history);
+            for (var piece of portfolio[name].sessions) {
+                var id = piece.studentId || portfolio[name].studentId;
+                var session = getSessionKey(piece);
+                var target = active.get(session);
+                var move = history.sessionMoves?.[JSON.stringify([name, session])];
+                var moved = move && moveMatchesStudent(move, id, history.restoredStudents[key]);
+                var included = target && (id ? id === target.id : target.name === name ||
+                    (moved && target.name === move.to));
+                var separate = separatedPiece(archived, name, id, piece) &&
+                    archived.get(session).some(function(row) { return sameRecoveryVersion(name, piece, row.piece); });
+                if (included && separate) throw portfolioOwnershipProblem('Separate writing for ' + name + ' cannot be published in a student portfolio.');
+                if (included || separate || (removed && (!id || !deletion.studentId || deletion.studentId === id))) continue;
+                if (isStudentSessionDeleted(session, id, history, piece.updatedAt || piece.createdAt, piece.lamportClock, name)) continue;
+                if (moved && (isStudentDeletedByTombstone(move.to, history, true) ||
+                    isStudentSessionDeleted(session, id, history, piece.updatedAt || piece.createdAt, piece.lamportClock, move.to))) continue;
+                throw portfolioOwnershipProblem('Writing for ' + name + ' is missing from the proposed upload. Drive was left unchanged. Sync again after reviewing the class.');
+            }
+        }
+    }
+}
+
+function sameRecoveryVersion(name, a, b) {
+    function version(piece) {
+        var clean = normalizePortfolioShape({ [name]: { sessions: [piece] } })[name].sessions[0];
+        delete clean.studentId;
+        delete clean.normalizedAt;
+        return stableStringify(clean);
+    }
+    return version(a) === version(b);
+}
+
+function driveRecoveryBatches() {
+    var rows = [];
+    for (var key of wftLocal.keys()) {
+        if (!key.startsWith(WFT_RECOVERED_PREFIX)) continue;
+        var raw = wftLocal.getItem(key), batch;
+        try { batch = readRecoveryBatch(raw); } catch (e) { continue; }
+        if (batch.driveFile) rows.push({ key: key, raw: raw, batch: batch });
+    }
+    return rows;
+}
+
+// Decisions apply to the exact reviewed version. An old action must not
+// remain queued against changed work, or attach itself to a later namesake.
+// An approval may have supplied an ID since the teacher queued separation.
+// Honor the decision only for that exact enrollment and the same essays.
+function queuedPeerSeparations(portfolio, fileId) {
+    var matches = [];
+    for (var saved of driveRecoveryBatches()) {
+        var batch = saved.batch;
+        if (!batch.keepSeparate || batch.archived || !batch.expectedId ||
+            (batch.portfolioId && batch.portfolioId !== fileId)) continue;
+        var record = Object.values(portfolio).find(function(row) { return row.studentId === batch.expectedId; });
+        if (!record) continue;
+        saved.work = batch.work.map(function(row) {
+            return Object.assign({}, row, { sessions: row.sessions.filter(function(piece) {
+                return sameLegacyPiece(record, piece, batch.expectedId);
+            }) });
+        }).filter(function(row) { return row.sessions.length; });
+        if (saved.work.length) matches.push(saved);
+    }
+    return matches;
+}
+
+function reconcileRecoveryQueue(review, portfolioId) {
+    var changed = false;
+    for (var saved of driveRecoveryBatches()) {
+        var batch = saved.batch;
+        if (batch.archived || !batch.keepSeparate || (batch.portfolioId && batch.portfolioId !== portfolioId) ||
+            review.activeFiles?.has(batch.driveFile)) continue;
+        if (wftLocal.getItem(saved.key) !== saved.raw) continue;
+        delete batch.keepSeparate;
+        batch.superseded = true;
+        wftLocal.setItem(saved.key, JSON.stringify(batch));
+        changed = true;
+    }
+    if (changed) showRecoveredWork();
 }
 
 // Keep prior-ID sessions and unidentified siblings separate. Old clients
@@ -327,6 +512,7 @@ async function reviewLegacyDriveWriting(review, cloud, history, local, fileId, d
     }
     var held = [];
     review.archives = [];
+    review.activeFiles = new Set();
     var keys = ['wft_students', 'wft_settings', 'wft_deletions', 'wft_portfolio'];
     var prefix = wftStoragePrefix;
     var before = keys.map(function(key) { return wftLocal.getItem(key); });
@@ -336,18 +522,46 @@ async function reviewLegacyDriveWriting(review, cloud, history, local, fileId, d
         if (wftWorkspaceLocked || !wftSessionCurrent() || prefix !== wftStoragePrefix ||
             keys.some(function(key, i) { return wftLocal.getItem(key) !== before[i]; })) throw studentIdentityConflict(name);
     }
+    for (var queued of review.queued || []) {
+        var batch = queued.batch;
+        var enrollment = batch.enrollment || /^legacy-drive-(.+)$/.exec(batch.event)?.[1];
+        var data = { format: 'wft-unassigned-v1', portfolioId: fileId, enrollment: enrollment, work: batch.work };
+        if (await recoveryFilename(data) !== batch.driveFile || wftLocal.getItem(queued.key) !== queued.raw) {
+            throw studentIdentityConflict();
+        }
+        data.work = queued.work;
+        var file = await recoveryFilename(data);
+        requireCurrent();
+        review.activeFiles.add(batch.driveFile);
+        review.archives.push({ filename: file, data: data, decision: queued });
+    }
     for (var [name, sessions] of review) {
         requireCurrent(name);
         var key = getDeletedStudentKey(name);
-        var marker = history.restoredStudents[key];
-        var id = wftStudentId(name) || legacyStudentId(name, marker);
+        var marker = review.markers?.get(name) || history.restoredStudents[key];
+        var id = wftStudentId(name) || marker.studentId || legacyStudentId(name, marker);
         var retired = review.retired?.has(name);
-        var work = retired ? retiredDriveWork(name, downloaded[name]) : [{ name: name, sessions: sessions }];
+        var work = retired ? retiredDriveWork(name, { sessions: sessions }) : [{ name: name, sessions: sessions }];
         var archive = cloneWftJson({ format: 'wft-unassigned-v1', portfolioId: fileId, enrollment: marker.restoredAt, work: work });
         var filename = await recoveryFilename(archive);
         requireCurrent(name);
         var priorWork = [{ name: name, studentId: id, sessions: sessions }];
         var saved = recoveryForFile(filename, 'legacy-drive-' + marker.restoredAt, priorWork);
+        if (!saved && retired && review.markers?.has(name)) {
+            // A rename may replace the old enrollment timestamp. Only reuse
+            // the same student's decision for the exact same untagged pieces.
+            saved = driveRecoveryBatches().find(function(row) {
+                var b = row.batch;
+                return b.keepSeparate && b.expectedId === id && b.portfolioId === fileId &&
+                    stableStringify(b.work) === stableStringify(archive.work);
+            });
+            if (saved) {
+                archive.enrollment = saved.batch.enrollment;
+                filename = await recoveryFilename(archive);
+                requireCurrent(name);
+            }
+        }
+        review.activeFiles.add(filename);
         if (!retired && saved && !saved.batch.driveFile) {
             // The old format put the proposed owner on the recovery row.
             // Keep that candidate local, outside the unassigned Drive file.
@@ -367,7 +581,8 @@ async function reviewLegacyDriveWriting(review, cloud, history, local, fileId, d
         var optedOut = matches && saved.batch.driveFile === filename && saved.batch.keepSeparate;
         if (optedOut || (retired && work.every(function(row) { return row.studentId; }))) {
             review.archives.push({ filename: filename, data: archive, decision: optedOut ? saved : null });
-            if (!optedOut) keepRecoveryCopy('legacy-owner-' + marker.restoredAt, archive.work, null, 'unverified', { driveFile: filename });
+            if (!optedOut) keepRecoveryCopy('legacy-owner-' + marker.restoredAt, archive.work, null, 'unverified',
+                { driveFile: filename, portfolioId: fileId, enrollment: archive.enrollment });
             excludeReviewedSessions(cloud, name, sessions);
             continue;
         }
@@ -396,6 +611,7 @@ async function reviewLegacyDriveWriting(review, cloud, history, local, fileId, d
             continue;
         }
         checkedStudentId(name, [id, portfolioStudentId(name, cloud[name])]);
+        review.approved = true;
         cloud[name].studentId = id;
         sessions.forEach(function(s) { s.studentId = id; });
     }
@@ -408,7 +624,7 @@ async function reviewLegacyDriveWriting(review, cloud, history, local, fileId, d
     requireCurrent();
     for (var row of held) {
         keepRecoveryCopy('legacy-drive-' + row.marker.restoredAt, row.work, null, row.reason,
-            { driveFile: row.filename, expectedId: row.studentId });
+            { driveFile: row.filename, expectedId: row.studentId, portfolioId: fileId, enrollment: row.marker.restoredAt });
     }
     review.verify = async function() {
         if (versions !== await driveVersions() ||
@@ -536,6 +752,7 @@ function initializeStudentIdentity() {
             var id = (deleted || marker) && portfolioStudentId(name, portfolio[name]);
             // A name match cannot retire a different student's unlisted work.
             if (deleted && history.deletedStudents[key].studentId && history.deletedStudents[key].studentId !== id) return;
+            if (renamedStudentTarget(name, id, history)) return;
             var retired = retiredStudentId(marker, id);
             if (deleted || retired) {
                 var sessions = unaccountedStudentSessions(name, portfolio[name], history);
@@ -639,6 +856,10 @@ function stageStudentDirectory(change, settings, previous) {
         var marker = history.restoredStudents[getDeletedStudentKey(name)];
         if (!id) id = prior.includes(from) ? legacyStudentId(from, getDeletionsData().restoredStudents[getDeletedStudentKey(from)]) : newStudentId();
         if (marker && (from !== name || !prior.includes(name))) marker.studentId = id;
+        if (marker && from !== name && getDeletedStudentKey(name) !== getDeletedStudentKey(from)) {
+            var old = history.deletedStudents[getDeletedStudentKey(from)];
+            if (old && old.studentName === from) old.studentId = checkedStudentId(from, [old.studentId, id]);
+        }
         if (marker && from !== name && getDeletedStudentKey(name) === getDeletedStudentKey(from)) {
             var previousMarker = getDeletionsData().restoredStudents[getDeletedStudentKey(from)];
             if (previousMarker && previousMarker.studentId === id && previousMarker.previousStudentId) {

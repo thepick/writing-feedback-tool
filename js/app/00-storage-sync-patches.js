@@ -5038,6 +5038,33 @@ function deletionFollowsReplacement(marker, owner, log) {
         Date.parse(restore.restoredAt) < Date.parse(marker.deletedAt) && retiredStudentId(restore, owner);
 }
 
+// Older copies could rename a legacy enrollment before persisting its
+// directory. Only use the source enrollment, never the new name or clock.
+function renameSourceId(name, history) {
+    var key = getDeletedStudentKey(name);
+    var deletion = history.deletedStudents[key];
+    if (!deletion || deletion.studentId) return deletion?.studentId;
+    var source = history.restoredStudents[key];
+    if (source?.studentId) return source.studentId;
+    if (source?.reason === 'teacher_readd' && !source.previousStudentId &&
+        Number.isFinite(Date.parse(source.restoredAt))) return legacyStudentId(name, source);
+}
+
+// The change log gets to a peer before settings. A spelling correction
+// retires the original label but restores the same ID under the new one.
+function renamedStudentTarget(name, id, history) {
+    if (!id || renameSourceId(name, history) !== id ||
+        !isStudentDeletedByTombstone(name, history, true)) return '';
+    var target = '';
+    for (var marker of Object.values(history.restoredStudents)) {
+        if (marker.studentId !== id || !marker.studentName || marker.studentName === name ||
+            isStudentDeletedByTombstone(marker.studentName, history, true)) continue;
+        if (target && target !== marker.studentName) throw studentIdentityConflict(name);
+        target = marker.studentName;
+    }
+    return target;
+}
+
 function applyDeletionsToPortfolio(portfolio, deletions, options) {
     var review = options && options.review;
     var cleanPortfolio = normalizePortfolioShape(portfolio || {});
@@ -5048,38 +5075,80 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
     var settings = getRawSettings() || {};
     var studentName;
 
+    function holdRetired(name, marker, sessions) {
+        if (!sessions.length) return;
+        if (!review) throw studentIdentityConflict(name);
+        (review.retired ||= new Set()).add(name);
+        (review.markers ||= new Map()).set(name, marker);
+        review.set(name, sessions);
+    }
+
     for (studentName in cleanPortfolio) {
         if (!Object.prototype.hasOwnProperty.call(cleanPortfolio, studentName)) continue;
 
+        var studentData = cloneWftJson(cleanPortfolio[studentName]);
+        var enrollment = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
+        var currentId = typeof portfolioStudentId === 'function' ? portfolioStudentId(studentName, studentData) : studentData.studentId;
         if (isStudentDeletedByTombstone(studentName, cleanDeletions)) {
             var deletion = cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)];
             var deletedId = deletion.studentId;
-            var currentId = typeof portfolioStudentId === "function" ? portfolioStudentId(studentName, cleanPortfolio[studentName]) : cleanPortfolio[studentName].studentId;
-            if (deletedId && currentId && deletedId !== currentId) {
+            var sourceId = options?.remote && review && typeof renameSourceId === 'function' &&
+                renameSourceId(studentName, cleanDeletions);
+            var target = sourceId && renamedStudentTarget(studentName, sourceId, cleanDeletions);
+            if (target && (!currentId || currentId === sourceId)) {
+                // A move list can only mention essays known to the renaming
+                // device. Keep newly arrived work under its immutable ID.
+                if (wftStudentId(target, settings) !== sourceId) throw studentIdentityConflict(studentName);
+                var remaining = unaccountedStudentSessions(studentName, studentData, cleanDeletions, target);
+                var unknown = remaining.filter(function(piece) { return !piece.studentId; });
+                holdRetired(studentName, { studentId: sourceId, studentName: studentName,
+                    restoredAt: enrollment?.restoredAt || deletion.deletedAt }, unknown);
+                var tagged = remaining.filter(function(piece) { return piece.studentId === sourceId; });
+                if (tagged.length) {
+                    if (Object.hasOwn(result, target) || Object.hasOwn(cleanPortfolio, target)) throw studentIdentityConflict(target);
+                    result[target] = { studentId: sourceId, sessions: tagged };
+                }
+                continue;
+            }
+            if (target || (deletedId && currentId && deletedId !== currentId)) {
                 // Never drop previously unseen work just because its owner retired.
                 if (deletionFollowsReplacement(deletion, currentId, cleanDeletions)) {
                     var retiredLog = { records: getWftDeletionRecords(cleanDeletions).filter(function(record) {
                         return record && record.studentId === currentId;
                     }) };
-                    if (cleanPortfolio[studentName].sessions.every(function(session) {
-                        return isStudentSessionDeleted(getSessionKey(session), currentId, retiredLog,
+                    var unseen = cleanPortfolio[studentName].sessions.filter(function(session) {
+                        return !isStudentSessionDeleted(getSessionKey(session), currentId, retiredLog,
                             session.updatedAt || session.createdAt, session.lamportClock, studentName);
-                    })) continue;
+                    });
+                    if (!unseen.length) continue;
+                    // A replacement can itself be renamed before the original
+                    // owner's last upload arrives. Only a proven prior ID with
+                    // a live successor may pass preflight for separate storage.
+                    if (options?.remote && renamedStudentTarget(studentName, deletedId, cleanDeletions) &&
+                        unseen.every(function(piece) { return piece.studentId === currentId; })) {
+                        if (options.preflight) continue;
+                        if (!Object.values(settings.studentIdMap || {}).includes(currentId)) {
+                            holdRetired(studentName, enrollment, unseen);
+                            continue;
+                        }
+                    }
                 }
                 throw portfolioOwnershipProblem('A deletion belongs to a different student named ' + studentName + '. Download a backup and review the class before syncing.');
             }
             continue;
         }
 
-        var studentData = cloneWftJson(cleanPortfolio[studentName]);
-        var enrollment = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
         if (options?.remote && enrollment && typeof priorLegacyOwner === 'function' &&
-            priorLegacyOwner(studentName, enrollment, portfolioStudentId(studentName, studentData))) {
-            if (studentData.sessions.length) {
-                if (!review) throw studentIdentityConflict(studentName);
-                (review.retired ||= new Set()).add(studentName);
-                review.set(studentName, studentData.sessions);
-            }
+            priorLegacyOwner(studentName, enrollment, currentId)) {
+            holdRetired(studentName, enrollment, studentData.sessions);
+            continue;
+        }
+        if (options?.remote && enrollment && typeof retiredStudentId === 'function' && retiredStudentId(enrollment, currentId)) {
+            var unaccounted = unaccountedStudentSessions(studentName, studentData, cleanDeletions);
+            // A current student with another label is not a retired owner.
+            // A missing move in that case needs review, never a silent archive.
+            if (unaccounted.length && Object.values(settings.studentIdMap || {}).includes(currentId)) throw studentIdentityConflict(studentName);
+            holdRetired(studentName, enrollment, unaccounted);
             continue;
         }
         var sessions = Array.isArray(studentData.sessions) ? studentData.sessions : [];
@@ -5458,12 +5527,13 @@ function noteDuplicateWftFiles(filename, files) {
     }
 }
 
-function downloadAndMergeDuplicatePortfolios(files, localPortfolio, refs) {
+function downloadAndMergeDuplicatePortfolios(files, localPortfolio, refs, sources) {
     var chain = Promise.resolve(normalizePortfolioShape(localPortfolio));
 
     files.forEach(function (file) {
         chain = chain.then(function (current) {
             return downloadWftJsonFilePromise(file.id, true).then(function (data) {
+                if (sources) sources.push(data);
                 if (refs && data.__syncMeta?.unassigned) driveRecoveryRefs(data).forEach(function(ref) { refs.add(ref); });
                 return mergeWftPortfolios(current, applyDeletionsToPortfolio(data, getDeletionsData(), { remote: true }));
             });
@@ -5711,7 +5781,7 @@ function syncWftDeletionsIfNeeded(reason) {
             Object.entries(normalizePortfolioShape(data)).forEach(function(pair) {
                 if (isStudentDeletedByTombstone(pair[0], log, true)) targeted[pair[0]] = pair[1];
             });
-            applyDeletionsToPortfolio(targeted, log, { remote: true });
+            applyDeletionsToPortfolio(targeted, log, { remote: true, preflight: true });
         }
         var files = await findWftFilesByNamePromise(WFT_PORTFOLIO_FILENAME);
         for (var file of files) verify(await downloadWftJsonFilePromise(file.id, true));
@@ -6095,7 +6165,11 @@ function syncWftPortfolioIfNeeded(reason) {
     }
 
     var refs = new Set(), discovered = new Set(), expectedFile = { id: null };
+    var copies = new Map(), missingCopies = [], sources = [];
     async function publish(portfolio, hash) {
+        if (sources.length && typeof assertPortfolioCoverage === 'function') {
+            assertPortfolioCoverage(sources, portfolio, getDeletionsData(), copies);
+        }
         var outgoing = refs.size ? Object.assign(Object.create(null), portfolio, {
             __syncMeta: { unassigned: Array.from(refs) }
         }) : portfolio;
@@ -6110,7 +6184,10 @@ function syncWftPortfolioIfNeeded(reason) {
                 throw portfolioSyncProblem('Drive did not confirm the saved writing. Keep this tab open and retry.');
             }
         }
-        if (refs.size) await loadDriveRecovery(refs);
+        if (refs.size) {
+            copies.forEach(function(copy, name) { markDriveRecovery(name, copy); });
+            showRecoveredWork();
+        }
         wftSyncState.portfolioFileId = fileId || wftSyncState.portfolioFileId;
         recordPortfolioSync(hash);
         return true;
@@ -6129,6 +6206,7 @@ function syncWftPortfolioIfNeeded(reason) {
             }
 
             if (!canonical) {
+                if (wftLocal.getItem('wft_unverified_archives')) throw portfolioSyncProblem('Restore the original Drive portfolio and missing backup before syncing.');
                 if (!hadPending) {
                     if (Object.keys(localPortfolio).some(function(name) { return localPortfolio[name].sessions.length; })) {
                         wftSyncState.portfolioNeedsApproval = true;
@@ -6146,7 +6224,7 @@ function syncWftPortfolioIfNeeded(reason) {
                 return publish(outgoing, getPortfolioFingerprint(outgoing));
             }
 
-            return downloadAndMergeDuplicatePortfolios(files.filter(function(f) { return f.id !== canonical.id; }), localPortfolio, refs).then(function (mergedFromDuplicates) {
+            return downloadAndMergeDuplicatePortfolios(files.filter(function(f) { return f.id !== canonical.id; }), localPortfolio, refs, sources).then(function (mergedFromDuplicates) {
                 var cloudNormalized;
                 var cloudHash;
                 var merged;
@@ -6156,26 +6234,48 @@ function syncWftPortfolioIfNeeded(reason) {
                 return downloadWftJsonFilePromise(canonical.id, true, expectedFile).then(async function (cloudPortfolio) {
                     if (hasNewerLocalPortfolio()) return false;
                     validateWftPortfolioShape(cloudPortfolio);
+                    sources.push(cloudPortfolio);
                     if (cloudPortfolio.__syncMeta?.unassigned !== undefined) {
                         driveRecoveryRefs(cloudPortfolio).forEach(function(ref) { refs.add(ref); });
                     }
-                    if (refs.size) {
-                        await loadDriveRecovery(refs);
+                    var incoming = cloudPortfolio, separated = false;
+                    var unresolved = wftLocal.getItem('wft_unverified_archives');
+                    if (unresolved) {
+                        var priorCheck = JSON.parse(unresolved);
+                        if (priorCheck.portfolioId !== canonical.id) throw portfolioSyncProblem('Check the original Drive portfolio and its missing backup before syncing.');
+                        priorCheck.files.forEach(function(filename) { refs.add(filename); });
+                    }
+                    if (refs.size || discovered.size) {
+                        refs.forEach(function(filename) { discovered.delete(filename); });
+                        await loadDriveRecovery(refs, canonical.id, false, copies, missingCopies);
+                        await loadDriveRecovery(discovered, canonical.id, true, copies, missingCopies);
                         if (hasNewerLocalPortfolio()) return false;
+                        copies.forEach(function(copy, filename) { refs.add(filename); });
+                        // A device without the archive cannot tell which of its
+                        // local essays were separated. Remember across reloads.
+                        var unknown = missingCopies.filter(function(filename) { return !copies.has(filename); });
+                        if (unknown.length) wftLocal.setItem('wft_unverified_archives', JSON.stringify({ portfolioId: canonical.id, files: unknown }));
+                        else if (unresolved && wftLocal.getItem('wft_unverified_archives') === unresolved) wftLocal.removeItem('wft_unverified_archives');
+                        var exclusions = separationIndex(copies.values());
+                        incoming = normalizePortfolioShape(cloudPortfolio);
+                        separated = excludeSeparatedWriting(incoming, exclusions);
+                        excludeSeparatedWriting(mergedFromDuplicates, exclusions);
+                        excludeSeparatedWriting(localPortfolio, exclusions);
                     }
                     var review = new Map();
                     var held = [];
                     var history = getDeletionsData();
-                    cloudNormalized = applyDeletionsToPortfolio(cloudPortfolio, history, { remote: true, review: review });
-                    if (review.size) {
+                    cloudNormalized = applyDeletionsToPortfolio(incoming, history, { remote: true, review: review });
+                    if (typeof queuedPeerSeparations === 'function') review.queued = queuedPeerSeparations(cloudNormalized, canonical.id);
+                    if (review.size || review.queued?.length) {
                         held = await reviewLegacyDriveWriting(review, cloudNormalized, history, localPortfolio, canonical.id, cloudPortfolio);
                         if (hasNewerLocalPortfolio()) return false;
-                    } else if (discovered.size) {
-                        // Never infer a teacher decision from an interrupted upload.
-                        // Only recover detached backups after active reviews are clear.
-                        refs.forEach(function(filename) { discovered.delete(filename); });
-                        await loadDriveRecovery(discovered, canonical.id);
-                        if (hasNewerLocalPortfolio()) return false;
+                        if (review.queued?.length) {
+                            var queuedIndex = separationIndex(review.queued);
+                            excludeSeparatedWriting(cloudNormalized, queuedIndex);
+                            excludeSeparatedWriting(mergedFromDuplicates, queuedIndex);
+                            excludeSeparatedWriting(localPortfolio, queuedIndex);
+                        }
                     }
                     cloudHash = getPortfolioFingerprint(cloudNormalized);
                     merged = mergeWftPortfolios(applyDeletionsToPortfolio(mergedFromDuplicates || localPortfolio, getDeletionsData()), cloudNormalized);
@@ -6184,20 +6284,28 @@ function syncWftPortfolioIfNeeded(reason) {
                     if (typeof bindMergedPortfolio === 'function') bindMergedPortfolio(merged);
                     mergedHash = getPortfolioFingerprint(merged);
 
-                    if (mergedHash !== getPortfolioFingerprint(original)) {
-                        savePortfolioLocalOnly(merged, "cloud-merge");
-                        // Persist approved IDs before rendering recovery status
-                        // or pausing the rest of the sync for unverified work.
-                        if (review.size) {
-                            initializeStudentIdentity();
-                            if (wftIdentityFailure) throw wftIdentityFailure;
-                        }
+                    var portfolioChanged = mergedHash !== getPortfolioFingerprint(original);
+                    if (portfolioChanged) savePortfolioLocalOnly(merged, "cloud-merge");
+                    // A canceled first review can leave the portfolio empty.
+                    // Persist the roster IDs before the teacher can rename it.
+                    var directoryChanged = review.size && initializeStudentIdentity();
+                    if (review.size && wftIdentityFailure) throw wftIdentityFailure;
+                    if (directoryChanged) {
+                        renderStudentList();
+                        populateStudentDropdown();
+                    }
+                    if (portfolioChanged || directoryChanged) {
                         reconcileSavedReport();
                         storedPortfolio = wftLocal.getItem('wft_portfolio');
                         refreshPortfolioUiAfterCloudMerge();
                         if (typeof showRecoveredWork === 'function') showRecoveredWork();
                     }
 
+                    if (missingCopies.length) {
+                        throw portfolioSyncProblem('Separate Drive backup missing or unreadable: ' + missingCopies.join(', ') +
+                            '. Other writing is available locally. Repair from Recovered work on the original device or restore the file in Drive, then sync again.');
+                    }
+                    if (typeof reconcileRecoveryQueue === 'function') reconcileRecoveryQueue(review, canonical.id);
                     if (held.length) {
                         var conflict = studentIdentityConflict(held.join(', '));
                         conflict.message = 'Student ID conflict for ' + held.join(', ') +
@@ -6219,13 +6327,14 @@ function syncWftPortfolioIfNeeded(reason) {
                         }
                     }
                     var archives = review.archives || [];
-                    var requested = archives.some(function(entry) { return entry.decision; });
+                    var requested = separated || review.approved || archives.some(function(entry) { return entry.decision; });
                     if ((hadPending || files.length > 1 || requested) && (mergedHash !== cloudHash ||
                         getPortfolioFingerprint(normalizePortfolioShape(cloudPortfolio)) !== mergedHash)) {
                         if (archives.length) {
                             var settingsBefore = wftLocal.getItem('wft_settings');
                             for (var entry of archives) {
                                 await verifiedDriveRecovery(entry.filename, entry.data);
+                                copies.set(entry.filename, entry.data);
                                 refs.add(entry.filename);
                             }
                             await review.verify();
@@ -6235,7 +6344,14 @@ function syncWftPortfolioIfNeeded(reason) {
                             })) throw studentIdentityConflict();
                         }
                         wftSyncLog("[WFT Sync][PORTFOLIO] decision", "push-local", { localHash: localHash, cloudHash: cloudHash, mergedHash: mergedHash, hadPending: hadPending, duplicateCount: files.length });
-                        return publish(merged, mergedHash);
+                        var published = await publish(merged, mergedHash);
+                        // A group decision can cover just part of the original
+                        // batch after revisions. Retire its queue only on success.
+                        if (review.queued?.length) {
+                            review.queued.forEach(function(row) { review.activeFiles.delete(row.batch.driveFile); });
+                            reconcileRecoveryQueue(review, canonical.id);
+                        }
+                        return published;
                     }
 
                     wftSyncLog("[WFT Sync][PORTFOLIO] decision", mergedHash !== localHash ? "pull-remote" : "skip-same-hash", { localHash: localHash, cloudHash: cloudHash, mergedHash: mergedHash, hadPending: hadPending });
