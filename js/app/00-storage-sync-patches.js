@@ -4287,7 +4287,7 @@ function ensureDriveFolder(callback, onError) {
         });
 }
 
-function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave) {
+function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, expected) {
     if (!driveAccessToken) { if (callback) callback(new Error("Not signed in"), null, null); return; }
     var connection = captureWftArchiveConnection();
     try {
@@ -4311,6 +4311,15 @@ function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave) {
                 validateWftPortfolioShape(JSON.parse(content));
             }
             var existing = data && data.length > 0 ? data[0].id : null;
+            // Recheck on every attempt, including a retry after a timeout.
+            // A newly created or changed file needs a fresh download and merge.
+            if (expected && (existing !== expected.id || (existing &&
+                (!expected.modifiedTime || expected.modifiedTime !== data[0].modifiedTime)))) {
+                throw portfolioSyncProblem('The Drive portfolio changed. Sync again to include the newer writing.');
+            }
+            if (existing && filename.startsWith('wft-unassigned-')) {
+                throw portfolioSyncProblem('The separate Drive copy changed. Retry sync to verify it.');
+            }
             var url, method, body;
             if (existing) {
                 url = "https://www.googleapis.com/upload/drive/v3/files/" + existing + "?uploadType=multipart&fields=id,name,modifiedTime";
@@ -4322,9 +4331,12 @@ function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave) {
             var boundary = "----WFTBoundary" + Date.now();
             var meta = existing ? "{}" : JSON.stringify({ name: filename, parents: [folderId] });
             body = "--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + meta + "\r\n--" + boundary + "\r\nContent-Type: " + mimeType + "\r\n\r\n" + content + "\r\n--" + boundary + "--";
+            var headers = { "Content-Type": "multipart/related; boundary=" + boundary };
+            if (existing && expected?.etag) headers['If-Match'] = expected.etag;
+            if (isCurrentSave && !isCurrentSave()) throw new Error('The save has expired.');
             return wftDriveFetch(url, {
                 method: method,
-                headers: { "Content-Type": "multipart/related; boundary=" + boundary },
+                headers: headers,
                 body: body
             }, connection, isCurrentSave).then(function (r) {
                 return r.json();
@@ -4445,7 +4457,7 @@ function ensureDriveFolderPromise(archiveConnection) {
     return resolutionPromise;
 }
 
-function saveFileToDriveOncePromise(filename, content, mimeType) {
+function saveFileToDriveOncePromise(filename, content, mimeType, expected) {
     return new Promise(function (resolve, reject) {
         var settled = false;
 
@@ -4467,7 +4479,7 @@ function saveFileToDriveOncePromise(filename, content, mimeType) {
                 settled = true;
                 clearTimeout(timer);
                 resolve(fileId || null);
-            }, function () { return !settled; }); // The V2 caller owns status, including after timeout.
+            }, function () { return !settled; }, expected); // The V2 caller owns status, including after timeout.
         } catch (e) {
             if (settled) return;
             settled = true;
@@ -4485,12 +4497,13 @@ function isTransientWftDriveError(err) {
     return /network|timeout|failed to fetch|SAVE_FILE_TIMEOUT/i.test(msg);
 }
 
-function saveFileToDrivePromise(filename, content, mimeType) {
+function saveFileToDrivePromise(filename, content, mimeType, expected) {
     var maxAttempts = 3;
     var connection = captureWftArchiveConnection();
     function attempt(n) {
         try { assertWftArchiveConnection(connection); } catch (e) { return Promise.reject(e); }
-        return saveFileToDriveOncePromise(filename, content, mimeType).catch(function (err) {
+        return saveFileToDriveOncePromise(filename, content, mimeType, expected).catch(function (err) {
+            if (err.wftPortfolioRecovery || err.status === 412) throw err;
             var retryNotFound = false;
             if (err && err.status === 404) {
                 clearCachedWftDriveFileId(filename);
@@ -5060,8 +5073,15 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
 
         var studentData = cloneWftJson(cleanPortfolio[studentName]);
         var enrollment = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
-        if (options?.remote && enrollment && typeof separateLegacyPortfolio === 'function' &&
-            separateLegacyPortfolio(studentName, enrollment, studentData)) continue;
+        if (options?.remote && enrollment && typeof priorLegacyOwner === 'function' &&
+            priorLegacyOwner(studentName, enrollment, portfolioStudentId(studentName, studentData))) {
+            if (studentData.sessions.length) {
+                if (!review) throw studentIdentityConflict(studentName);
+                (review.retired ||= new Set()).add(studentName);
+                review.set(studentName, studentData.sessions);
+            }
+            continue;
+        }
         var sessions = Array.isArray(studentData.sessions) ? studentData.sessions : [];
         var filteredSessions = [];
         var i;
@@ -5266,7 +5286,7 @@ function validateCachedDriveFilePromise(fileId, filename, folderId) {
     });
 }
 
-function findWftFilesByNamePromise(filename, requireFullList) {
+function findWftFilesByNamePromise(filename, requireFullList, discovered) {
     wftSyncLog("[WFT Sync][FILE] find files start", filename);
     return ensureDriveFolderPromise().then(function (folderId) {
         var cachedFileId = "";
@@ -5284,14 +5304,17 @@ function findWftFilesByNamePromise(filename, requireFullList) {
                 return [cachedFile];
             }
 
-            query = "name='" + escapeDriveQueryValue(filename) + "'"
-                + " and '" + escapeDriveQueryValue(folderId) + "' in parents"
+            query = "name='" + escapeDriveQueryValue(filename) + "'";
+            // Pre-ID clients strip portfolio metadata when saving. Discover
+            // separate backups in the same class folder on the same request.
+            if (discovered) query = "(" + query + " or name contains 'wft-unassigned-')";
+            query += " and '" + escapeDriveQueryValue(folderId) + "' in parents"
                 + " and trashed=false";
 
             url = "https://www.googleapis.com/drive/v3/files"
                 + "?q=" + encodeURIComponent(query)
                 + "&fields=nextPageToken,incompleteSearch,files(id,name,modifiedTime,createdTime,size,mimeType)"
-                + "&orderBy=modifiedTime desc";
+                + (discovered ? "&pageSize=1000" : "") + "&orderBy=modifiedTime desc";
 
             return wftDriveFetch(url).then(function (response) {
                 return response.json();
@@ -5300,6 +5323,11 @@ function findWftFilesByNamePromise(filename, requireFullList) {
                     throw new Error('Drive could not verify every portfolio file. Review duplicate files before archiving.');
                 }
                 var files = data && data.files ? data.files : [];
+                if (discovered) files = files.filter(function(file) {
+                    if (!file.name || file.name === filename) return true;
+                    if (/^wft-unassigned-[a-f0-9]{64}\.json$/.test(file.name)) discovered.add(file.name);
+                    return false;
+                });
                 wftSyncLog("[WFT Sync][FILE] find files result", filename, files.length, files);
                 if (files.length && !requireFullList) {
                     setCachedWftDriveFileId(filename, files[0].id);
@@ -5315,13 +5343,14 @@ function chooseCanonicalWftFile(files) {
     return files[0];
 }
 
-function downloadWftJsonFilePromise(fileId, requiredShape) {
+function downloadWftJsonFilePromise(fileId, requiredShape, version) {
     wftSyncLog("[WFT Sync][FILE] download JSON start", fileId);
     var url = "https://www.googleapis.com/drive/v3/files/"
         + encodeURIComponent(fileId)
         + "?alt=media";
 
     return wftDriveFetch(url).then(function (response) {
+        if (version) version.etag = response.headers?.get?.('ETag');
         return response.text();
     }).then(function (text) {
         if (!text && !requiredShape) return null;
@@ -5346,7 +5375,7 @@ function downloadWftJsonFilePromise(fileId, requiredShape) {
     });
 }
 
-function uploadWftJsonFilePromise(filename, data) {
+function uploadWftJsonFilePromise(filename, data, expected) {
     preflightWftRequiredStorage();
     if (filename === WFT_SETTINGS_FILENAME) {
         data = cloneWftJson(data);
@@ -5362,9 +5391,9 @@ function uploadWftJsonFilePromise(filename, data) {
     var content = JSON.stringify(data || {}, null, 2);
     var intendedHash = filename === WFT_SETTINGS_FILENAME
         ? getSettingsFingerprint(data)
-        : (filename === WFT_DELETIONS_FILENAME ? getDeletionsFingerprint(data) : (filename === "portfolio-index.json" ? getWftHash(data || {}) : getPortfolioFingerprint(data)));
+        : (filename === WFT_DELETIONS_FILENAME ? getDeletionsFingerprint(data) : (filename === "portfolio-index.json" || filename.startsWith('wft-unassigned-') ? getWftHash(data || {}) : getPortfolioFingerprint(data)));
 
-    return saveFileToDrivePromise(filename, content, "application/json")
+    return saveFileToDrivePromise(filename, content, "application/json", expected)
         .then(function () {
             wftSyncLog("[WFT Sync][FILE] upload JSON saved", filename, intendedHash);
             return findWftFilesByNamePromise(filename).then(function (files) {
@@ -5390,7 +5419,7 @@ function uploadWftJsonFilePromise(filename, data) {
                 return downloadWftJsonFilePromise(canonical.id, filename === WFT_SETTINGS_FILENAME ? 'settings' : (filename === WFT_DELETIONS_FILENAME ? 'deletions' : filename === WFT_PORTFOLIO_FILENAME)).then(function (cloudData) {
                     var cloudHash = filename === WFT_SETTINGS_FILENAME
                         ? getSettingsFingerprint(cloudData || {})
-                        : (filename === WFT_DELETIONS_FILENAME ? getDeletionsFingerprint(cloudData || {}) : (filename === "portfolio-index.json" ? getWftHash(cloudData || {}) : getPortfolioFingerprint(cloudData || {})));
+                        : (filename === WFT_DELETIONS_FILENAME ? getDeletionsFingerprint(cloudData || {}) : (filename === "portfolio-index.json" || filename.startsWith('wft-unassigned-') ? getWftHash(cloudData || {}) : getPortfolioFingerprint(cloudData || {})));
 
                     if (cloudHash === intendedHash) {
                         if (canonical && canonical.id) {
@@ -5429,12 +5458,13 @@ function noteDuplicateWftFiles(filename, files) {
     }
 }
 
-function downloadAndMergeDuplicatePortfolios(files, localPortfolio) {
+function downloadAndMergeDuplicatePortfolios(files, localPortfolio, refs) {
     var chain = Promise.resolve(normalizePortfolioShape(localPortfolio));
 
     files.forEach(function (file) {
         chain = chain.then(function (current) {
             return downloadWftJsonFilePromise(file.id, true).then(function (data) {
+                if (refs && data.__syncMeta?.unassigned) driveRecoveryRefs(data).forEach(function(ref) { refs.add(ref); });
                 return mergeWftPortfolios(current, applyDeletionsToPortfolio(data, getDeletionsData(), { remote: true }));
             });
         });
@@ -6064,23 +6094,29 @@ function syncWftPortfolioIfNeeded(reason) {
         }
     }
 
+    var refs = new Set(), discovered = new Set(), expectedFile = { id: null };
     async function publish(portfolio, hash) {
-        var fileId = await uploadWftJsonFilePromise(WFT_PORTFOLIO_FILENAME, portfolio);
-        if (receipt || wftSyncState.retryInMemory) {
+        var outgoing = refs.size ? Object.assign(Object.create(null), portfolio, {
+            __syncMeta: { unassigned: Array.from(refs) }
+        }) : portfolio;
+        var fileId = await uploadWftJsonFilePromise(WFT_PORTFOLIO_FILENAME, outgoing, expectedFile);
+        if (receipt || wftSyncState.retryInMemory || refs.size) {
             // A file ID or an index alone cannot confirm that the writing arrived.
             if (!fileId) throw portfolioSyncProblem('Drive has not confirmed the portfolio file yet. Retry sync.');
             var saved = await downloadWftJsonFilePromise(fileId, true);
             validateWftPortfolioShape(saved);
-            if (stableStringify(normalizePortfolioShape(saved)) !== stableStringify(normalizePortfolioShape(portfolio))) {
+            if ((refs.size && stableStringify(driveRecoveryRefs(saved)) !== stableStringify(Array.from(refs))) ||
+                stableStringify(normalizePortfolioShape(saved)) !== stableStringify(normalizePortfolioShape(portfolio))) {
                 throw portfolioSyncProblem('Drive did not confirm the saved writing. Keep this tab open and retry.');
             }
         }
+        if (refs.size) await loadDriveRecovery(refs);
         wftSyncState.portfolioFileId = fileId || wftSyncState.portfolioFileId;
         recordPortfolioSync(hash);
         return true;
     }
 
-    return findWftFilesByNamePromise(WFT_PORTFOLIO_FILENAME)
+    return findWftFilesByNamePromise(WFT_PORTFOLIO_FILENAME, true, discovered)
         .then(function (files) {
             if (hasNewerLocalPortfolio()) return false;
             var canonical;
@@ -6110,21 +6146,35 @@ function syncWftPortfolioIfNeeded(reason) {
                 return publish(outgoing, getPortfolioFingerprint(outgoing));
             }
 
-            return downloadAndMergeDuplicatePortfolios(files.filter(function(f) { return f.id !== canonical.id; }), localPortfolio).then(function (mergedFromDuplicates) {
+            return downloadAndMergeDuplicatePortfolios(files.filter(function(f) { return f.id !== canonical.id; }), localPortfolio, refs).then(function (mergedFromDuplicates) {
                 var cloudNormalized;
                 var cloudHash;
                 var merged;
                 var mergedHash;
 
-                return downloadWftJsonFilePromise(canonical.id, true).then(async function (cloudPortfolio) {
+                expectedFile = { id: canonical.id, modifiedTime: canonical.modifiedTime };
+                return downloadWftJsonFilePromise(canonical.id, true, expectedFile).then(async function (cloudPortfolio) {
                     if (hasNewerLocalPortfolio()) return false;
                     validateWftPortfolioShape(cloudPortfolio);
+                    if (cloudPortfolio.__syncMeta?.unassigned !== undefined) {
+                        driveRecoveryRefs(cloudPortfolio).forEach(function(ref) { refs.add(ref); });
+                    }
+                    if (refs.size) {
+                        await loadDriveRecovery(refs);
+                        if (hasNewerLocalPortfolio()) return false;
+                    }
                     var review = new Map();
                     var held = [];
                     var history = getDeletionsData();
                     cloudNormalized = applyDeletionsToPortfolio(cloudPortfolio, history, { remote: true, review: review });
                     if (review.size) {
                         held = await reviewLegacyDriveWriting(review, cloudNormalized, history, localPortfolio, canonical.id, cloudPortfolio);
+                        if (hasNewerLocalPortfolio()) return false;
+                    } else if (discovered.size) {
+                        // Never infer a teacher decision from an interrupted upload.
+                        // Only recover detached backups after active reviews are clear.
+                        refs.forEach(function(filename) { discovered.delete(filename); });
+                        await loadDriveRecovery(discovered, canonical.id);
                         if (hasNewerLocalPortfolio()) return false;
                     }
                     cloudHash = getPortfolioFingerprint(cloudNormalized);
@@ -6151,7 +6201,7 @@ function syncWftPortfolioIfNeeded(reason) {
                     if (held.length) {
                         var conflict = studentIdentityConflict(held.join(', '));
                         conflict.message = 'Student ID conflict for ' + held.join(', ') +
-                            '. Their writing is in Recovered work on this device. Other approved writing is available locally. Drive portfolios were left unchanged.';
+                            '. Open Recovered work to review or keep writing separate. New writing stays on this device until sync succeeds. Drive portfolios were left unchanged.';
                         throw conflict;
                     }
 
@@ -6168,8 +6218,22 @@ function syncWftPortfolioIfNeeded(reason) {
                             throw portfolioSyncProblem('Some entries are saved only on this device. Check your account, then sync saved changes to Drive.');
                         }
                     }
-                    if ((hadPending || files.length > 1) && (mergedHash !== cloudHash ||
+                    var archives = review.archives || [];
+                    var requested = archives.some(function(entry) { return entry.decision; });
+                    if ((hadPending || files.length > 1 || requested) && (mergedHash !== cloudHash ||
                         getPortfolioFingerprint(normalizePortfolioShape(cloudPortfolio)) !== mergedHash)) {
+                        if (archives.length) {
+                            var settingsBefore = wftLocal.getItem('wft_settings');
+                            for (var entry of archives) {
+                                await verifiedDriveRecovery(entry.filename, entry.data);
+                                refs.add(entry.filename);
+                            }
+                            await review.verify();
+                            if (hasNewerLocalPortfolio()) return false;
+                            if (settingsBefore !== wftLocal.getItem('wft_settings') || archives.some(function(row) {
+                                return row.decision && wftLocal.getItem(row.decision.key) !== row.decision.raw;
+                            })) throw studentIdentityConflict();
+                        }
                         wftSyncLog("[WFT Sync][PORTFOLIO] decision", "push-local", { localHash: localHash, cloudHash: cloudHash, mergedHash: mergedHash, hadPending: hadPending, duplicateCount: files.length });
                         return publish(merged, mergedHash);
                     }
@@ -7374,6 +7438,7 @@ function retainWftStudentSessions(studentName, sessions, newSession) {
 
 function saveStudentSession(studentName, sessionData) {
     if (!studentName) return;
+    if (pendingRosterChange(studentName)) throw studentIdentityConflict(studentName);
     try { if (typeof normalizeWftSessionForStorage === "function") normalizeWftSessionForStorage(sessionData); } catch (e) {}
     // WFT_LAMPORT_V1 — stamp every new/changed session with the device lamport clock
     // so merge logic can resolve conflicts deterministically across devices.
@@ -7789,16 +7854,20 @@ function syncPendingPortfolioMedia(callback) {
     nextStudent();
 }
 
-function refreshPortfolioDropdown() {
+function refreshPortfolioDropdown(directory) {
     var sel = document.getElementById('portfolioStudentSelect');
     if (!sel) return;
     var prev = sel.value;
     sel.innerHTML = '<option value="">-- Select a student to view progress --</option>';
     var portfolio = getPortfolioData();
     // Keep saved work reachable even if an older tab lost the roster entry.
+    if (directory === undefined) directory = rosterRenderDirectory();
+    var history = getDeletionsData();
     var available = students.concat(Object.keys(portfolio).filter(function(name) {
         return !students.includes(name) && portfolio[name] && Array.isArray(portfolio[name].sessions) && portfolio[name].sessions.length > 0;
-    }));
+    })).filter(function(name) {
+        return !pendingRosterChange(name, directory?.get(name)?.id || '', history);
+    });
     available.forEach(function(name) {
         var opt = document.createElement('option');
         opt.value = name;
@@ -9329,7 +9398,7 @@ function clearPendingPortfolioSync() {
     catch (e) { wftDebugError('Pending writing cleared, but sync button refresh failed:', e); }
 }
 
-function updateSyncPortfolioButtonState() {
+function updateSyncPortfolioButtonState(history) {
     var pending = getPendingPortfolioSync();
     updatePendingPortfolioPersistenceNotice(pending);
     var hasAnalysis = !!latestAnalysisData;
@@ -9337,7 +9406,7 @@ function updateSyncPortfolioButtonState() {
     var currentSignature = getCurrentPortfolioSessionSignature();
     var removed = hasAnalysis && latestAnalysisData.removedFromPortfolio;
     var ids = ['syncPortfolioBtnTop', 'syncPortfolioBtnBottom'];
-    var needsRecovery = pendingRecoveryReason(pending, true);
+    var needsRecovery = pendingRecoveryReason(pending, true, history);
     for (var i = 0; i < ids.length; i++) {
         var btn = document.getElementById(ids[i]);
         if (!btn) continue;

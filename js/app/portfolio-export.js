@@ -806,6 +806,9 @@ function getActivePortfolioForExport(connection) {
     if (typeof applyDeletionsToPortfolio === "function") {
         portfolio = applyDeletionsToPortfolio(portfolio, deletions);
     }
+    Object.keys(portfolio).forEach(function(name) {
+        if (pendingRosterChange(name, portfolio[name].studentId, deletions)) delete portfolio[name];
+    });
     return normalizePortfolioData(portfolio || {});
 }
 
@@ -1276,7 +1279,8 @@ function exportSelectedStudentPortfolio() {
     var view = renderStudentPortfolio.view;
     function stillCurrent() {
         if (wftWorkspaceLocked || !wftSessionCurrent() || !view || !view.hasSessions) return false;
-        if (view.name !== studentName || select.value !== studentName || view.studentId !== wftStudentId(studentName) ||
+        if (pendingRosterChange(studentName, view.studentId) ||
+            view.name !== studentName || select.value !== studentName || view.studentId !== wftStudentId(studentName) ||
             view.generation !== writingOwnerGeneration(studentName)) return false;
         var current = wftLocal.getItem('wft_portfolio');
         return sameStoredStudent(studentName, view.raw, current);
