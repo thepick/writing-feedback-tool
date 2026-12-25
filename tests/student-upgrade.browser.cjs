@@ -1,5 +1,5 @@
-// Exercise both historical apps from Git. A shallow checkout must fetch
-// the two pinned revisions first (see release.yml). No live Drive writes.
+// Exercise historical apps from Git. A shallow checkout must fetch
+// the pinned revisions first (see release.yml). No live Drive writes.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +9,8 @@ const localRoute = require('./support/local-app-route');
 const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
 const legacy = 'f19401e7ca95952375af595a5e6c354e4d6ba202';
 const previous = '647d87b04d9fe980e8cdb2461d80f29043010a48';
-const origin = 'http://127.0.0.1:8765/';
+const preArchive = '607c1859f612b052ce0695483956c891815a64cb';
+let origin = 'http://127.0.0.1:8765/', production;
 const cases = [], errors = [], assets = new Map();
 const draftKey = 'wft_writing_draft_v1:Anya';
 const draft = { version: 1, generation: 'original', revision: 'rev', recovery: null,
@@ -34,8 +35,17 @@ function historicalRoute(route, revision) {
     return route.fulfill({ contentType: file.endsWith('.js') ? 'application/javascript' : 'text/html', body });
 }
 async function open(browser, data, historical = false, tabDraft) {
-    const ctx = await browser.newContext({ viewport: { width: 320, height: 820 }, reducedMotion: 'reduce' });
-    await ctx.route('**/*', r => historical ? historicalRoute(r, historical) : localRoute(r, root));
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 820 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    await ctx.routeWebSocket('**/*', socket => socket.close());
+    await ctx.route('**/*', r => {
+        if (r.request().method() !== 'GET') return r.abort();
+        if (historical) return historicalRoute(r, historical);
+        if (!production) return localRoute(r, root);
+        const url = r.request().url();
+        if (!production.assets.has(url)) return r.abort();
+        return r.fulfill({ body: production.assets.get(url),
+            contentType: url === origin ? 'text/html; charset=utf-8' : 'application/javascript' });
+    });
     await ctx.addInitScript(({ data, origin, tabDraft }) => {
         if (location.href !== origin || sessionStorage.seeded) return;
         sessionStorage.seeded = '1';
@@ -57,11 +67,30 @@ async function open(browser, data, historical = false, tabDraft) {
 }
 const snapshot = p => p.evaluate(() => ({ history: getDeletionsData(),
     settings: getLocalSettingsSnapshot(), portfolio: getLocalPortfolioSnapshot() }));
+async function reload(p) {
+    await p.reload();
+    // Production can defer the application scripts until after the load event.
+    await p.waitForFunction(() => window.wftWritingDraft);
+}
 const sync = (p, files, options = {}) => p.evaluate(async ({ files, options }) => {
     const uploads = [];
-    const kind = name => name.includes('portfolio') ? 'portfolio' : name.includes('settings') ? 'settings' : 'history';
-    findWftFilesByNamePromise = async name => [{ id: kind(name) }];
-    downloadWftJsonFilePromise = async id => structuredClone(files[id]);
+    const kind = name => name.startsWith('wft-unassigned-') ? name :
+        name.includes('portfolio') ? 'portfolio' : name.includes('settings') ? 'settings' : 'history';
+    findWftFilesByNamePromise = async (name, fullList, discovered) => {
+        if (kind(name) === 'portfolio' && discovered) {
+            for (const key of Object.keys(files)) if (key.startsWith('wft-unassigned-')) discovered.add(key);
+        }
+        return Object.hasOwn(files, kind(name)) ? [{ id: kind(name) }] : [];
+    };
+    let phase = 'history';
+    downloadWftJsonFilePromise = async id => {
+        if (phase === options.stop && id === phase) throw Error('Interrupted ' + phase);
+        if (options.corruptArchive && id.startsWith('wft-unassigned-')) return { ...files[id], work: [] };
+        if (options.peerUpdate && id.startsWith('wft-unassigned-')) {
+            files.portfolio[options.peerUpdate].sessions[0].originalText = 'Edited on another device.';
+        }
+        return structuredClone(files[id]);
+    };
     window.editRemote = () => files.portfolio.Anya.sessions[0].originalText = 'Changed on peer';
     uploadWftJsonFilePromise = async (name, data) => {
         uploads.push(kind(name));
@@ -71,8 +100,10 @@ const sync = (p, files, options = {}) => p.evaluate(async ({ files, options }) =
     try {
         await syncWftDeletionsIfNeeded('test');
         if (options.historyOnly) return { files, uploads };
+        phase = 'settings';
         await syncWftSettingsIfNeeded('test');
         if (options.stopAfterSettings) return { files, uploads };
+        phase = 'portfolio';
         await syncWftPortfolioIfNeeded('test');
         if (options.preId) return { files, uploads };
         initializeStudentIdentity();
@@ -131,7 +162,7 @@ async function upgrade(browser) {
     const unknown = await sync(isolated, later);
     assert.match(unknown.error || '', /student ID conflict/i);
     assert.ok(!unknown.uploads.includes('portfolio'));
-    await isolated.reload();
+    await reload(isolated);
     const after = await snapshot(isolated);
     assert.equal(after.portfolio.Anya.studentId, before.portfolio.Anya.studentId);
     assert.deepEqual(after.portfolio.Anya.sessions.map(s => s.originalText), ['New student essay']);
@@ -169,7 +200,7 @@ async function firstRestore(browser) {
     assert.equal(restored.error, undefined);
     assert.match(await p.innerText('#recoveredList'), /already restored/i);
     assert.equal(await p.getAttribute('#recoveredWork', 'data-review'), 'complete');
-    await p.reload();
+    await reload(p);
     const state = await snapshot(p);
     assert.match(await p.innerText('#recoveredList'), /already restored/i);
     assert.equal(await p.getAttribute('#recoveredWork', 'data-review'), 'complete');
@@ -232,7 +263,7 @@ async function peers(browser, action) {
             const interrupted = await sync(peer, files, { stopAfterSettings: true });
             assert.equal(interrupted.error, undefined);
             files = interrupted.files;
-            await peer.reload();
+            await reload(peer);
             assert.equal(await peer.inputValue('#studentSelect'), finalName);
             assert.equal(await peer.inputValue('#studentWriting'), draft.current.text);
             assert.equal(await peer.evaluate(() => wftWritingDraft.studentId), expected);
@@ -244,7 +275,7 @@ async function peers(browser, action) {
         assert.equal(files.settings.studentIdMap[finalName], expected);
         assert.equal(files.portfolio[finalName].studentId, expected);
     }
-    await peer.reload();
+    await reload(peer);
     const state = await snapshot(peer);
     assert.equal(state.settings.studentIdMap[finalName], expected);
     assert.deepEqual(Object.keys(state.portfolio), [finalName]);
@@ -273,7 +304,7 @@ async function enrollment(browser) {
     assert.equal(await p.inputValue('#studentWriting'), '');
     await p.fill('#studentWriting', 'My new essay');
     await p.waitForFunction(key => JSON.parse(localStorage[key]).current.text === 'My new essay', draftKey);
-    await p.reload();
+    await reload(p);
     assert.equal(await p.inputValue('#studentWriting'), 'My new essay');
     assert.ok((await p.locator('#recoveredWork').textContent()).includes(draft.current.text));
     await p.context().close();
@@ -281,7 +312,7 @@ async function enrollment(browser) {
 async function missing(browser) {
     const settings = { students: base.wft_students, studentIdMap: { Anya: 'original-id' } };
     const p = await open(browser, { wft_settings: settings });
-    await p.reload();
+    await reload(p);
     assert.deepEqual(await p.evaluate(() => students), base.wft_students);
     assert.equal(await p.evaluate(() => { addStudent('Anya'); return wftStudentId('Anya'); }), 'original-id');
     await p.context().close();
@@ -343,7 +374,7 @@ async function previousRelease(browser) {
     const p = await open(browser, bytes);
     const result = await sync(p, before);
     assert.equal(result.error, undefined);
-    await p.reload();
+    await reload(p);
     const state = await snapshot(p);
     assert.equal(state.settings.studentIdMap.Anya, owner);
     assert.deepEqual(state.portfolio.Anya.sessions.map(s => [s.studentId, s.originalText]),
@@ -364,7 +395,7 @@ async function legacyTabDraft(browser) {
     };
     const p = await open(browser, data, false, { generation: '', current: draft.current });
     for (let pass = 0; pass < 2; pass++) {
-        if (pass) await p.reload();
+        if (pass) await reload(p);
         const state = await snapshot(p);
         assert.ok(state.settings.studentIdMap.Bill);
         assert.ok(state.settings.studentIdMap.Mira && state.settings.studentIdMap.Mira !== oldId);
@@ -374,7 +405,165 @@ async function legacyTabDraft(browser) {
     await p.context().close();
 }
 
-async function mixedVersion(browser, { historyOnly = false, uuid = false, supplied = false } = {}) {
+async function guardedDriveWrites(browser) {
+    const p = await open(browser, {});
+    const result = await p.evaluate(async () => {
+        // Exercise the real upload, retry, and multipart request path. Only
+        // folder lookup, the remote listing and the HTTP boundary are fake.
+        driveAccessToken = 'synthetic-token';
+        ensureDriveFolder = callback => callback('synthetic-folder');
+        const expected = { id: 'same', modifiedTime: '2025-01-01T00:00:00Z', etag: '"initial"' };
+        let file = { ...expected };
+        const writes = [], lookups = [];
+        findWftFilesByNamePromise = async name => {
+            lookups.push(name);
+            return [{ ...file }];
+        };
+        wftDriveFetch = async (url, options) => {
+            writes.push({ method: options.method, match: new Headers(options.headers).get('If-Match') });
+            if (writes.length === 1) {
+                file = { ...file, modifiedTime: '2025-01-02T00:00:00Z', etag: '"peer"' };
+                throw Object.assign(Error('Drive unavailable'), { status: 503 });
+            }
+            return Response.json({ id: file.id });
+        };
+        async function save(name, content, prior) {
+            try { await uploadWftJsonFilePromise(name, content, prior); }
+            catch (e) { return e.message; }
+        }
+        const paper = { Mira: { sessions: [{ id: 'old', originalText: 'Earlier writing.' }] } };
+        const stale = await save(WFT_PORTFOLIO_FILENAME, paper, expected);
+        const checks = lookups.length;
+        const createdByPeer = await save(WFT_PORTFOLIO_FILENAME, paper, { id: null });
+        const archive = await save('wft-unassigned-' + 'a'.repeat(64) + '.json',
+            { format: 'wft-unassigned-v1', work: [] });
+        return { stale, createdByPeer, archive, checks, writes };
+    });
+    assert.ok(result.checks >= 2, 'A transient error should prompt a fresh Drive lookup');
+    assert.match(result.stale || '', /portfolio changed/i);
+    assert.match(result.createdByPeer || '', /portfolio changed/i);
+    assert.match(result.archive || '', /separate Drive copy/i);
+    assert.deepEqual(result.writes, [{ method: 'PATCH', match: '"initial"' }]);
+    await p.context().close();
+}
+
+async function downloadRecovery(p, text) {
+    const details = p.locator('#recoveredList details').filter({ hasText: text }).first();
+    if (!await details.evaluate(d => d.open)) await details.locator('summary').click();
+    const [download] = await Promise.all([p.waitForEvent('download'),
+        details.getByRole('button', { name: /download full records/i }).click()]);
+    const copy = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+    assert.ok(JSON.stringify(copy).includes(text));
+    return copy;
+}
+
+async function keepSeparate(p, text) {
+    const details = p.locator('#recoveredList details').filter({ hasText: text }).first();
+    if (!await details.evaluate(d => d.open)) await details.locator('summary').click();
+    await p.evaluate(() => { wftConfirm = async () => true; });
+    await details.getByRole('button', { name: /keep separate on drive/i }).click();
+}
+
+async function interruptedRoster(browser, action, stop) {
+    const sender = await open(browser, {});
+    const bytes = await sender.evaluate(() => {
+        addStudent('Seth');
+        addStudent('Mira');
+        return { ...localStorage };
+    });
+    const peer = await open(browser, bytes);
+    const retired = (await snapshot(peer)).settings.studentIdMap.Mira;
+    await sender.evaluate(() => saveStudentSession('Mira', { id: 'old', originalText: 'The forest was quiet.' }));
+    const start = await sync(peer, await snapshot(sender));
+    assert.equal(start.error, undefined);
+    await peer.selectOption('#studentSelect', 'Mira');
+    await peer.fill('#studentWriting', 'My story about the forest.');
+    await peer.waitForFunction(() => wftReadDraft('Mira').record?.current.text === 'My story about the forest.');
+    await sender.evaluate(async action => {
+        await removeStudent('Mira');
+        if (students.includes('Mira')) throw Error('Removal failed');
+        if (action === 'delete') return;
+        if (addStudent('Mira') !== 'Mira') throw Error('Replacement failed');
+        if (action === 'replaceRename') {
+            wftTextInput = async () => 'Myra';
+            await renameStudent('Mira');
+        }
+    }, action);
+    const name = action === 'replaceRename' ? 'Myra' : 'Mira';
+    const current = (await snapshot(sender)).settings.studentIdMap[name];
+    if (action !== 'delete') assert.ok(current && current !== retired);
+    const published = await sync(sender, start.files);
+    assert.equal(published.error, undefined);
+    const interrupted = await sync(peer, published.files, { stop });
+    assert.equal(interrupted.error, 'Interrupted ' + stop);
+    assert.deepEqual(interrupted.uploads, []);
+    if (stop === 'history') {
+        // With no new information the peer can still edit the original draft.
+        await peer.fill('#studentWriting', 'More about the forest.');
+        await peer.waitForFunction(() => wftReadDraft('Mira').record?.current.text === 'More about the forest.');
+    } else if (stop === 'settings') {
+        // History has retired this ID even though the directory has not arrived.
+        assert.equal(await peer.locator('#studentSelect option[value="Mira"]:enabled').count(), 0);
+        assert.equal(await peer.evaluate(() => wftSwitchWritingOwner('Mira')), false);
+        await peer.locator('#studentWriting').press('x');
+        assert.notEqual(await peer.evaluate(() => wftWritingDraft.studentId), retired);
+        assert.notEqual(await peer.evaluate(() => wftWritingDraft.owner), 'Mira');
+        await assert.rejects(peer.evaluate(() => saveStudentSession('Mira',
+            { id: 'unsafe', originalText: 'Wrong owner' })), /student ID conflict/i);
+        assert.equal(await peer.evaluate(() => localStorage.wft_portfolio?.includes('Wrong owner') || false), false);
+        await peer.selectOption('#studentSelect', 'Seth');
+        assert.equal(await peer.inputValue('#studentSelect'), 'Seth');
+        assert.equal(await peer.inputValue('#studentWriting'), '');
+        if (action === 'delete') {
+            // An older open tab can still flush a stale draft before reload.
+            await peer.evaluate(studentId => wftLocal.setItem(wftWritingDraftKey('Mira'), JSON.stringify({
+                version: 1, revision: 'r', generation: 'g', studentId,
+                current: { genre: '__auto__', text: 'Interrupted draft.', source: null }
+            })), retired);
+        }
+    } else {
+        await peer.selectOption('#studentSelect', name);
+        await peer.fill('#studentWriting', 'The new student saw the sea.');
+        await peer.waitForFunction(name => wftReadDraft(name).record?.current.text === 'The new student saw the sea.', name);
+        assert.equal(await peer.evaluate(() => wftWritingDraft.studentId), current);
+    }
+    await reload(peer);
+    assert.equal(await peer.evaluate(() => wftIdentityFailure?.message), undefined);
+    const reloaded = await snapshot(peer);
+    if (stop === 'settings' && await peer.locator('#studentSelect option[value="Mira"]:enabled').count()) {
+        assert.ok(current && action === 'replace');
+        assert.equal(reloaded.settings.studentIdMap.Mira, current);
+    }
+    const retry = await sync(peer, interrupted.files);
+    assert.equal(retry.error, undefined);
+    const oldText = stop === 'history' ? 'More about the forest.' : 'My story about the forest.';
+    const recovered = await downloadRecovery(peer, oldText);
+    assert.ok(recovered.work.some(row => row.studentId === retired));
+    await peer.selectOption('#studentSelect', 'Seth');
+    assert.equal(await peer.inputValue('#studentWriting'), '');
+    if (action === 'delete') {
+        assert.equal(await peer.locator('#studentSelect option[value="Mira"]').count(), 0);
+        assert.deepEqual(await peer.evaluate(() => students), ['Seth']);
+        assert.match(await peer.textContent('#recoveredList'), /Interrupted draft/);
+    } else {
+        await peer.selectOption('#studentSelect', name);
+        assert.equal(await peer.inputValue('#studentWriting'), stop === 'portfolio' ? 'The new student saw the sea.' : '');
+        await peer.evaluate(n => saveStudentSession(n, { id: 'safe', originalText: 'A new essay.' }), name);
+    }
+    const written = await sync(peer, retry.files);
+    assert.equal(written.error, undefined);
+    const reader = await open(browser, {});
+    const restored = await sync(reader, written.files);
+    assert.equal(restored.error, undefined);
+    const check = await snapshot(reader);
+    if (action === 'delete') assert.ok(!check.portfolio.Mira);
+    else assert.deepEqual(check.portfolio[name].sessions.map(s => [s.id, s.studentId]), [['safe', current]]);
+    assert.ok(!JSON.stringify(check.portfolio).includes('Wrong owner'));
+    await Promise.all([sender, peer, reader].map(p => p.context().close()));
+}
+
+
+async function mixedVersion(browser, { historyOnly = false, uuid = false, supplied = false, oldWriting = false } = {}) {
     // The older device stays open while the upgraded one writes an ID-tagged essay.
     const old = await open(browser, {}, legacy);
     const enroll = page => page.evaluate(() => {
@@ -406,6 +595,9 @@ async function mixedVersion(browser, { historyOnly = false, uuid = false, suppli
         await removeStudent('Mira');
         if (students.includes('Mira') || addStudent('Mira') !== 'Mira') throw Error('Legacy replacement failed');
     });
+    if (oldWriting) await old.evaluate(() => saveStudentSession('Mira', {
+        id: 'other', originalText: 'The new pupil saw coral.', createdAt: new Date().toISOString()
+    }));
     const replaced = await sync(old, original.files, { preId: true, historyOnly });
     assert.equal(replaced.error, undefined);
     assert.ok(replaced.uploads.includes('history'));
@@ -414,6 +606,7 @@ async function mixedVersion(browser, { historyOnly = false, uuid = false, suppli
     const oldBytes = await old.evaluate(() => ({ ...localStorage }));
     await old.context().close();
     const change = await sync(p, replaced.files);
+    if (oldWriting) return archiveLegacy(p, browser, change, replaced);
     assert.equal(change.error, undefined);
     const owner = await p.evaluate(() => wftStudentId('Mira'));
     assert.ok(owner && owner !== oldId, 'A legacy reenrollment needs a distinct owner');
@@ -434,10 +627,10 @@ async function mixedVersion(browser, { historyOnly = false, uuid = false, suppli
     const saved = await sync(p, change.files);
     assert.equal(saved.error, undefined);
     assert.ok(saved.uploads.includes('portfolio'));
-    await p.reload();
+    await reload(p);
     const retry = await sync(upgraded, saved.files);
     assert.equal(retry.error, undefined);
-    await upgraded.reload();
+    await reload(upgraded);
     // When no settings change is pending, Drive can still hold the old,
     // untagged settings. Verify a blank device derives the same owner too.
     const reader = await open(browser, {});
@@ -470,7 +663,83 @@ async function mixedVersion(browser, { historyOnly = false, uuid = false, suppli
     await p.context().close();
 }
 
-async function partialRestore(browser, cancelSecond) {
+async function publishArchive(p, browser, paused, text, name) {
+    await keepSeparate(p, text);
+    await p.evaluate(() => {
+        if (addStudent('Jon') !== 'Jon') throw Error('Unrelated enrollment failed');
+        saveStudentSession('Jon', { id: 'jon', originalText: 'A kite flew away.', createdAt: new Date().toISOString() });
+    });
+    // A truncated archive download must prevent the portfolio overwrite.
+    const broken = await sync(p, paused.files, { corruptArchive: true });
+    assert.ok(broken.error);
+    assert.ok(broken.uploads.some(name => name.startsWith('wft-unassigned-')));
+    assert.ok(!broken.uploads.includes('portfolio'));
+    assert.deepEqual(broken.files.portfolio, paused.files.portfolio);
+    // A teacher on another device edits the class during verification.
+    // Reject the stale upload even when the Drive file ID is unchanged.
+    const changed = await sync(p, broken.files, { peerUpdate: name });
+    assert.match(changed.error || '', /Drive class changed/);
+    assert.ok(!changed.uploads.includes('portfolio'));
+    assert.equal(changed.files.portfolio[name].sessions[0].originalText, 'Edited on another device.');
+    // Resume on the original branch with the exact contents we approved.
+    const saved = await sync(p, broken.files);
+    assert.equal(saved.error, undefined);
+    const refs = saved.files.portfolio.__syncMeta.unassigned;
+    assert.equal(refs.length, 1);
+    const [file] = refs;
+    assert.match(file, /^wft-unassigned-[a-f0-9]{64}\.json$/);
+    assert.ok(broken.uploads.includes(file));
+    assert.ok(saved.uploads.includes('portfolio'));
+    const archive = saved.files[file];
+    assert.equal(archive.format, 'wft-unassigned-v1');
+    const unassigned = archive.work.find(row => row.name === name && row.sessions.some(s => s.originalText === text));
+    assert.ok(unassigned);
+    assert.equal(unassigned.studentId, undefined);
+    assert.ok(unassigned.sessions.every(s => !s.studentId));
+    await reload(p);
+    const retry = await sync(p, saved.files);
+    assert.equal(retry.error, undefined);
+    assert.deepEqual(retry.files[file], archive);
+    assert.ok(!retry.uploads.includes(file));
+    const reader = await open(browser, {});
+    const pull = await sync(reader, retry.files);
+    assert.equal(pull.error, undefined);
+    await reload(reader);
+    const check = await snapshot(reader);
+    assert.equal(check.portfolio[name]?.sessions.length || 0, 0);
+    assert.deepEqual(check.portfolio.Jon.sessions.map(s => [s.studentId, s.originalText]),
+        [[check.settings.studentIdMap.Jon, 'A kite flew away.']]);
+    const recovered = await downloadRecovery(reader, text);
+    assert.deepEqual(recovered.work, archive.work);
+    await reader.context().close();
+    // Older clients can rewrite a portfolio without its archive references.
+    delete pull.files.portfolio.__syncMeta;
+    // An unrelated, damaged file must not block the other recovered pieces.
+    pull.files['wft-unassigned-' + 'f'.repeat(64) + '.json'] = { work: 'damaged' };
+    const fresh = await open(browser, {});
+    const discovered = await sync(fresh, pull.files);
+    assert.equal(discovered.error, undefined);
+    assert.deepEqual((await downloadRecovery(fresh, text)).work, archive.work);
+    assert.equal((await snapshot(fresh)).portfolio[name]?.sessions.length || 0, 0);
+    await fresh.context().close();
+    return archive;
+}
+
+async function archiveLegacy(p, browser, paused, replaced) {
+    assert.ok(paused.error);
+    assert.ok(!paused.uploads.includes('portfolio'));
+    assert.deepEqual(paused.files.portfolio, replaced.files.portfolio);
+    const incoming = replaced.files.portfolio.Mira.sessions;
+    assert.deepEqual(incoming.map(s => s.id).sort(), ['first', 'other']);
+    await reload(p);
+    const archive = await publishArchive(p, browser, paused, 'The new pupil saw coral.', 'Mira');
+    const archived = archive.work.flatMap(r => r.sessions);
+    for (const paper of incoming) assert.ok(archived.some(s => s.id === paper.id &&
+        s.studentId === paper.studentId && s.originalText === paper.originalText));
+    await p.context().close();
+}
+
+async function partialRestore(browser, cancelSecond, action) {
     const old = await open(browser, {}, legacy);
     await old.evaluate(dated => {
         for (const name of ['Anya', 'Bill']) {
@@ -483,7 +752,8 @@ async function partialRestore(browser, cancelSecond) {
     const files = await snapshot(old);
     assert.equal(!!files.portfolio.Bill.sessions[0].createdAtInferred, !cancelSecond);
     await old.context().close();
-    const p = await open(browser, {});
+    const retrying = action === 'retry' || action === 'preArchive';
+    let p = await open(browser, {}, action === 'preArchive' && preArchive);
     await p.evaluate(cancelSecond => {
         window.reviews = [];
         wftConfirm = async text => { reviews.push(text); return !cancelSecond || !text.includes('my village'); };
@@ -495,24 +765,66 @@ async function partialRestore(browser, cancelSecond) {
     const reviews = await p.evaluate(() => reviews);
     assert.equal(reviews.some(t => t.includes('The rain came down')), true);
     assert.equal(reviews.some(t => t.includes('my village')), cancelSecond);
-    await p.reload();
+    await reload(p);
     const restored = await snapshot(p);
     assert.deepEqual(restored.portfolio.Anya.sessions.map(s => [s.studentId, s.originalText]),
         [[restored.settings.studentIdMap.Anya, 'The rain came down.']]);
     assert.equal(restored.portfolio.Bill?.sessions.length || 0, 0);
     assert.match(await p.textContent('#recoveredWork'), /This is my village/);
     assert.match(await p.innerText('#recoveredList'), cancelSecond ? /review canceled/i : /owner unverified/i);
+    if (action === 'archive') {
+        await publishArchive(p, browser, paused, 'This is my village.', 'Bill');
+    }
     if (cancelSecond) {
-        await p.evaluate(() => { wftConfirm = async () => true; });
+        if (action === 'retry') {
+            const review = p.locator('#recoveredList details').filter({ hasText: 'This is my village.' });
+            await review.locator('summary').click();
+            await review.getByRole('button', { name: 'Review writing' }).click();
+            assert.match(await review.innerText(), /connect to Drive/i);
+        }
+        if (retrying) {
+            await p.evaluate(() => saveStudentSession('Bill', {
+                id: 'today', originalText: 'Today we planted a tree.', createdAt: new Date().toISOString()
+            }));
+            if (action === 'preArchive') {
+                const bytes = await p.evaluate(() => ({ ...localStorage }));
+                await p.context().close();
+                p = await open(browser, bytes);
+            } else await reload(p);
+        }
+        await p.evaluate(() => {
+            window.prompts = [];
+            wftConfirm = async text => { prompts.push(text); return true; };
+        });
         const approved = await sync(p, paused.files);
         assert.equal(approved.error, undefined);
-        await p.reload();
+        const prompts = await p.evaluate(() => prompts);
+        assert.equal(prompts.filter(t => t.includes('my village')).length, 1);
+        if (action === 'rename') {
+            await p.evaluate(async () => {
+                wftTextInput = async () => 'Billy';
+                await renameStudent('Bill');
+            });
+        }
+        await reload(p);
         const done = await snapshot(p);
-        for (const name of ['Anya', 'Bill']) {
-            assert.deepEqual(done.portfolio[name].sessions.map(s => [s.id, s.studentId]),
-                [['paper-' + name, done.settings.studentIdMap[name]]]);
+        const bill = action === 'rename' ? 'Billy' : 'Bill';
+        const expected = ['paper-Bill'];
+        if (retrying) expected.push('today');
+        assert.deepEqual(done.portfolio.Anya.sessions.map(s => [s.id, s.studentId]),
+            [['paper-Anya', restored.settings.studentIdMap.Anya]]);
+        assert.deepEqual(done.portfolio[bill].sessions.map(s => [s.id, s.studentId]).sort(),
+            expected.map(id => [id, restored.settings.studentIdMap.Bill]));
+        if (retrying) {
+            const peer = await open(browser, {});
+            const fetched = await sync(peer, approved.files);
+            assert.equal(fetched.error, undefined);
+            assert.deepEqual((await snapshot(peer)).portfolio.Bill.sessions.map(s => [s.id, s.studentId]).sort(),
+                expected.map(id => [id, restored.settings.studentIdMap.Bill]));
+            await peer.context().close();
         }
         assert.match(await p.innerText('#recoveredList'), /already restored/i);
+        assert.doesNotMatch(await p.innerText('#recoveredList'), /review canceled/i);
     }
     await p.context().close();
 }
@@ -542,7 +854,7 @@ async function unrelatedDeletion(browser) {
     assert.equal(complete.error, undefined);
     const retry = await sync(peer, complete.files);
     assert.equal(retry.error, undefined);
-    await peer.reload();
+    await reload(peer);
     const state = await snapshot(peer);
     assert.deepEqual(await peer.evaluate(() => students), ['Anya']);
     assert.deepEqual(state.portfolio.Anya.sessions.map(s => [s.studentId, s.originalText]),
@@ -552,7 +864,11 @@ async function unrelatedDeletion(browser) {
 }
 
 (async () => {
-    await Promise.all([legacy, previous].map(loadHistoricalApp));
+    if (process.env.WFT_REPLAY_PRODUCTION === '1') {
+        production = await require('../scripts/verify-site.cjs')(true);
+        origin = production.base;
+    }
+    await Promise.all([legacy, previous, preArchive].map(loadHistoricalApp));
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     try {
         for (const [name, test] of Object.entries({ upgrade, firstRestore, oldRename, enrollment, missing,
@@ -560,6 +876,17 @@ async function unrelatedDeletion(browser) {
             reverse: b => peers(b, 'reverse'), blocked, render, previousRelease, mixedVersion,
             mixedHistoryOnly: b => mixedVersion(b, { historyOnly: true }), mixedUuid: b => mixedVersion(b, { uuid: true }),
             mixedSupplied: b => mixedVersion(b, { supplied: true }),
+            guardedDriveWrites,
+            interruptedHistory: b => interruptedRoster(b, 'replace', 'history'),
+            interruptedSettings: b => interruptedRoster(b, 'replace', 'settings'),
+            interruptedPortfolio: b => interruptedRoster(b, 'replace', 'portfolio'),
+            interruptedRename: b => interruptedRoster(b, 'replaceRename', 'settings'),
+            interruptedDeletion: b => interruptedRoster(b, 'delete', 'settings'),
+            mixedWriting: b => mixedVersion(b, { oldWriting: true }),
+            archiveUndated: b => partialRestore(b, false, 'archive'),
+            retryWithWriting: b => partialRestore(b, true, 'retry'),
+            upgradeCanceledReview: b => partialRestore(b, true, 'preArchive'),
+            renamedRecovery: b => partialRestore(b, true, 'rename'),
             legacyTabDraft,
             replaceRename: b => peers(b, 'replaceRename'),
             undatedRestore: b => partialRestore(b, false), cancelSecond: b => partialRestore(b, true),
@@ -575,6 +902,6 @@ async function unrelatedDeletion(browser) {
             }
         }
     } finally { await browser.close(); }
-    if (process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT, JSON.stringify({ cases, errors }));
+    if (process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT, JSON.stringify({ cases, errors, production: production?.commit }));
     assert.deepEqual(errors, []);
 })().catch(e => { console.error(e); process.exitCode = 1; });

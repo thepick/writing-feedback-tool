@@ -15,24 +15,35 @@ async function read(file) {
     if (!response.ok) throw Error(file+' returned '+response.status);
     return Buffer.from(await response.arrayBuffer());
 }
-async function check() {
+async function check(replay) {
     const marker = JSON.parse(await read('release.json?revision='+commit));
     if (marker.commit!==commit) throw Error('Waiting for release '+commit);
     const html = (await read('')).toString();
     assert.deepEqual(scripts(html),expected);
+    const assets = new Map([[base,html]]);
     await Promise.all(expected.map(async file=>{
         const actual = await read(file);
         if (!actual.equals(git('show','HEAD:'+file.split('?')[0]))) throw Error('Different bytes for '+file);
+        assets.set(new URL(file,base).href,actual);
     }));
+    // Cloudflare may defer script execution. Cache its same-site loader too,
+    // so the replay can render the delivered HTML without network access.
+    if (replay) {
+        const loaders = [...html.matchAll(/<script\b[^>]*\bsrc="(\/cdn-cgi\/scripts\/[\w-]+\/cloudflare-static\/rocket-loader\.min\.js)"/gi)];
+        for (const file of new Set(loaders.map(m=>m[1]))) assets.set(new URL(file,base).href,await read(file));
+    }
     console.log('Verified',commit,'and',expected.length,'scripts on',base);
+    return {base,assets,commit};
 }
-(async()=>{
+async function verifySite(replay=false) {
     for (let attempt=1;;attempt++) {
-        try { return await check(); }
+        try { return await check(replay); }
         catch (e) {
             if (attempt>=30) throw e;
             console.log('Attempt',attempt,e.message.slice(0,180));
             await new Promise(resolve=>setTimeout(resolve,15000));
         }
     }
-})().catch(error=>{ console.error(error.message);process.exitCode=1; });
+}
+module.exports = verifySite;
+if (require.main===module) verifySite().catch(error=>{ console.error(error.message);process.exitCode=1; });

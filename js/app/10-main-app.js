@@ -82,7 +82,9 @@ function renderStudentList() {
         renderStudentList.versions = { raw: raw };
     }
     var directory = rosterRenderDirectory();
+    var history = getDeletionsData();
     students.forEach(function(name) {
+        if (pendingRosterChange(name, directory?.get(name)?.id || '', history)) return;
         try { renderStudentList.owners.set(name, rosterOwnerStamp(name, directory)); }
         catch (e) { renderStudentList.owners.set(name, null); }
         var li = document.createElement('li');
@@ -102,24 +104,29 @@ function renderStudentList() {
         }
         list.appendChild(li);
     });
-    count.textContent = students.length + (students.length === 1 ? ' student' : ' students');
+    var visible = renderStudentList.owners.size;
+    count.textContent = visible + (visible === 1 ? ' student' : ' students')
+        + (visible < students.length ? ' · Sync to finish updating the roster.' : '');
     var clearClassButton = document.querySelector('button[onclick="clearAllStudents()"]');
-    if (clearClassButton) clearClassButton.disabled = !students.length;
+    if (clearClassButton) clearClassButton.disabled = !visible || visible < students.length;
     if (!students.length) openRosterCreation(false);
-    try { refreshPortfolioDropdown(); } catch (e) {}
+    try { refreshPortfolioDropdown(directory); } catch (e) {}
 }
 
 function populateStudentDropdown() {
     var select = document.getElementById("studentSelect");
     if (!select) return;
     var currentValue = select.value || selectedStudent || "";
+    var directory = rosterRenderDirectory();
+    var history = getDeletionsData();
+    if (pendingRosterChange(currentValue, directory?.get(currentValue)?.id || '', history)) currentValue = selectedStudent = '';
     // A recovered draft can still have an owner when the roster is empty.
     var showChoice = !!(students.length || currentValue);
     document.getElementById('firstStudent').hidden = showChoice;
     document.getElementById('studentChoice').hidden = !showChoice;
     select.innerHTML = '<option value="">-- Choose a student --</option>';
-    var directory = rosterRenderDirectory();
     students.forEach(function(name) {
+        if (pendingRosterChange(name, directory?.get(name)?.id || '', history)) return;
         var option = document.createElement("option");
         option.value = name;
         option.dataset.studentId = directory?.get(name)?.id || '';

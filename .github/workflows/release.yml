@@ -27,11 +27,11 @@ jobs:
           git -c core.autocrlf=false fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git -c core.autocrlf=false checkout -q --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Fetch pinned pre-ID and ID-aware apps for upgrade tests
+      - name: Fetch pinned pre-ID, ID-aware and pre-archive apps for upgrade tests
         shell: bash
         run: |
           set -euo pipefail
-          for pin in legacy previous; do
+          for pin in legacy previous preArchive; do
             revision=$(sed -n "s/^const $pin = '\([0-9a-f]\{40\}\)';$/\1/p" tests/student-upgrade.browser.cjs)
             test "${#revision}" = 40
             git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$revision"
@@ -78,10 +78,10 @@ jobs:
 
 
   live:
-    name: Live practice check
+    name: Live practice and upgrade checks
     needs: publish
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Test anonymous startup and practice feedback
         shell: bash
@@ -92,3 +92,18 @@ jobs:
           git -c core.autocrlf=false checkout -q --detach "$GITHUB_SHA"
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/smoke-site.cjs
+      - name: Replay every upgrade against verified production files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pin in legacy previous preArchive; do
+            revision=$(sed -n "s/^const $pin = '\([0-9a-f]\{40\}\)';$/\1/p" tests/student-upgrade.browser.cjs)
+            test "${#revision}" = 40
+            git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$revision"
+            test "$(git rev-parse FETCH_HEAD)" = "$revision"
+          done
+          WFT_REPLAY_PRODUCTION=1 node scripts/run-tests.cjs --out live-results --suite tests/student-upgrade.browser.cjs || {
+            cat live-results/student-upgrade.browser.log
+            exit 1
+          }
+          node -e "const report=require('./live-results/student-upgrade.browser.json'); require('node:assert/strict').equal(report.production,process.env.GITHUB_SHA); console.log('Passed '+report.cases.length+' production upgrade cases for '+report.production)" | tee -a "$GITHUB_STEP_SUMMARY"
