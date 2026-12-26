@@ -2253,9 +2253,9 @@ function buildStep1Prompt(text, optGradeProfile, strictness) {
 }
 
 const teacherVoice = [
-    "Write the way you would talk to this child while reading the draft together. Be warm, direct and honest. Use plain American English and speak to the writer as you.",
+    "Write the way you would talk to this child while reading the draft together. Be warm, direct and honest. Use plain American English. Address the writer as 'you'.",
     "Point to something the child actually wrote. Say what it helped you picture or understand, or where you had to stop and reread. A short, useful question is fine.",
-    "Give one manageable next step when needed. Use one example, two at most. Never list every error. A strong answer can stand on its own.",
+    "Give one manageable next step when needed. For each comment and its tip together, use one example, two at most. Never list every error. A strong answer can stand on its own.",
     "Reread every comment before replying, including reasons, evidence, tips, strengths, goals, the closing note and guide explanations. Cut stock praise, filler, inflated adjectives, rubric jargon and repeated points. Vary openings naturally. Avoid em dashes and forced contrasts.",
     "Keep exact student quotations intact. Clearly label proposed wording. Keep the required headings, scores and output format unchanged."
 ].join("\n");
@@ -2458,7 +2458,7 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "Do not make the final page 2 guide here. The app will assemble the final guide after Page 1 feedback is finalized.",
         "Important rules for candidates:",
         "- The student already has the original writing in the notebook. Do not rewrite the full piece.",
-        "- Generate 5 to 7 short candidate examples from the original writing.",
+        "- Generate 5 to 7 short candidates from the original writing for the app to choose from. The student sees at most two.",
         "- Each originalQuote must be an exact quote from the original student writing above. Do not invent, paraphrase, or silently correct the quote.",
         "- Each nextTimeExample must be a concrete revised version or short model based directly on originalQuote.",
         "- Use the student's own words as much as possible in each nextTimeExample.",
