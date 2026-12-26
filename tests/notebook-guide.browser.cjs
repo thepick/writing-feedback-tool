@@ -66,7 +66,7 @@ async function createNotebookGuideAssessment(page) {
   saveCurrentSessionToPortfolio(data);
   const saved=pendingPortfolioSync && pendingPortfolioSync.sessionData;
   const newSnapshot=document.getElementById('notebookPrintDocument').innerHTML;
-  const session={originalText:original,correctedPlainText:data.correctedStory,categoryScores:scores,detailedFeedback:{categories},feedbackSummary:{},notebookGuide:guide,notebookGuideVersion:3,title:'A Friendly Dog',overall:70,writingGenre:'Narrative / Story'};
+  const session={originalText:original,correctedPlainText:data.correctedStory,categoryScores:scores,detailedFeedback:{categories},feedbackSummary:{strength:"Your details help us picture the dog."},notebookGuide:guide,notebookGuideVersion:3,title:'A Friendly Dog',overall:70,writingGenre:'Narrative / Story'};
   const reconstructed=buildNotebookPrintHtmlFromPortfolioSession('Test Student',session);
   const oldSnapshot='<div class="page"><p>Keep this saved page one.</p></div><div class="page"><div class="corrected-writing"><div>Corrected Writing</div><p>Old text.</p></div></div>';
   const refreshed=refreshNotebookPage2Guide(oldSnapshot,'Test Student',session);
@@ -99,7 +99,8 @@ function assertNotebookGuideSavedSnapshots(result) {
  assert.match(result.refreshed,/Keep this saved page one/);
  assert.match(result.refreshed,/Next Time Writing Guide/);
  assert.doesNotMatch(result.refreshed,/Old text/);
- assert.match(result.legacy,/EXAMPLE 3/);
+ assert.match(result.legacy,/EXAMPLE 2/);
+ assert.doesNotMatch(result.legacy,/EXAMPLE 3/);
  assert.match(result.rendered,/Why this works:/i);
 }
 
@@ -130,7 +131,7 @@ async function checkSavedNotebookPrint(page, result) {
  await page.setContent(result.portfolioHtml,{waitUntil:'domcontentloaded'});
  await page.evaluate(()=>window.fitAllNotebookPages());
  await assertNotebookPrintColors(page);
- assert.equal(await page.locator('.guide-example').count(),3);
+ assert.equal(await page.locator('.guide-example').count(),2);
  assert.equal(await page.locator('.fit-warning').count(),0);
 }
 
@@ -193,6 +194,40 @@ async function checkSavedNotebookPrint(page, result) {
  assert.equal(checks.repetition,'You used clear verbs. Your verb “sprinted” shows speed.');
  assert.equal(checks.quote,'You used “perfect” to describe the sky.');
  assert.doesNotMatch(checks.spacing,/finger-width/);
+ const sample=await page.evaluate(()=>{
+    const draft='Yesterday I get in line at twelve. I sit down at twelve fifteen. The bell ring at twelve twenty.';
+    const criticism='A few present-tense verbs appear in sentences about yesterday ("get", "sit", and "ring" instead of "got", "sat", and "rang").';
+    const details='Your lunch timeline shows how little time you have to eat.';
+    const scores={Grammar:10,'Ideas & Details':8,Flow:7};
+    const categories={Grammar:{score:10,evidence:criticism,teacherComment:criticism,
+        noticeRows:[{area:'Grammar',comment:criticism}],growthTip:'Check past tense ("got", "sat", "rang") and subject agreement ("teachers say", "nobody misses").'},
+        'Ideas & Details':{score:8,teacherComment:details,evidence:details},Flow:{score:7}};
+    const detailed={categories,strength:'Ideas & Details (8/10) — '+details,writingGenre:getManualGenreInfo('opinion')};
+    polishFeedback({},detailed,draft,draft,null);
+    const data={detailed,categoryScores:scores,writingGenre:detailed.writingGenre};
+    const pick=()=>chooseWritingStrength(detailed,scores);
+    const positive=detailed.strength;
+    const invented={categories:structuredClone(categories),strength:'Ideas & Details (8/10) — Your vivid “dolphins” detail helps the reader.'};
+    polishFeedback({},invented,draft,draft,null);
+    if (invented.strength.includes('dolphins')) throw Error('Invented strength');
+    const list='You switched between “go”, “went”, and “goes”.';
+    if (getNotebookCategoryPrintData('Grammar',{score:9,noticeRows:[{comment:list}]}).teacherComment.includes('goes')) throw Error('Long error list');
+    const old='<div class="page"><div class="info-box"><div class="box-label">My Strength</div><p id="notebookStrength">Your ideas are clear. You missed three past tense verbs.</p></div></div><div class="page"><div class="next-time-guide">Keep this guide</div></div>';
+    const reprint=refreshNotebookPage2Guide(old,'Test',{});
+    if (/missed/.test(reprint) || !reprint.includes('Your ideas are clear.')) throw Error('Mixed saved strength '+reprint);
+
+    detailed.strength='Grammar (10/10) — '+criticism;
+    const fallback=pick(),closing=pickTeacherComment(data);
+    const shown=getNotebookCategoryPrintData('Grammar',categories.Grammar);
+    return {positive,fallback,closing,shown,details};
+ });
+ assert.equal(sample.positive,sample.details);
+ assert.equal(sample.fallback,sample.details);
+ assert.doesNotMatch(sample.closing,/strength in Grammar/);
+ assert.doesNotMatch(sample.shown.teacherComment,/instead of/);
+ assert.match(sample.shown.tip,/past tense|yesterday/i);
+ assert.match(sample.shown.tip,/got/i);
+ assert.ok((sample.shown.tip.match(/"[^"]+"/g)||[]).length<=2);
  const concise = await page.evaluate(() => {
     const praise='You mix crisp, punchy sentences with longer thoughts.';
     const flow={score:7,teacherComment:praise,patternNotes:[{area:'Sentence length',comment:'The writing uses a mix of sentence lengths. Keep varying the rhythm as you revise.'},{area:'Sentence starters',comment:'Many sentences begin with "i".'}]};

@@ -362,8 +362,14 @@ function polishFeedback(quickRubric, detailed, originalText, correctedText, flow
         if (item.evidence) item.evidence = supported(item.evidence);
         if (item.noticeRows) item.noticeRows = item.noticeRows.map(row => ({...row, comment:supported(row.comment)})).filter(row => row.comment);
         const choice = selectGrowthTip(key, item, buildNoticeRowsForCategory(key, item), originalText, detailed.writingGenre, issues);
+        if (item.rawBody != null || choice.text !== item.growthTip) item.tipSource = choice.source;
         item.growthTip = choice.text;
-        if (choice.source) item.tipSource = choice.source;
+    }
+
+    if (detailed.strength != null) {
+        if (unsupportedQuote(detailed.strength, originalText)) detailed.strength = '';
+        const scores = Object.fromEntries(Object.entries(detailed.categories).map(([key,item]) => [key,item?.score]));
+        detailed.strength = chooseWritingStrength(detailed, scores);
     }
 
     function polishCategoryWording() {

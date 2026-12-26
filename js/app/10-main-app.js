@@ -2375,6 +2375,8 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "12h. Growth Tips must be specific actions the student can do during revision. Avoid generic tips like improve your writing, add more details, or check your work unless the action says exactly what to check or add.",
         "12i. Use category-specific evidence: Ideas = topic/detail/development; Grammar = sentence correctness/verb tense/agreement; Word Choice = vocabulary precision/variety; Organization = beginning/middle/end/sequence/paragraphing; Flow = rhythm/starters/transitions/sentence variety; Spelling & Punctuation = spelling/capitalization/punctuation.",
         "12j. For Try This Next Time, write strategy names as natural sentence text, not title-style labels. For example, write 'Mix up your sentences by...' instead of 'Mix Up My Sentences by...'.",
+        "In My Strength, name one thing the writer did well and its effect. Never list mistakes there. Choose a different skill from the revision goal.",
+        "Give ONE representative example of an error, at most two. Never list all errors. Focus the tip on one change. Keep the full correction separate.",
         "Write directly to the student in simple English. Keep each Teacher Comment under 22 words. Name one detail and explain its effect. Keep each supporting row under 25 words.",
         "Use one short revision action per Growth Tip (aim for 15 words, never more than 34). Give a specific location or example from the original draft. Use plain text, no backticks.",
         "Across all categories, quote only the exact original words. Label a proposed change with Try or Replace. Do not invent details or attribute corrected text to the student.",
@@ -2532,7 +2534,8 @@ function commentaryOnly(text) {
 function feedbackSentences(text) {
     const source = cleanNotebookSentence(cleanFeedbackDisplay(text));
     // Mask punctuation inside quotations without changing offsets in the original.
-    const masked = source.replace(feedbackQuotes, quote => quote.replace(/[.!?](?!["”’']$)/g, ' '));
+    const masked = source.replace(feedbackQuotes, (quote, offset) =>
+        quote.replace(/[.!?]/g, (mark, i) => i === quote.length - 2 && !/^[),;:]/.test(source.slice(offset+quote.length)) ? mark : ' '));
     const sentences = [];
     for (const {segment, index} of feedbackSegmenter.segment(masked)) {
         const sentence = source.slice(index, index + segment.length).trim();
@@ -2613,7 +2616,7 @@ function commentOverlapsEvidence(text, rows) {
 function isValidTeacherComment(candidate, key, item, rows) {
     var text = String(candidate || "").trim();
     if (!text) return false;
-    if (countWordsInComment(text) > 38) return false;
+    if (countWordsInComment(text) > 38 || listsErrors(text, key)) return false;
     var judgment = commentaryOnly(text);
     if (commentHasRawScoringData(judgment)) return false;
     if (!scoreBandLanguageOk(judgment, item.score)) return false;
@@ -2669,7 +2672,7 @@ function buildEvidenceBasedTeacherComment(key, item, rows) {
     for (const row of evidence) {
         detail = distinctTeacherSentences(row?.comment).find(sentence => {
             const judgment = commentaryOnly(sentence);
-            return !/^No (?:detailed|assessment) note available/i.test(sentence) &&
+            return !listsErrors(sentence, key) && !/^No (?:detailed|assessment) note available/i.test(sentence) &&
                 !commentHasRawScoringData(judgment) && !categoryMismatchInTeacherComment(key, judgment) &&
                 scoreBandLanguageOk(judgment, score);
         });
@@ -2718,7 +2721,7 @@ function buildTeacherComment(key, item, rows) {
 function isGenericGrowthTip(text) {
     const value = String(text || '').trim().replace(/[.!?]+$/, '');
     return !value || isShortGenericOpening(value) ||
-        /^(?:check (?:your|my) work|add more details|use better words|fix your grammar|(?:try to )?(?:improve|work on|practice) (?:it|this|this area|your writing)|(?:keep )?(?:checking|working|practicing))$/i.test(value);
+        /^(?:check (?:your|my) work|(?:add|use) more (?:details?|examples?)|revise (?:this|that|it)(?: part of your writing)?(?: carefully)?|use better words|fix your grammar|(?:try to )?(?:improve|work on|practice) (?:it|this|this area|your writing)|(?:keep )?(?:checking|working|practicing))$/i.test(value);
 }
 
 function growthTipLooksActionable(text) {
@@ -2740,7 +2743,7 @@ function unsupportedQuote(text, draft) {
         const before = text.slice(0, match.index).trim();
         // Strip a list of earlier examples so the same cue applies to every member.
         const cue = before.replace(feedbackQuotes, 'EXAMPLE').replace(/(?:EXAMPLE[,\s]*(?:(?:and|or)\s*)?)+$/, '').trim();
-        if (/\b(?:try(?: writing| using)?|you (?:could|can) (?:write|say|use)|(?:replace|change|changing|swap) .+ (?:to|with|for)|(?:add|use|insert|write|say|choose)|instead of|(?:words?|form|terms?|phrases?|contractions|verbs?|transitions?) (?:such as|like)|(?:apostrophe|tense|plural noun|past)|ending in|to read)\s*\(?$/i.test(cue) ||
+        if (/\b(?:try(?: writing| using)?|you (?:could|can) (?:write|say|use)|(?:replace|change|changing|swap) .+ (?:to|with|for)|(?:add|use|insert|write|say|choose)|instead of|as in|(?:words?|form|terms?|phrases?|contractions|verbs?|transitions?) (?:such as|like)|(?:apostrophe|tense|plural noun|past)|ending in|to read)\s*\(?$/i.test(cue) ||
             /\b(?:use|replace|try|check|add|put|proofread|change|read)\b.*\b(?:like|such as|ending in|with|for comparisons,?|past tense|contractions)\s*\(?$/i.test(cue) ||
             /\b(?:use|check|look|scan|add|put|replace)\b.*EXAMPLE.*(?:,|and|or)\s*$/i.test(before.replace(feedbackQuotes, 'EXAMPLE'))) continue;
         return true;
@@ -2806,23 +2809,59 @@ function buildActionGrowthTip(key, item, rows, genre, issues) {
         if (/formation|letter/i.test(need)) return "Slow down on tricky letters and make each letter shape complete before moving to the next word.";
         return "Choose one handwriting focus, such as spacing or line use, and check it after each sentence.";
     }
-    return "Choose one sentence to revise carefully so this part of your writing becomes clearer for the reader.";
+    return "Read one sentence to a partner and ask which words are hard to understand.";
+}
+
+function listsErrors(text, key) {
+    if (!tooManyExamples(text)) return false;
+    return key === 'Grammar' || key === 'Spelling & Punctuation' || /\b(?:errors?|mistakes?|instead|missing|need\w*|missed|wrong|incorrect\w*|tense|endings|verbs?|change|correct|fix|check|should|replace|confus\w*)\b/i.test(commentaryOnly(text));
+}
+
+function tooManyExamples(text) {
+    const quotes = String(text || '').match(feedbackQuotes) || [];
+    return quotes.length > 2 || quotes.some(q => (q.match(/,/g) || []).length >= 2 && !/[.!?]["”’']$/.test(q)) ||
+        /\b(?:such as|like|including|for example)\s+\w+,\s+\w+,?\s+and\s+\w+/i.test(commentaryOnly(text));
+}
+
+// Retain a complete instruction, never a slice through a student's example.
+function focusRevision(text, key) {
+    if (!tooManyExamples(text)) return text;
+    if (key === 'Grammar' && /\b(?:past[ -]tense|happened in the past)\b/i.test(text)) {
+        const verb = text.match(/(?:past(?:[ -]tense)?(?: form)?(?: like)?\s*\(?\s*)["“](\w+)[,.]?["”]/i);
+        if (verb) return 'For actions that already happened, use the past tense, as in "' + verb[1] + '."';
+    }
+    const action = editCommentary(text, s => s.replace(/\s*\([^)]*\)/g, '')
+        .replace(/\s+(?:like|such as)\s+\u0000.*/, '')
+        .split(/,\s+(?!underline|check|use|look|circle)| and (?:whether|subject|make sure|then|use|put)\b/i)[0].trim());
+    if (isValidGrowthTip(action, key) && !tooManyExamples(action) &&
+        !/\b(?:like|such as|and|or|to|for|when|with|from|by|of|a|the)$/i.test(action))
+        return /[.!?]$/.test(action) ? action : action+'.';
+    return '';
 }
 
 function selectGrowthTip(key, item = {}, rows = [], draft, genre, issues) {
     const original = String(item.growthTip || '').trim();
     if (item.tipSource) return {text:original, source:item.tipSource};
     let text = cleanGrowthTipText(original, key, item.score);
-    let shortened = false;
+    let shortened = feedbackSentences(original).length > 1 ? 'kept one action' : '';
     const local = (text, reason) => ({text, source:'Locally composed tip: ' + reason + '.'});
     let problem = growthTipProblem(text, key);
+    if ((!problem || problem === 'over 34 words') && tooManyExamples(text) &&
+        (key === 'Grammar' || key === 'Spelling & Punctuation' || (key !== 'Word Choice' && listsErrors(text)))) {
+        const focused = focusRevision(text,key);
+        if (focused) {
+            text = focused;
+            shortened = 'one revision focus';
+            problem = '';
+        } else problem = 'too many examples';
+    }
     if (problem === 'over 34 words') {
         // Keep the landmark instead of truncating the quotation mid-sentence.
         const split = text.match(/^(?:split|break)\b.*?\bafter\s+(["“‘'][^"”’']+["”’'])/i);
         const shorter = split ? 'Split the sentence after ' + split[1] + ' to give each idea its own sentence.' :
             editCommentary(text, s => s.split(/, (?:and |then )?(?:try |check |add |use |make |so )/i)[0].replace(/[^.!?]$/, '$&.'));
         if (isValidGrowthTip(shorter, key)) {
-            shortened = true;
+            shortened = 'over 34 words';
             text = shorter;
             problem = '';
         }
@@ -2861,9 +2900,9 @@ function selectGrowthTip(key, item = {}, rows = [], draft, genre, issues) {
             }
         }
     }
-    if (!problem && shortened) return {text, source:'Shortened provider tip: over 34 words.'};
+    if (!problem && shortened) return {text, source:'Shortened provider tip: '+shortened+'.'};
     if (!problem && item.localTipReason) return local(text, item.localTipReason);
-    if (!problem) return {text};
+    if (!problem) return {text, source:'Provider tip passed validation.'};
     return {text:buildActionGrowthTip(key, item, rows, genre, issues), source:'Fallback tip: '+problem+'.'};
 }
 
@@ -2938,7 +2977,7 @@ function buildStudentFeedbackForCategory(key, item) {
         scoreBand: getAuditScoreBandLabel(displayItem.score),
         mainEvidence: getMainEvidenceSummary(rows),
         teacherCommentSource: getAuditTeacherCommentSource(key, displayItem, rows),
-        growthTipSource: choice.source || "Provider tip passed validation."
+        growthTipSource: choice.source
     };
     return {
         teacherComment: teacherComment,
@@ -3050,7 +3089,7 @@ function buildIdeasNoticeRows(item) {
 
 function buildGrammarNoticeRows(item) {
     item = item || {};
-    if (item.patternNotes && item.patternNotes.length) return normalizeNoticeRows(item.patternNotes);
+    if (item.patternNotes?.length) return normalizeNoticeRows(item.patternNotes).concat(normalizeNoticeRows(item.noticeRows));
     if (item.noticeRows && item.noticeRows.length) return normalizeNoticeRows(item.noticeRows);
     var rows = [];
     addNoticeRowIfNew(rows, "Grammar patterns", item.evidence);
@@ -3082,7 +3121,7 @@ function buildOrganizationNoticeRows(item) {
 
 function buildFlowNoticeRows(item) {
     item = item || {};
-    if (item.patternNotes && item.patternNotes.length) return normalizeNoticeRows(item.patternNotes);
+    if (item.patternNotes?.length) return normalizeNoticeRows(item.patternNotes).concat(normalizeNoticeRows(item.noticeRows));
     if (item.noticeRows && item.noticeRows.length) return normalizeNoticeRows(item.noticeRows);
     var rows = [];
     addNoticeRowIfNew(rows, "Sentence rhythm", item.flowPattern);
@@ -4068,17 +4107,8 @@ function pickTeacherComment(data, printedGrid) {
         el.textContent.replace(/^(Teacher Comment|Tip):\s*/, '')) :
         Object.values(categories).flatMap(item => [item.teacherComment, item.evidence, item.growthTip]);
     for (const block of blocks) for (const sentence of feedbackSentences(block)) printed.add(commentKey(sentence));
-    const strength = categoryDisplayLabel(highest);
     const priority = categoryDisplayLabel(lowest);
     const lines = [];
-    if (highest !== lowest && data.categoryScores[highest] >= 7) {
-        const praise = {
-            'Narrative / Story':'Your details help me picture the scene as the story unfolds.',
-            'Opinion / Argument':'Your reasons help me understand why your opinion matters to you.',
-            'Informational / Explanatory':'Your details help me understand what you learned.'
-        };
-        lines.push(highest === 'Ideas & Details' && praise[genreInfo.mainGenre] || 'Keep building on your strength in ' + strength + '.');
-    }
     if (categories.Grammar?.review) lines.push('After you check the corrections with your teacher, focus on ' + priority + '.');
     else lines.push('Read your ' + genre + ' once more with ' + priority + ' in mind. Which change helps your reader most?');
     return feedbackSentences(lines.join(' ')).filter(s => !printed.has(commentKey(s))).join(' ');
@@ -4225,11 +4255,31 @@ function categoryDisplayLabel(category) {
     return category === "Word Choice" ? "Vocabulary" : category;
 }
 
-function buildStrengthTextFromCategory(category, categories) {
-    if (!category || !categories || !categories[category]) return "";
-    var evidence = cleanNotebookSentence(categories[category].evidence || "");
-    if (!evidence) return "";
-    return categoryDisplayLabel(category) + ". " + evidence;
+// Scores determine grades. A strength needs a positive observation, not the top score's error analysis.
+function positiveObservation(value) {
+    const sentence = feedbackSentences(value)[0] || '';
+    const words = commentaryOnly(sentence);
+    if (tooManyExamples(sentence) || commentHasRawScoringData(words) ||
+        /\b(?:but|though|although|however|yet|missing|missed|wrong|weak|error\w*|mistake\w*|incorrect\w*|confus\w*|hard to|not|instead|need\w*|should|could|fix|check|review|improve|struggl\w*|slips?|trouble|lack\w*|unclear|corrected|problem\w*|don't|doesn't|didn't|can't)\b/i.test(words)) return '';
+    return /\b(?:clear\w*|strong\w*|help\w*|show\w*|explain\w*|support\w*|specific|vivid|creative|thoughtful|easy|interesting|convincing|well|lively|effective\w*|engag\w*|accurate\w*|smooth\w*|careful\w*|bring\w*|powerful|precise|memorable|compare\w*|paint\w*)\b/i.test(words) ? sentence : '';
+}
+
+function chooseWritingStrength(detailed, scores) {
+    const priority = getLowestNotebookCategory(scores);
+    const eligible = Object.keys(scores).filter(key => key !== priority && getNumericAssessmentScore(scores[key]) >= 7 &&
+        !detailed.categories[key]?.review).sort((a,b) => scores[b]-scores[a]);
+    const original = cleanFeedbackDisplay(detailed.strength || '');
+    const label = original.match(/^(?:Clear )?([A-Za-z &]+?)\s*(?:\([^)]*\))?\s*[-–—:]\s*/i);
+    const named = label && eligible.find(key => textMentionsCategory(label[1], key));
+    if (named || (!label && eligible.length)) {
+        const praise = positiveObservation(label ? original.slice(label[0].length) : original);
+        if (praise) return praise;
+    }
+    for (const key of eligible) {
+        const praise = positiveObservation(detailed.categories[key]?.teacherComment);
+        if (praise) return praise;
+    }
+    return '';
 }
 
 function textMentionsCategory(text, category) {
@@ -4367,9 +4417,10 @@ function combineNotebookComment(comment, rows) {
 
 function notebookEvidence(key, feedback) {
     const rows = Array.isArray(feedback.noticeRows) ? feedback.noticeRows : [];
-    if (!feedback.teacherComment || key === 'Neatness' || /before grading/.test(feedback.teacherComment)) return rows;
+    if (!feedback.teacherComment || key === 'Neatness' || /before grading/.test(feedback.teacherComment)) return rows.filter(r => !listsErrors(r.comment,key));
     // Computed diagnostics belong in the teacher table. Print a second sentence only for a concrete example.
     return rows.flatMap(row => feedbackSentences(row.comment).filter(note => {
+        if (listsErrors(note, key) || (key === 'Flow' && /\brhythm\b/i.test(feedback.teacherComment) && /\brhythm\b/i.test(note))) return false;
         if (countWordsInComment(note) + countWordsInComment(feedback.teacherComment) > 48) return false;
         if (/^(?:Sentence length|Sentence starters|Connections|Grammar clarity)$/.test(row.area)) return false;
         if (note.match(feedbackQuotes)) return true;
@@ -4379,9 +4430,13 @@ function notebookEvidence(key, feedback) {
 
 function getNotebookCategoryPrintData(key, item, saved) {
     var feedback = saved ? item : buildStudentFeedbackForCategory(key, item);
+    let comment = feedback.teacherComment;
+    let tip = cleanFeedbackDisplay(feedback.growthTip);
+    if (saved && listsErrors(comment, key)) comment = feedbackSentences(comment).filter(s => !listsErrors(s,key)).join(' ');
+    if (saved && listsErrors(tip, key)) tip = focusRevision(tip,key);
     return {
-        teacherComment: combineNotebookComment(feedback.teacherComment, notebookEvidence(key, feedback)),
-        tip: cleanFeedbackDisplay(feedback.growthTip) || "Choose one part to revise carefully in your next piece of writing."
+        teacherComment: combineNotebookComment(comment, notebookEvidence(key, feedback)),
+        tip: tip || "Choose one part to revise carefully in your next piece of writing."
     };
 }
 
@@ -5425,8 +5480,7 @@ function getNotebookGuideQuickCheckTitle(guide) {
 function normalizeNotebookGuideRenderOptions(options) {
     options = options || {};
     var maxItems = parseInt(options.maxGuideItems != null ? options.maxGuideItems : options.maxItems, 10);
-    if (!isFinite(maxItems) || maxItems < 1) maxItems = options.isPrint ? 3 : 4;
-    if (maxItems > 4) maxItems = 4;
+    if (!isFinite(maxItems) || maxItems < 1 || maxItems > 2) maxItems = 2;
     return {
         isPrint: !!options.isPrint,
         maxGuideItems: maxItems,
@@ -5435,7 +5489,7 @@ function normalizeNotebookGuideRenderOptions(options) {
 }
 
 function getNotebookPrintGuideRenderOptions() {
-    return { isPrint: true, maxGuideItems: 3, showQuickCheck: false };
+    return { isPrint: true, maxGuideItems: 2, showQuickCheck: false };
 }
 
 function renderNotebookGuideFocusList(guide, options) {
@@ -5638,16 +5692,7 @@ function fillNotebookSummary() {
     if (isPracticeNotebook(latestAnalysisData)) return true;
     var goalPlan = getGoalPlan(latestAnalysisData);
     var notebookGrowGoal = goalPlan.growGoal;
-    var highestCategory = getHighestNotebookCategory(latestAnalysisData.categoryScores);
-    var evidenceStrength = buildStrengthTextFromCategory(highestCategory, latestAnalysisData.detailed && latestAnalysisData.detailed.categories);
-    var originalStrength = latestAnalysisData.detailed.strength || "";
-    var aiStrength = cleanPrintedStrength(originalStrength);
-    var notebookStrength = "";
-    if (aiStrength && aiStrength !== "-" && textMentionsCategory(originalStrength, highestCategory)) {
-        notebookStrength = aiStrength;
-    } else if (evidenceStrength) {
-        notebookStrength = evidenceStrength;
-    }
+    const notebookStrength = chooseWritingStrength(latestAnalysisData.detailed, latestAnalysisData.categoryScores);
 
     document.getElementById("notebookStrength").textContent = cleanFeedbackDisplay(notebookStrength);
     document.getElementById("notebookGrowGoal").textContent = cleanFeedbackDisplay(notebookGrowGoal);
@@ -5777,8 +5822,8 @@ function getNotebookPrintCss() {
         ".section-title { border-bottom-color: var(--line); }",
         ".info-box { background: var(--amber-soft); border-color: #e6d8c3; }",
         ".info-box .box-label { color: var(--amber); }",
-        ".info-box:first-child { background: var(--teal-soft); border-color: #cbded7; }",
-        ".info-box:first-child .box-label { color: var(--teal); }",
+        ".info-box:first-child:not(:only-child) { background: var(--teal-soft); border-color: #cbded7; }",
+        ".info-box:first-child:not(:only-child) .box-label { color: var(--teal); }",
         ".teacher-comment { background: #f5f6f6; border-color: var(--line); border-left-color: #839398; }",
         ".teacher-comment .box-label { color: var(--ink); }",
         ".category, .guide-example { border-color: var(--line); }",
@@ -6019,7 +6064,7 @@ function buildNotebookPrintHtmlFromPortfolioSession(studentName, session) {
     var correctedHtml = getPortfolioCorrectedHtml(session) || escapeHtml(session.correctedPlainText || originalText || "-");
     var feedback = session.feedbackSummary || {};
     var genreInfo = getWritingGenreInfoFromSession(session);
-    var strength = sanitizeGenreReferenceInFeedback(feedback.strength || "Saved portfolio entry.", genreInfo);
+    var strength = positiveObservation(sanitizeGenreReferenceInFeedback(feedback.strength, genreInfo));
     var growGoal = sanitizeGenreReferenceInFeedback(feedback.growGoal || feedback.nextTime || "Review the corrected writing and improve one focus area.", genreInfo);
     var teacherComment = sanitizeGenreReferenceInFeedback(feedback.closing || feedback.nextTime || "Review the saved feedback from this portfolio entry.", genreInfo);
     var wordCountText = session.assessment && session.targetWords > 0
@@ -6030,7 +6075,7 @@ function buildNotebookPrintHtmlFromPortfolioSession(studentName, session) {
         + '<div class="page page-1 auto-fit-page">'
         + '<div class="page-header"><div><div class="page-label">Writing Notebook Summary</div><div class="page-title">' + escapeHtml(title) + '</div></div><div class="overall-score"><div class="overall-label">Overall</div><div class="overall-value">' + escapeHtml(scoreText) + '</div></div></div>'
         + '<div class="meta-row"><span><strong>Student:</strong> <span>' + escapeHtml(studentName || "No student selected") + '</span></span><span><strong>Date:</strong> <span>' + escapeHtml(dateText) + '</span></span><span><strong>Words:</strong> <span>' + escapeHtml(wordCountText) + '</span></span></div>'
-        + '<div class="top-boxes"><div class="info-box"><div class="box-label">My Strength</div><p>' + escapeHtml(strength) + '</p></div><div class="info-box"><div class="box-label">My Grow Goal</div><p>' + escapeHtml(growGoal) + '</p></div></div>'
+        + '<div class="top-boxes">' + (strength ? '<div class="info-box"><div class="box-label">My Strength</div><p>' + escapeHtml(strength) + '</p></div>' : '') + '<div class="info-box"><div class="box-label">My Grow Goal</div><p>' + escapeHtml(growGoal) + '</p></div></div>'
         + '<div class="teacher-comment"><div class="box-label">Teacher Comment</div><p>' + escapeHtml(teacherComment) + '</p></div>'
         + '<div class="section-title">Detailed Writing Assessment</div><div class="assessment-grid">' + renderNotebookDetailedAssessmentFromSavedSession(session) + '</div>'
         + '</div>'
@@ -6333,7 +6378,20 @@ function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
     pages[0]?.querySelectorAll('.tip-block, .teacher-comment p, .top-boxes .info-box p, #notebookTeacherComment, #notebookStrength, #notebookGrowGoal').forEach(block => {
         const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
         while (walker.nextNode()) walker.currentNode.data = cleanFeedbackDisplay(walker.currentNode.data);
+        const key = block.closest('.category')?.querySelector('.category-name')?.textContent;
+        if (block.matches('.tip-block') && listsErrors(block.textContent, key)) {
+            const tip = block.textContent.replace(/^Tip:\s*/i, '');
+            const label = document.createElement('strong');
+            label.textContent = 'Tip:';
+            block.replaceChildren(label, ' ' + (focusRevision(tip,key) || 'Choose one correction and explain it to your teacher.'));
+        }
     });
+    const savedStrength = pages[0]?.querySelector('#notebookStrength, .info-box p');
+    if (savedStrength && /strength/i.test(savedStrength.closest('.info-box')?.querySelector('.box-label')?.textContent || '')) {
+        const praise = positiveObservation(savedStrength.textContent);
+        if (praise) savedStrength.textContent = praise;
+        else savedStrength.closest('.info-box').remove();
+    }
     // Reprint older snapshots without rewriting the saved report or losing the original observations.
     pages[0]?.querySelectorAll('.assessment-grid .category').forEach(function(category) {
         var [comment, observation] = category.querySelectorAll('.evidence-block');
@@ -6341,10 +6399,15 @@ function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
         const hasNote = observation && /^What I noticed:/i.test(observation.textContent.trim());
         var summary = comment.textContent.replace(/^\s*Teacher Comment:\s*/i, '');
         var note = hasNote ? observation.textContent.replace(/^\s*What I noticed:\s*(?:[^:]+:\s*)?/i, '') : '';
+        const key = category.querySelector('.category-name')?.textContent;
+        if (listsErrors(summary, key)) {
+            summary = feedbackSentences(summary).filter(s => !listsErrors(s, key)).join(' ') || 'Choose one correction to discuss with your teacher.';
+        }
+        if (listsErrors(note, key)) note = '';
         var merged = hasNote ? combineNotebookComment(summary, [{comment:note}]) : distinctTeacherSentences(summary).join(' ');
         if (hasNote && feedbackSentences(summary).length >= 2)
             merged = distinctTeacherSentences(summary+' '+note).join(' ');
-        if (!hasNote && merged === summary) return;
+        if (!hasNote && merged === comment.textContent.replace(/^\s*Teacher Comment:\s*/i, '')) return;
         var label = document.createElement('strong');
         label.textContent = 'Teacher Comment:';
         comment.replaceChildren(label, ' ' + merged);
@@ -6355,7 +6418,11 @@ function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
     if (!content) return buildNotebookPrintHtmlFromPortfolioSession(studentName, session);
     page2.classList.add("auto-fit-page");
     // Keep a historical guide when no structured guide was saved with that snapshot.
-    if (content.classList.contains("next-time-guide") && !session.notebookGuide) return template.innerHTML;
+    if (content.classList.contains("next-time-guide") && !session.notebookGuide) {
+        content.querySelectorAll('.guide-example').forEach((example, i) => { if (i >= 2) example.remove(); });
+        content.querySelectorAll('.next-time-focus li').forEach((item, i) => { if (i >= 2) item.remove(); });
+        return template.innerHTML;
+    }
     content.className = "next-time-guide";
     content.id = "notebookPage2Content";
     content.innerHTML = renderNotebookGuideHtml(getNotebookGuideFromPortfolioSession(session), getNotebookPrintGuideRenderOptions());
