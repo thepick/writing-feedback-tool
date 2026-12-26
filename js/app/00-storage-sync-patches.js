@@ -791,7 +791,7 @@ function getWeightDescriptionText(optProfile, optNeatnessActive) {
  */
 var WFT_APP_VERSION = "v9";
 var GOOGLE_CLIENT_ID = "828630395554-8b5k5lbpjfekr8bhvk090ckm71klq0n2.apps.googleusercontent.com";
-var DRIVE_FOLDER_NAME = "WritingFeedbackTool";
+var DRIVE_FOLDER_NAME = typeof WFT_STORAGE_ROOT !== 'undefined' && WFT_STORAGE_ROOT ? 'WritingFeedbackTool-v2' : 'WritingFeedbackTool';
 var GOOGLE_USER_CACHE_KEY = "wft_google_user";
 var DRIVE_TOKEN_CACHE_KEY = "wft_drive_access_token";
 var DRIVE_TOKEN_EXPIRY_CACHE_KEY = "wft_drive_access_token_expiry";
@@ -895,6 +895,7 @@ var WFT_PORTFOLIO_INDEX_FILE_ID_CACHE_KEY = "wft_drive_portfolio_index_file_id";
 var WFT_SYNC_DEBOUNCE_MS = 2500;
 var WFT_POLL_INTERVAL_MS = 60000;
 var WFT_SAVE_FILE_TIMEOUT_MS = 30000;
+var WFT_MULTIPART_LIMIT = 5000000; // Larger JSON files use a Drive resumable session.
 
 var wftSuppressDirtyMarks = false;
 
@@ -3111,6 +3112,7 @@ async function selectWftWorkspace(info, operation, token, expiresAt, changed) {
             var initial = ensureWftGeneration('');
             if (operation.generations) operation.generations[wftSignOutKey('')] = initial;
         }
+        if (typeof wftReports !== 'undefined' && wftReports && !owner) wftReports.claim(id);
         localStorage.setItem(WFT_PRIMARY_OWNER, owner || id);
         owner = wftRetainedOwner();
         if (!owner) throw new Error('Could not save class ownership. Check browser storage before signing in.');
@@ -3214,16 +3216,30 @@ function finishWftGoogleSignInWithAccessToken(accessToken, expiresIn, scope, sou
         setDriveSyncStatus('error', 'Google sign-in returned an invalid token or expiration. Please retry.');
         return false;
     }
+    if (typeof WFT_STORAGE_ROOT !== 'undefined' && WFT_STORAGE_ROOT && scope &&
+        !scope.split(/\s+/).includes('https://www.googleapis.com/auth/drive.file')) {
+        setDriveSyncStatus('error','Allow access to files created by this app to connect Google Drive.');
+        return false;
+    }
     wftGoogleAuthOperationId += 1;
     var operation = captureWftGoogleAuthOperation();
     operation.generations = generations || wftSignOutSnapshot();
     setDriveSyncStatus('syncing', 'Checking saved Google work...');
-    window.GoogleDriveMigration.ensure({
+    // This edition never requests the retired client or imports earlier Drive files.
+    var profile = WFT_STORAGE_ROOT ? fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: 'Bearer ' + accessToken }
+    }).then(async response => {
+        if (!response.ok) throw portfolioSyncProblem('Google account lookup failed. Please sign in again.');
+        const user=await response.json();
+        if (!user?.id) throw portfolioSyncProblem('Google account not verified.');
+        return {user};
+    }) : window.GoogleDriveMigration.ensure({
         oldClient: '546695859117-18drps6vl0l8u6pcp9mgfhcc972rebl0.apps.googleusercontent.com',
         newClient: GOOGLE_CLIENT_ID,
         scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email',
         folderName: 'WritingFeedbackTool'
-    }, accessToken).then(async function(result) {
+    }, accessToken);
+    profile.then(async function(result) {
         if (!isCurrentWftGoogleAuthOperation(operation)) return;
         if (wftWorkspaceLocked && (!result.user || !result.user.id)) throw portfolioSyncProblem('Sign in again to verify your class.');
         if (result.user && result.user.id && !await selectWftWorkspace(result.user, operation, accessToken, getWftOAuthTokenExpiry(expiresIn))) return;
@@ -4005,7 +4021,8 @@ function assertWftArchiveConnection(connection) {
 
 function wftDriveFetch(url, options, archiveConnection, isCurrentRequest) {
     options = options || {};
-    wftSyncLog("[WFT Sync] Drive fetch start", (options.method || "GET"), url);
+    var logUrl = url.includes('upload_id=') ? url.split('?')[0] : url;
+    wftSyncLog("[WFT Sync] Drive fetch start", (options.method || "GET"), logUrl);
 
     if (url.indexOf("https://www.googleapis.com/") !== 0 &&
         url.indexOf("https://www.googleapis.com/upload/") !== 0) {
@@ -4029,7 +4046,7 @@ function wftDriveFetch(url, options, archiveConnection, isCurrentRequest) {
     try { assertWftWorkspaceAccount(); assertWftArchiveConnection(archiveConnection); }
     catch (e) { return Promise.reject(e); }
     return fetch(url, options).then(function (response) {
-        wftSyncLog("[WFT Sync] Drive fetch response", response.status, (options.method || "GET"), url);
+        wftSyncLog("[WFT Sync] Drive fetch response", response.status, (options.method || "GET"), logUrl);
         if (response.ok) return response;
 
         return response.text().then(function (text) {
@@ -4301,7 +4318,7 @@ function ensureDriveFolder(callback, onError) {
         });
 }
 
-function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, expected) {
+function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, expected, signal) {
     if (!driveAccessToken) { if (callback) callback(new Error("Not signed in"), null, null); return; }
     var connection = captureWftArchiveConnection();
     try {
@@ -4327,7 +4344,8 @@ function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, e
             var existing = data && data.length > 0 ? data[0].id : null;
             // Recheck on every attempt, including a retry after a timeout.
             // A newly created or changed file needs a fresh download and merge.
-            if (expected && (existing !== expected.id || (existing &&
+            if (expected?.check) expected.check();
+            if (expected && ((typeof wftReports !== 'undefined' && wftReports && data.length>1) || existing !== expected.id || (existing &&
                 (!expected.modifiedTime || expected.modifiedTime !== data[0].modifiedTime)))) {
                 var kind = filename === WFT_SETTINGS_FILENAME ? 'class settings' :
                     filename === WFT_DELETIONS_FILENAME ? 'class history' : 'portfolio';
@@ -4346,15 +4364,30 @@ function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, e
             }
             var boundary = "----WFTBoundary" + Date.now();
             var meta = existing ? "{}" : JSON.stringify({ name: filename, parents: [folderId] });
-            body = "--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + meta + "\r\n--" + boundary + "\r\nContent-Type: " + mimeType + "\r\n\r\n" + content + "\r\n--" + boundary + "--";
-            var headers = { "Content-Type": "multipart/related; boundary=" + boundary };
+            const payload=new Blob([content],{type:mimeType});
+            const large=payload.size>WFT_MULTIPART_LIMIT;
+            var headers;
+            if (large) {
+                url=url.replace('uploadType=multipart','uploadType=resumable');
+                headers={'Content-Type':'application/json','X-Upload-Content-Type':mimeType,
+                    'X-Upload-Content-Length':String(payload.size)};
+                body=meta;
+            } else {
+                headers={'Content-Type':'multipart/related; boundary='+boundary};
+                body = "--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + meta + "\r\n--" + boundary + "\r\nContent-Type: " + mimeType + "\r\n\r\n" + content + "\r\n--" + boundary + "--";
+            }
             if (existing && expected?.etag) headers['If-Match'] = expected.etag;
             if (isCurrentSave && !isCurrentSave()) throw new Error('The save has expired.');
-            return wftDriveFetch(url, {
-                method: method,
-                headers: headers,
-                body: body
-            }, connection, isCurrentSave).then(function (r) {
+            return wftDriveFetch(url,{method,headers,body,signal},connection,isCurrentSave).then(async function (r) {
+                if (large) {
+                    const session=r.headers.get('Location');
+                    if (!session?.startsWith('https://www.googleapis.com/upload/drive/v3/files'))
+                        throw portfolioSyncProblem('Drive did not return an upload session. Retry sync.');
+                    if (isCurrentSave && !isCurrentSave()) throw new Error('The save has expired.');
+                    if (expected?.check) expected.check();
+                    r=await wftDriveFetch(session,{method:'PUT',body:payload,redirect:'error',signal,
+                        headers:{'Content-Type':mimeType}},connection,isCurrentSave);
+                }
                 return r.json();
             }).then(function (fileData) {
                 assertWftArchiveConnection(connection);
@@ -4402,7 +4435,10 @@ function ensureDriveFolderPromise(archiveConnection) {
     var memoryFolderId = driveFolderId || wftSyncState.folderId || "";
     var cachedFolderId = memoryFolderId || getCachedWftDriveFolderId();
 
-    var resolutionPromise = validateCachedDriveFolderPromise(cachedFolderId, archiveConnection).then(function (valid) {
+    // A cached folder may have acquired a same-name sibling on another device.
+    var activeReports = typeof wftReports !== 'undefined' && wftReports;
+    var validation = activeReports ? Promise.resolve(false) : validateCachedDriveFolderPromise(cachedFolderId, archiveConnection);
+    var resolutionPromise = validation.then(function (valid) {
         assertWftArchiveConnection(archiveConnection);
         if (valid) {
             setCachedWftDriveFolderId(cachedFolderId);
@@ -4414,7 +4450,7 @@ function ensureDriveFolderPromise(archiveConnection) {
             + " and trashed=false";
         var searchUrl = "https://www.googleapis.com/drive/v3/files"
             + "?q=" + encodeURIComponent(query)
-            + "&fields=files(id,name,modifiedTime)"
+            + "&fields=nextPageToken,incompleteSearch,files(id,name,modifiedTime)"
             + "&orderBy=modifiedTime desc";
 
         return wftDriveFetch(searchUrl, undefined, archiveConnection).then(function(response) {
@@ -4424,6 +4460,9 @@ function ensureDriveFolderPromise(archiveConnection) {
             wftSyncLog("[WFT Sync][FOLDER] folder search result", files.length, files);
 
             assertWftArchiveConnection(archiveConnection);
+            if (activeReports && (!Array.isArray(data?.files) || files.length>1 || data.incompleteSearch || data.nextPageToken ||
+                files.some(file=>!file.id || file.name!==DRIVE_FOLDER_NAME)))
+                throw portfolioSyncProblem('Review duplicate class folders in Drive before syncing.');
             return chooseCanonicalDriveFolderPromise(files, archiveConnection).then(function (selected) {
                 assertWftArchiveConnection(archiveConnection);
                 if (selected && selected.id) {
@@ -4474,17 +4513,19 @@ function ensureDriveFolderPromise(archiveConnection) {
 }
 
 function saveFileToDriveOncePromise(filename, content, mimeType, expected) {
+    const controller=new AbortController();
     return new Promise(function (resolve, reject) {
         var settled = false;
 
         var timer = setTimeout(function () {
             if (settled) return;
             settled = true;
+            controller.abort();
             reject(new Error("SAVE_FILE_TIMEOUT:" + filename));
-        }, WFT_SAVE_FILE_TIMEOUT_MS);
+        }, new Blob([content]).size>WFT_MULTIPART_LIMIT ? 4*WFT_SAVE_FILE_TIMEOUT_MS : WFT_SAVE_FILE_TIMEOUT_MS);
 
         try {
-            saveFileToDrive(filename, content, mimeType, function (err, fileId) {
+            saveFileToDrive(filename, content, mimeType, function (err, fileId, saved) {
                 if (settled) return;
                 if (err) {
                     settled = true;
@@ -4494,8 +4535,9 @@ function saveFileToDriveOncePromise(filename, content, mimeType, expected) {
                 }
                 settled = true;
                 clearTimeout(timer);
+                if (expected?.check) expected.saved=saved;
                 resolve(fileId || null);
-            }, function () { return !settled; }, expected); // The V2 caller owns status, including after timeout.
+            }, function () { return !settled; }, expected, controller.signal); // The V2 caller owns status, including after timeout.
         } catch (e) {
             if (settled) return;
             settled = true;
@@ -4520,6 +4562,9 @@ function saveFileToDrivePromise(filename, content, mimeType, expected) {
         try { assertWftArchiveConnection(connection); } catch (e) { return Promise.reject(e); }
         return saveFileToDriveOncePromise(filename, content, mimeType, expected).catch(function (err) {
             if (err.wftPortfolioRecovery || err.status === 412) throw err;
+            // An interrupted create may already have committed. Reconcile
+            // against the full file list before attempting another upload.
+            if (expected?.check && expected.id===null) throw err;
             var retryNotFound = false;
             if (err && err.status === 404) {
                 clearCachedWftDriveFileId(filename);
@@ -5485,6 +5530,8 @@ function findWftFilesByNamePromise(filename, requireFullList, discovered) {
                     return false;
                 });
                 wftSyncLog("[WFT Sync][FILE] find files result", filename, files.length, files);
+                if (requireFullList && typeof wftReports !== 'undefined' && wftReports && files.length>1)
+                    throw portfolioSyncProblem('Duplicate '+filename+' files. Review the copies on Drive before syncing.');
                 if (files.length && !requireFullList) {
                     setCachedWftDriveFileId(filename, files[0].id);
                 }
@@ -6238,7 +6285,8 @@ function checkPortfolioOwnership(merged, sources, deletions) {
 }
 
 function syncWftPortfolioIfNeeded(reason, peer) {
-    if (typeof wftReports !== 'undefined' && wftReports) return peer ? syncVerifiedPortfolio(wftReports,peer) : Promise.resolve(false);
+    if (typeof wftReports !== 'undefined' && wftReports)
+        return peer ? syncVerifiedPortfolio(wftReports,peer) : syncDriveReports(wftReports);
     preflightWftRequiredStorage();
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) return Promise.reject(getWftStudentChangeRecoveryError());
     wftSyncLog("[WFT Sync] portfolio sync start", reason);
@@ -6550,7 +6598,7 @@ function handleWftSyncError(e) {
 }
 
 function syncWftNow(reason, options) {
-    if (typeof wftReports !== 'undefined' && wftReports) return Promise.resolve(false);
+    if (typeof wftOpening !== 'undefined' && wftOpening && !wftReports) return Promise.resolve(false);
     options = options || {};
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) {
         setDriveSyncStatus('error', 'Recovery needed — download Emergency Backup and retry');
@@ -7196,6 +7244,11 @@ function applyLoadedSettings(settings) {
 
 function saveSettingsToDrive() {
     if (!driveAccessToken) return;
+    if (typeof wftReports !== 'undefined' && wftReports) {
+        markWftSettingsDirty('settings-change');
+        scheduleWftCloudSync('settings-change');
+        return;
+    }
     var settings = getLocalSettingsSnapshot();
     saveFileToDrive("wft-settings.json", JSON.stringify(settings, null, 2), "application/json");
 }
@@ -7393,7 +7446,7 @@ function syncSavedPortfolioData(savedData) {
     getLocalPortfolioSnapshot();
     var wftSafeModeActive = (typeof isWftStorageSafeMode === 'function' && isWftStorageSafeMode());
     // ── WFT Sync V2: use dirty flags + debounced sync instead of direct upload ──
-    if (WFT_SYNC_ENGINE_V2 && !wftSafeModeActive) {
+    if (WFT_SYNC_ENGINE_V2 && (!wftSafeModeActive || (typeof wftReports !== 'undefined' && wftReports))) {
         markWftPortfolioDirty("portfolio-change");
         markWftPortfolioIndexDirty("portfolio-change");  // Patch 6
         scheduleWftCloudSync("portfolio-change");
@@ -9142,7 +9195,6 @@ function pendingOriginNote(pending) {
 }
 
 function manualSaveToDrive(reviewed) {
-    if (typeof wftReports !== 'undefined' && wftReports) return commitLocalReport();
     if (wftWorkspaceLocked) return;
     wftSyncLog("[WFT Sync] manualSaveToDrive requested", getWftSyncDebugSnapshot());
     if (manualSyncInProgress) {
@@ -9220,10 +9272,10 @@ function manualSaveToDrive(reviewed) {
     var saveId = ++manualSyncId;
     var committedPending = false;
 
-    function finishManualSaveToDrive() {
+    async function finishManualSaveToDrive() {
         try {
             if (getPendingPortfolioSync() !== pendingBeforeCommit || getPendingPortfolioOwnerSignature(pendingBeforeCommit) !== pendingOwnerSignature) throw new Error('Pending writing changed. Please sync the current writing.');
-            committedPending = commitPendingPortfolioSync(pendingBeforeCommit);
+            if (hadPendingBeforeCommit) committedPending = await commitPendingPortfolioSync(pendingBeforeCommit, reviewed);
             wftSyncLog("[WFT Sync] manualSaveToDrive committed pending portfolio", committedPending);
         } catch (e) {
             wftDebugError('Portfolio commit failed before Drive sync:', e);
@@ -9719,10 +9771,7 @@ function updateSyncPortfolioButtonState(history) {
             btn.classList.remove('synced-done', 'is-syncing');
             btn.classList.add('btn-ready');
             btn.disabled = false;
-            if (typeof wftReports !== 'undefined' && wftReports) {
-                btn.disabled = !pending;
-                if (label) label.textContent = pending ? 'Save on this device' : 'Drive sync paused';
-            } else if (label) label.textContent = !pending && removed ? 'Sync removal to Drive' : pending || hasAnalysis ? 'Save portfolio & sync Drive' : 'Sync saved changes to Drive';
+            if (label) label.textContent = !pending && removed ? 'Sync removal to Drive' : pending || hasAnalysis ? 'Save portfolio & sync Drive' : 'Sync saved changes to Drive';
         } else if (manualSyncInProgress) {
             btn.classList.remove('btn-ready', 'synced-done');
             btn.classList.add('is-syncing');
@@ -9824,7 +9873,7 @@ function replacementAlreadySaved(pending, deletions, name, id) {
 }
 
 function commitPendingPortfolioSync(expectedPending) {
-    if (typeof wftReports !== 'undefined' && wftReports) return wftReports.savePending(arguments.length ? expectedPending : getPendingPortfolioSync());
+    if (typeof wftReports !== 'undefined' && wftReports) return wftReports.savePending(arguments.length ? expectedPending : getPendingPortfolioSync(), arguments[1]);
     var pending = getPendingPortfolioSync();
     if (arguments.length && pending !== expectedPending) return false;
     if (!pending || !pending.studentName || !pending.sessionData) return false;

@@ -45,6 +45,16 @@ class PortfolioWorkspace {
             localStorage.getItem(portfolioKey('expected'))!==this.generation || localStorage.getItem(portfolioKey('receipt'))!==this.receipt)
             throw Error('Account, workspace or storage changed. Keep the pending copy and reopen.');
     }
+    claim(id) {
+        this.guard();
+        if (!id || this.owner || this.direct) throw Error('Finish saving before connecting this class.');
+        // A single receipt write is authoritative even if saving the owner index is interrupted.
+        const receipt=JSON.stringify({...JSON.parse(this.receipt),owner:id});
+        localStorage.setItem(portfolioKey('receipt'),receipt);
+        this.receipt=receipt;
+        this.owner=id;
+        this.guard();
+    }
     block(e) {
         this.failure=e;
         portfolioNotice('Portfolio paused. '+e.message+' Keep this tab open and download a recovery copy.',true);
@@ -162,12 +172,12 @@ class PortfolioWorkspace {
         if (this.revision!==rev || this.flight) throw Error('The student changed while loading.');
         return student;
     }
-    async savePending(pending) {
+    async savePending(pending,reviewed) {
         const revision=await this.flush();
         this.guard();
         if (!pending || pending!==getPendingPortfolioSync() || pendingNeedsRecovery(pending) ||
             hasMissingPendingPortfolioPhotos(pending)) return false;
-        if (this.owner && pendingOriginNote(pending)) {
+        if (this.owner && pendingOriginNote(pending) && reviewed?.signature!==getPendingPortfolioOwnerSignature(pending)) {
             assertWftWorkspaceAccount();
             const auth=captureWftGoogleAuthOperation();
             const destination=googleUser?.email || googleUser?.name || googleUser?.id;
@@ -228,10 +238,12 @@ class PortfolioWorkspace {
                 students[name]={...target,sessions:sorted.slice(0,49).concat(row)};
             }
         }
+        if (values[WFT_LOG]) values[WFT_UPLOAD]=JSON.stringify({...JSON.parse(values[WFT_UPLOAD]),deletions:true});
         await this.commit({students,values,only:{name,id:row.id}},revision,()=>{
             if (pending!==pendingPortfolioSync || this.get(WFT_PENDING)!==before || owner!==wftStudentId(name) ||
                 JSON.stringify(pending.sessionData)!==JSON.stringify(row)) throw Error(PENDING_CHANGED_NOTICE);
         });
+        if (values[WFT_LOG]) markWftDeletionsDirty('report-removed');
         pendingPortfolioSync=null;
         pendingPortfolioSyncPersistence='';
         lastSyncedPortfolioSessionSignature=pending.signature;
@@ -268,7 +280,9 @@ class PortfolioWorkspace {
         window.addEventListener('focus',()=>this.recheck().catch(e=>this.block(e)));
         document.getElementById('portfolioLocalCommit').hidden=false;
         document.getElementById('portfolioStorageStatus').hidden=false;
-        portfolioNotice('Local portfolio active. Drive publishing is paused during storage review.');
+        const conflict=this.extras.conflicts?.length;
+        document.getElementById('portfolioConflictReview').hidden=!conflict;
+        portfolioNotice(conflict ? 'Conflicting revisions saved for review.' : 'High-capacity storage is active on this device.');
         navigator.storage?.estimate?.().then(s=>{
             if (s.quota && s.usage/s.quota>=0.85) portfolioNotice('Storage is almost full. Download a backup before adding photos.');
         }).catch(()=>{});

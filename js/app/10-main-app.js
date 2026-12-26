@@ -48,6 +48,7 @@ function switchTab(tab) {
 
     if (tab === "admin") {
         adminPanel.classList.add("active");
+        if (typeof wftReports !== "undefined" && wftReports) renderStudentList();
         adminBtn.classList.add("active");
         if (!students.length) openRosterCreation(false);
     } else if (tab === "portfolio") {
@@ -7038,7 +7039,7 @@ populateStudentDropdown();
 try { initializeGradeLevelFeature(); } catch (e) { wftDebugWarn('Grade init:', e); }
 refreshScoreWeightingDescription();
 }
-if (!wftSignInOnly && (localStorage.getItem(portfolioKey('expected')) || localStorage.getItem(portfolioKey('receipt')))) {
+if (!wftSignInOnly && (WFT_STORAGE_ROOT || localStorage.getItem(portfolioKey('expected')) || localStorage.getItem(portfolioKey('receipt')))) {
     document.body.inert=true;
     wftOpening=PortfolioConversion.reopen().then(()=>{
         startWritingClass();
@@ -7046,7 +7047,7 @@ if (!wftSignInOnly && (localStorage.getItem(portfolioKey('expected')) || localSt
         return true;
     }).catch(e=>{
         document.body.inert=false;
-        portfolioNotice('Recovery required. '+e.message+' No legacy writer was started.',true);
+        portfolioNotice('Recovery required. '+e.message+' No records were changed.',true);
         return false;
     });
 } else startWritingClass();

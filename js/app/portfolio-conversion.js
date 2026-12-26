@@ -1,8 +1,9 @@
-// Conversion is opt-in. There is no automatic conversion on startup or sign-in.
+// Previously saved classes are never imported at startup.
 const PortfolioConversion = (function(){
     const legacy=wftLocal;
     const scope=wftStoragePrefix, account=wftWorkspaceId, generation=wftSessionGeneration;
     function check() {
+        if (wftReports) return wftReports.guard();
         if (wftStoragePrefix!==scope || wftWorkspaceId!==account || wftWorkspaceLocked ||
             generation!==wftSessionGeneration || !wftSessionCurrent()) throw Error('Workspace changed.');
     }
@@ -32,8 +33,10 @@ const PortfolioConversion = (function(){
         }
         if (values[WFT_PENDING]) {
             const p=JSON.parse(values[WFT_PENDING]);
-            const owner=wftStudentId(p.studentName,settings);
-            if (!owner || p.detached || !p.sessionData || owner!==p.studentId || owner!==p.sessionData.studentId ||
+            // Removing a student deliberately detaches an unsaved paper. It
+            // retains its original ID until the teacher explicitly reassigns it.
+            const owner=p.detached===true ? p.studentId : wftStudentId(p.studentName,settings);
+            if (!owner || !p.sessionData || owner!==p.studentId || owner!==p.sessionData.studentId ||
                 !p.sessionData.id) throw Error('Verify pending report ownership before conversion.');
         }
         for (const [key,raw] of Object.entries(values)) {
@@ -199,6 +202,19 @@ const PortfolioConversion = (function(){
         const release=await reserve();
         let db;
         try {
+            if (WFT_STORAGE_ROOT && !localStorage.getItem(portfolioKey('receipt')) && !localStorage.getItem(portfolioKey('expected'))) {
+                if (!wftSessionCurrent() || scope!==wftStoragePrefix || Object.keys(readOriginal()).length ||
+                    localStorage.getItem(portfolioKey('intent'))) throw Error('Unexpected class data. Reopen to check storage.');
+                const fingerprint=await digest({});
+                const initial={portfolio:{},values:{},extras:{}};
+                db=await PortfolioStore.open(scope,true);
+                const id=await db.prepare({}, {}, fingerprint);
+                const dataHash=await digest(stableStringify(initial));
+                if (!wftSessionCurrent() || scope!==wftStoragePrefix || Object.keys(readOriginal()).length)
+                    throw Error('Class changed during setup.');
+                seal('receipt',JSON.stringify({scope,generation:id,owner:wftRetainedOwner(),fingerprint,dataHash,status:'prepared'}));
+                db.close();
+            }
             const receipt=localStorage.getItem(portfolioKey('receipt'));
             const guard=()=>{
                 if (!wftSessionCurrent() || scope!==wftStoragePrefix || localStorage.getItem(portfolioKey('receipt'))!==receipt)
