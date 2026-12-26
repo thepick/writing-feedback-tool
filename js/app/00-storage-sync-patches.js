@@ -582,6 +582,11 @@ function updateSettingsFromForm(settings) {
     else delete settings.gradeOverrideOwnerId;
 }
 
+// Track what this tab displayed. Hiding an old tab or changing one checkbox
+// must not replace an unrelated preference just saved in a different tab.
+var wftPreferenceView;
+// A grade without its owner can accidentally become another student's override.
+var wftGradeFields = ['gradeLevel','studentGradeLevelOverride','gradeOverrideOwner','gradeOverrideOwnerId'];
 function saveSettingsToLocalStorage(settingsOverride) {
     var existing = readWftRequiredStorage('wft_settings');
     var settings = Object.assign(Object.create(null), cloneWftJson(existing));
@@ -593,15 +598,36 @@ function saveSettingsToLocalStorage(settingsOverride) {
     try {
         if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) throw getWftStudentChangeRecoveryError();
         preflightWftRequiredStorage();
-        updateSettingsFromForm(settings);
+        var form = {};
+        updateSettingsFromForm(form);
+        var changed = !!settingsOverride || !wftPreferenceView;
+        var gradeChanged = !wftPreferenceView || wftGradeFields.some(function(key) {
+            return form[key] !== wftPreferenceView[key];
+        });
+        for (var key of new Set(Object.keys(form).concat('gradeOverrideOwner','gradeOverrideOwnerId'))) {
+            if (key !== 'model' && !(gradeChanged && wftGradeFields.includes(key)) &&
+                wftPreferenceView && form[key] === wftPreferenceView[key] && Object.hasOwn(settings,key)) continue;
+            if (!wftPreferenceView || form[key] !== wftPreferenceView[key]) changed = true;
+            if (Object.hasOwn(form,key)) settings[key] = form[key];
+            else delete settings[key];
+        }
         if (typeof students !== 'undefined' && Array.isArray(students)) settings.students = applyDeletionsToStudents(students, getDeletionsData());
         validateWftRequiredStorage('wft_settings', settings);
+        var priorSettings = wftLocal.getItem('wft_settings');
         wftLocal.setItem('wft_settings', JSON.stringify(settings));
+        try {
+            if (changed && WFT_SYNC_ENGINE_V2 && !wftSuppressDirtyMarks) rememberClassEdit(false, existing, settings, form, gradeChanged);
+            wftPreferenceView = form;
+        } catch (error) {
+            if (priorSettings === null) wftLocal.removeItem('wft_settings');
+            else wftLocal.setItem('wft_settings', priorSettings);
+            throw error;
+        }
     } catch (e) {
         applyWftPreferenceForm(existing);
         throw e;
     }
-    if (WFT_SYNC_ENGINE_V2 && !wftSuppressDirtyMarks && !(typeof isWftStorageSafeMode === 'function' && isWftStorageSafeMode())) {
+    if (changed && WFT_SYNC_ENGINE_V2 && !wftSuppressDirtyMarks && !(typeof isWftStorageSafeMode === 'function' && isWftStorageSafeMode())) {
         markWftSettingsDirty('settings-change');
         scheduleWftCloudSync('settings-change');
     } else if ((typeof isWftStorageSafeMode === 'function' && isWftStorageSafeMode()) && driveAccessToken && typeof saveSettingsToDrive === 'function') {
@@ -4302,7 +4328,7 @@ function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, e
     catch (e) { if (callback) callback(e, null, null); return; }
     if (!isCurrentSave) setDriveSyncStatus("syncing", "Syncing...");
     ensureDriveFolder(function(folderId) {
-        findWftFilesByNamePromise(filename).then(function(data) {
+        findWftFilesByNamePromise(filename, !!expected).then(function(data) {
             assertWftArchiveConnection(connection);
             preflightWftRequiredStorage();
             if (filename === WFT_PORTFOLIO_FILENAME) {
@@ -4315,7 +4341,9 @@ function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, e
             // A newly created or changed file needs a fresh download and merge.
             if (expected && (existing !== expected.id || (existing &&
                 (!expected.modifiedTime || expected.modifiedTime !== data[0].modifiedTime)))) {
-                throw portfolioSyncProblem('The Drive portfolio changed. Sync again to include the newer writing.');
+                var kind = filename === WFT_SETTINGS_FILENAME ? 'class settings' :
+                    filename === WFT_DELETIONS_FILENAME ? 'class history' : 'portfolio';
+                throw portfolioSyncProblem('The Drive ' + kind + ' changed. Sync again to include the newer changes.');
             }
             if (existing && filename.startsWith('wft-unassigned-')) {
                 throw portfolioSyncProblem('The separate Drive copy changed. Retry sync to verify it.');
@@ -4935,6 +4963,7 @@ function saveWftStudentChange(change) {
     var settings;
     if (rosterChanged) {
         keys.push('wft_students', 'wft_selectedStudent', 'wft_settings');
+        if (change.addOnly) keys.push('wft_portfolio_upload');
         settings = cloneWftJson(change.settings || readWftRequiredStorage('wft_settings'));
         settings.students = change.students;
         var storedSettings = readWftRequiredStorage('wft_settings');
@@ -4960,6 +4989,7 @@ function saveWftStudentChange(change) {
             wftLocal.setItem('wft_students', JSON.stringify(change.students));
             wftLocal.setItem('wft_selectedStudent', change.selectedStudent);
             wftLocal.setItem('wft_settings', JSON.stringify(settings));
+            if (change.addOnly && WFT_SYNC_ENGINE_V2 && !wftSuppressDirtyMarks) rememberClassEdit(true);
         }
         Object.keys(draftWrites).forEach(function(key) {
             if (draftWrites[key] === null) wftLocal.removeItem(key);
@@ -5277,14 +5307,44 @@ function markWftSettingsDirty(reason) {
     wftSyncLog("[WFT Sync] settings dirty", reason, wftSyncState.localSettingsCounter);
 }
 
+// An enrollment or preference edit may be the only offline change. Retain
+// the account and retry intent without authorizing a portfolio upload.
+function rememberClassEdit(enrollment, before, after, form, gradeChanged) {
+    if (!driveAccessToken && !googleUser?.id) return;
+    var raw = wftLocal.getItem('wft_portfolio_upload');
+    var intent = raw ? JSON.parse(raw) : { account: googleUser?.id || '', metadataOnly: true };
+    var fields = new Set(intent.fields || []);
+    if (!enrollment) {
+        for (var field of new Set(Object.keys(before).concat(Object.keys(after)))) {
+            if (['apiKey','students','studentIdMap','studentRecords','studentIdentityVersion'].includes(field)) continue;
+            if (wftPreferenceView && Object.hasOwn(form,field) && form[field] === wftPreferenceView[field]) continue;
+            if (stableStringify(before[field]) !== stableStringify(after[field])) fields.add(field);
+        }
+        // The other tab may already have saved the same grade for someone else.
+        if (gradeChanged || wftGradeFields.some(function(key) { return fields.has(key); })) {
+            wftGradeFields.forEach(function(key) { fields.add(key); });
+        }
+        if (!fields.size) return;
+    }
+    intent.fields = Array.from(fields);
+    intent.settings = true;
+    if (enrollment) intent.deletions = true;
+    intent.revision = createWftId('upload');
+    wftLocal.setItem('wft_portfolio_upload', JSON.stringify(intent));
+}
+
 // Keep retry intent separate from the Drive index. The index cannot restore writing.
 function markWftPortfolioDirty(reason) {
     try {
         var account = googleUser && googleUser.id || '';
         var prior = JSON.parse(wftLocal.getItem('wft_portfolio_upload') || '{}');
+        // Signing out must not promote a class-only retry to a writing upload.
+        var classOnly = reason === 'sign-out' && !wftSyncState.pendingPortfolioPush && (!prior.revision || prior.metadataOnly);
         wftLocal.setItem('wft_portfolio_upload', JSON.stringify({
             account: prior.revision && reason !== 'explicit-sync-to-portfolio' ? prior.account : prior.account || account,
             revision: createWftId('upload'),
+            fields: prior.fields,
+            metadataOnly: classOnly || undefined,
             disconnected: reason !== 'explicit-sync-to-portfolio' && (prior.disconnected || (!prior.revision && !driveAccessToken)),
             settings: !!(prior.settings || wftSyncState.pendingSettingsPush),
             deletions: !!(prior.deletions || wftSyncState.pendingDeletionsPush || reason === 'reset-class')
@@ -5293,6 +5353,7 @@ function markWftPortfolioDirty(reason) {
         wftSyncState.retryInMemory = true;
         wftDebugWarn('Could not persist upload status. Keep this tab open and retry.', e);
     }
+    if (classOnly) return;
     if (reason === 'explicit-sync-to-portfolio') wftSyncState.portfolioNeedsApproval = false;
     wftSyncState.pendingPortfolioPush = true;
     wftSyncState.localPortfolioCounter += 1;
@@ -5662,7 +5723,7 @@ function saveSettingsLocalOnly(settings, reason) {
     } finally { wftSuppressDirtyMarks = previousSuppress; }
 }
 
-function syncWftSettingsIfNeeded(reason) {
+function syncWftSettingsIfNeeded(reason, retry) {
     preflightWftRequiredStorage();
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) return Promise.reject(getWftStudentChangeRecoveryError());
     wftSyncLog("[WFT Sync] settings sync start", reason);
@@ -5671,6 +5732,24 @@ function syncWftSettingsIfNeeded(reason) {
     var storedRoster = wftLocal.getItem('wft_students');
     var counterSnapshot = wftSyncState.localSettingsCounter;
     var hadPending = wftSyncState.pendingSettingsPush;
+    var fields = retry && JSON.parse(retry).fields;
+    // A different tab can save a preference without updating this tab's
+    // form. Only replay explicitly edited fields from the durable copy.
+    function replayPreferences(target) {
+        if (!Array.isArray(fields) || !fields.length) return;
+        var saved = readWftRequiredStorage('wft_settings');
+        for (var field of fields) {
+            if (['apiKey','students','studentIdMap','studentRecords','studentIdentityVersion','__proto__'].includes(field)) continue;
+            if (Object.hasOwn(saved, field)) target[field] = saved[field];
+            else delete target[field];
+        }
+    }
+    function changedDuringRead() {
+        if (retry === undefined || wftLocal.getItem('wft_portfolio_upload') === retry) return false;
+        wftSyncState.needsSyncAfterCurrent = true;
+        return true;
+    }
+    replayPreferences(localSettings);
     wftSyncLog("[WFT Sync] settings local snapshot", { hash: localHash, counter: counterSnapshot, hadPending: hadPending, studentCount: localSettings && localSettings.students ? localSettings.students.length : 0 });
 
     function recordSettingsSync(hash) {
@@ -5682,11 +5761,12 @@ function syncWftSettingsIfNeeded(reason) {
         if (wftSyncState.pendingSettingsPush) wftSyncState.needsSyncAfterCurrent = true;
     }
 
-    return findWftFilesByNamePromise(WFT_SETTINGS_FILENAME)
+    return findWftFilesByNamePromise(WFT_SETTINGS_FILENAME, true)
         .then(function (files) {
             var canonical;
 
             noteDuplicateWftFiles(WFT_SETTINGS_FILENAME, files);
+            if (changedDuringRead()) return false;
             canonical = chooseCanonicalWftFile(files);
 
             if (canonical) {
@@ -5700,7 +5780,7 @@ function syncWftSettingsIfNeeded(reason) {
                 }
 
                 wftSyncLog("[WFT Sync][SETTINGS] decision", "create-remote", { localHash: localHash });
-                return uploadWftJsonFilePromise(WFT_SETTINGS_FILENAME, localSettings).then(function (fileId) {
+                return uploadWftJsonFilePromise(WFT_SETTINGS_FILENAME, localSettings, {id:null}).then(function (fileId) {
                     wftSyncState.settingsFileId = fileId || wftSyncState.settingsFileId;
                     recordSettingsSync(localHash);
                     return true;
@@ -5712,9 +5792,16 @@ function syncWftSettingsIfNeeded(reason) {
                 var merged;
                 var mergedHash;
 
-                return downloadWftJsonFilePromise(canonical.id, 'settings').then(function (cloudSettings) {
+                var expected = {id:canonical.id, modifiedTime:canonical.modifiedTime};
+                return downloadWftJsonFilePromise(canonical.id, 'settings', expected).then(function (cloudSettings) {
+                    if (changedDuringRead()) return false;
                     cloudHash = getSettingsFingerprint(cloudSettings || {});
-                    merged = mergeWftSettings(mergedFromDuplicates || localSettings, cloudSettings || {}, !!hadPending);
+                    // Resolve edited preferences before the directory validates
+                    // the grade owner against renames and removed student IDs.
+                    var remote = cloneWftJson(cloudSettings || {});
+                    replayPreferences(remote);
+                    if (mergedFromDuplicates) replayPreferences(mergedFromDuplicates);
+                    merged = mergeWftSettings(mergedFromDuplicates || localSettings, remote, !!hadPending && !Array.isArray(fields));
                     merged.students = applyDeletionsToStudents(merged.students || [], getDeletionsData());
 
                     // If the roster/settings changed while this Drive read was in flight,
@@ -5741,7 +5828,7 @@ function syncWftSettingsIfNeeded(reason) {
                         repairLegacyDriveDirectory(cloudSettings, merged);
                     if ((hadPending || files.length > 1 || repair) && mergedHash !== cloudHash) {
                         wftSyncLog("[WFT Sync][SETTINGS] decision", "push-local", { localHash: localHash, cloudHash: cloudHash, mergedHash: mergedHash, hadPending: hadPending, duplicateCount: files.length });
-                        return uploadWftJsonFilePromise(WFT_SETTINGS_FILENAME, repair || merged).then(function () {
+                        return uploadWftJsonFilePromise(WFT_SETTINGS_FILENAME, repair || merged, expected).then(function () {
                             recordSettingsSync(mergedHash);
                             return true;
                         });
@@ -5808,7 +5895,7 @@ function syncWftDeletionsIfNeeded(reason) {
         if (wftSyncState.pendingDeletionsPush) wftSyncState.needsSyncAfterCurrent = true;
     }
 
-    return findWftFilesByNamePromise(WFT_DELETIONS_FILENAME)
+    return findWftFilesByNamePromise(WFT_DELETIONS_FILENAME, true)
         .then(async function (files) {
             var canonical;
 
@@ -5827,14 +5914,15 @@ function syncWftDeletionsIfNeeded(reason) {
 
                 wftSyncLog("[WFT Sync][DELETIONS] decision", "create-remote", { localHash: localHash });
                 await verifyDeletionOwners(localDeletions);
-                return uploadWftJsonFilePromise(WFT_DELETIONS_FILENAME, localDeletions).then(function (fileId) {
+                return uploadWftJsonFilePromise(WFT_DELETIONS_FILENAME, localDeletions, {id:null}).then(function (fileId) {
                     wftSyncState.deletionsFileId = fileId || wftSyncState.deletionsFileId;
                     recordDeletionsSync(localHash);
                     return true;
                 });
             }
 
-            return downloadWftJsonFilePromise(canonical.id, 'deletions').then(async function (cloudDeletions) {
+            var expected = {id:canonical.id, modifiedTime:canonical.modifiedTime};
+            return downloadWftJsonFilePromise(canonical.id, 'deletions', expected).then(async function (cloudDeletions) {
                 var cloudHash = getDeletionsFingerprint(cloudDeletions || {});
                 var merged = mergeWftDeletions(localDeletions, cloudDeletions || {});
                 var mergedHash;
@@ -5859,7 +5947,7 @@ function syncWftDeletionsIfNeeded(reason) {
 
                 if ((hadPending || files.length > 1) && mergedHash !== cloudHash) {
                     wftSyncLog("[WFT Sync][DELETIONS] decision", "push-local", { localHash: localHash, cloudHash: cloudHash, mergedHash: mergedHash, hadPending: hadPending, duplicateCount: files.length });
-                    return uploadWftJsonFilePromise(WFT_DELETIONS_FILENAME, merged).then(function () {
+                    return uploadWftJsonFilePromise(WFT_DELETIONS_FILENAME, merged, expected).then(function () {
                         recordDeletionsSync(mergedHash);
                         return true;
                     });
@@ -6146,8 +6234,9 @@ function syncWftPortfolioIfNeeded(reason) {
     var localHash = getPortfolioFingerprint(localPortfolio);
     var counterSnapshot = wftSyncState.localPortfolioCounter;
     var receipt = wftLocal.getItem('wft_portfolio_upload');
-    var hadPending = !wftSyncState.portfolioNeedsApproval && (wftSyncState.pendingPortfolioPush || !!receipt);
     checkPortfolioAccount(receipt);
+    var metadataOnly = receipt && JSON.parse(receipt).metadataOnly;
+    var hadPending = !wftSyncState.portfolioNeedsApproval && (wftSyncState.pendingPortfolioPush || (!!receipt && !metadataOnly));
     wftSyncLog("[WFT Sync] portfolio local snapshot", { hash: localHash, counter: counterSnapshot, hadPending: hadPending, studentCount: Object.keys(localPortfolio || {}).length });
 
     function hasNewerLocalPortfolio() {
@@ -6169,7 +6258,7 @@ function syncWftPortfolioIfNeeded(reason) {
         wftSyncState.portfolioNeedsApproval = false;
         wftSyncState.pendingPortfolioPush = hasNewerLocalPortfolio();
         if (!wftSyncState.pendingPortfolioPush) wftSyncState.retryInMemory = false;
-        if (!wftSyncState.pendingPortfolioPush && receipt && receipt === wftLocal.getItem('wft_portfolio_upload')) {
+        if (!wftSyncState.pendingPortfolioPush && receipt && !metadataOnly && receipt === wftLocal.getItem('wft_portfolio_upload')) {
             wftLocal.removeItem('wft_portfolio_upload');
         }
     }
@@ -6513,10 +6602,11 @@ function syncWftNow(reason, options) {
     setDriveSyncStatus("syncing", "Syncing...");
     wftSyncLog("[WFT Sync] run start", runId, reason, getWftSyncDebugSnapshot());
 
+    var retry, restart = false;
     wftSyncState.currentSyncPromise = ensureDriveFolderPromise(connection)
         .then(function () {
             assertWftArchiveConnection(connection);
-            var retry = wftLocal.getItem('wft_portfolio_upload');
+            retry = wftLocal.getItem('wft_portfolio_upload');
             checkPortfolioAccount(retry);
             if (retry) {
                 // A rename or removal also needs its roster and deletion history.
@@ -6530,15 +6620,39 @@ function syncWftNow(reason, options) {
         .then(function (deletionsChanged) {
             assertWftArchiveConnection(connection);
             wftSyncLog("[WFT Sync] run deletions done", runId, deletionsChanged, getWftSyncDebugSnapshot());
-            return syncWftSettingsIfNeeded(reason);
+            return syncWftSettingsIfNeeded(reason, retry);
         })
         .then(function (settingsChanged) {
             assertWftArchiveConnection(connection);
             wftSyncLog("[WFT Sync] run settings done", runId, settingsChanged, getWftSyncDebugSnapshot());
+            var latest = wftLocal.getItem('wft_portfolio_upload');
+            if (latest !== retry && (wftSyncState.needsSyncAfterCurrent || (latest && JSON.parse(latest).settings))) {
+                // An edit in this tab or another tab missed the history phase.
+                // Start over before the portfolio phase can clear its receipt.
+                restart = true;
+                wftSyncState.needsSyncAfterCurrent = true;
+                return false;
+            }
+            if (retry && latest === retry && !wftSyncState.needsSyncAfterCurrent) {
+                // Once Drive accepted the settings, a later portfolio failure must
+                // not cause another device's next preference edit to be undone.
+                var accepted = JSON.parse(retry);
+                if (accepted.metadataOnly) wftLocal.removeItem('wft_portfolio_upload');
+                else if (accepted.fields?.length) {
+                    accepted.fields = [];
+                    wftLocal.setItem('wft_portfolio_upload', JSON.stringify(accepted));
+                }
+            }
             return syncWftPortfolioIfNeeded(reason);
         })
         .then(function (portfolioChanged) {
             assertWftArchiveConnection(connection);
+            if (restart) return false;
+            var pending = wftLocal.getItem('wft_portfolio_upload');
+            if (pending && JSON.parse(pending).settings && pending !== retry) {
+                wftSyncState.needsSyncAfterCurrent = true;
+                return false;
+            }
             wftSyncLog("[WFT Sync] run portfolio done", runId, portfolioChanged, getWftSyncDebugSnapshot());
             if (initializeStudentIdentity()) {
                 renderStudentList();
@@ -7002,6 +7116,8 @@ function applyWftPreferenceForm(settings) {
     refreshScoreWeightingDescription();
     updateScriptQualityToggleVisibility();
     updateMeter();
+    wftPreferenceView = {};
+    updateSettingsFromForm(wftPreferenceView);
 }
 
 function applyLoadedSettings(settings) {

@@ -7326,7 +7326,8 @@ window.addEventListener("load", function() {
     restoreWftOAuthDraftAfterRedirect();
     syncOcrPanelTitle();
     pendingPortfolioSync = loadPendingPortfolioSyncFromStorage();
-    if (wftLocal.getItem('wft_portfolio_upload')) wftSyncState.pendingPortfolioPush = true;
+    var retry = wftLocal.getItem('wft_portfolio_upload');
+    if (retry && !wftDamagedReceipt(wftStoragePrefix) && !JSON.parse(retry).metadataOnly) wftSyncState.pendingPortfolioPush = true;
     syncUiState();
     updateSyncPortfolioButtonState();
     restoreActiveTab();
