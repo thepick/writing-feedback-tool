@@ -3,14 +3,34 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, 'release/**']
+    branches-ignore: [wft-pages]
+  schedule:
+    # 06:17 Bangkok time. Replay the public app without publishing.
+    - cron: '17 23 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  ownership:
+    name: Fast student record checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exercise sync combinations without browser setup
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node tests/sync-matrix.cjs
+
   regression:
+    if: >-
+      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))
     name: Edge suite group ${{ matrix.group }}
     runs-on: windows-2025
     timeout-minutes: 60
@@ -42,7 +62,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (${{ matrix.group }} -eq 1) {
+          if (${{ matrix.group }} -eq 2) {
             node scripts/check-test-runner.cjs
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
@@ -50,8 +70,10 @@ jobs:
 
   publish:
     name: Publish tested site and verify production
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'thepick/writing-feedback-tool'
-    needs: regression
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && github.repository == 'thepick/writing-feedback-tool'
+    needs: [ownership, regression]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -79,6 +101,9 @@ jobs:
 
   live:
     name: Live practice and upgrade checks
+    if: >-
+      !cancelled() && github.repository == 'thepick/writing-feedback-tool' &&
+      (github.event_name == 'schedule' || needs.publish.result == 'success')
     needs: publish
     runs-on: windows-2025
     timeout-minutes: 30

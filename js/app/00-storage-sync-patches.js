@@ -5053,8 +5053,13 @@ function renameSourceId(name, history) {
 // The change log gets to a peer before settings. A spelling correction
 // retires the original label but restores the same ID under the new one.
 function renamedStudentTarget(name, id, history) {
-    if (!id || renameSourceId(name, history) !== id ||
-        !isStudentDeletedByTombstone(name, history, true)) return '';
+    if (!id) return '';
+    var source = history.restoredStudents[getDeletedStudentKey(name)];
+    if (isStudentDeletedByTombstone(name, history, true)) {
+        if (renameSourceId(name, history) !== id) return '';
+    } else if (!retiredStudentId(source, id) &&
+        !(source?.studentId === id && source.studentName !== name &&
+          getDeletedStudentKey(source.studentName) === getDeletedStudentKey(name))) return '';
     var target = '';
     for (var marker of Object.values(history.restoredStudents)) {
         if (marker.studentId !== id || !marker.studentName || marker.studentName === name ||
@@ -5089,12 +5094,12 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
         var studentData = cloneWftJson(cleanPortfolio[studentName]);
         var enrollment = cleanDeletions.restoredStudents[getDeletedStudentKey(studentName)];
         var currentId = typeof portfolioStudentId === 'function' ? portfolioStudentId(studentName, studentData) : studentData.studentId;
-        if (isStudentDeletedByTombstone(studentName, cleanDeletions)) {
-            var deletion = cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)];
-            var deletedId = deletion.studentId;
-            var sourceId = options?.remote && review && typeof renameSourceId === 'function' &&
-                renameSourceId(studentName, cleanDeletions);
-            var target = sourceId && renamedStudentTarget(studentName, sourceId, cleanDeletions);
+        var deleted = isStudentDeletedByTombstone(studentName, cleanDeletions);
+        if (options?.remote && !options.preflight && typeof renameSourceId === 'function') {
+            // Reusing a spelling replaces its deletion marker. The old ID
+            // still identifies the student at the verified destination.
+            var sourceId = deleted ? renameSourceId(studentName, cleanDeletions) : currentId;
+            var target = renamedStudentTarget(studentName, sourceId, cleanDeletions);
             if (target && (!currentId || currentId === sourceId)) {
                 // A move list can only mention essays known to the renaming
                 // device. Keep newly arrived work under its immutable ID.
@@ -5102,7 +5107,7 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
                 var remaining = unaccountedStudentSessions(studentName, studentData, cleanDeletions, target);
                 var unknown = remaining.filter(function(piece) { return !piece.studentId; });
                 holdRetired(studentName, { studentId: sourceId, studentName: studentName,
-                    restoredAt: enrollment?.restoredAt || deletion.deletedAt }, unknown);
+                    restoredAt: enrollment?.restoredAt || cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)].deletedAt }, unknown);
                 var tagged = remaining.filter(function(piece) { return piece.studentId === sourceId; });
                 if (tagged.length) {
                     if (Object.hasOwn(result, target) || Object.hasOwn(cleanPortfolio, target)) throw studentIdentityConflict(target);
@@ -5110,7 +5115,12 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
                 }
                 continue;
             }
-            if (target || (deletedId && currentId && deletedId !== currentId)) {
+        }
+        if (deleted) {
+            var deletion = cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)];
+            var deletedId = deletion.studentId || (options?.remote && !options.preflight &&
+                typeof renameSourceId === 'function' && renameSourceId(studentName, cleanDeletions));
+            if (deletedId && currentId && deletedId !== currentId) {
                 // Never drop previously unseen work just because its owner retired.
                 if (deletionFollowsReplacement(deletion, currentId, cleanDeletions)) {
                     var retiredLog = { records: getWftDeletionRecords(cleanDeletions).filter(function(record) {

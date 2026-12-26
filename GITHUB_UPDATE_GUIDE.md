@@ -12,7 +12,11 @@ Use the script tags in `index.html` as the current list. When changing a script,
 
 ## Release checks and publication
 
-The [Classroom release workflow](.github/workflows/release.yml) runs the repository test inventory in parallel on Windows with Edge. A pull request to `main` or push to `release/**` exercises the checks without publishing. A push to `main` or a manual run on `main` can publish only after every group passes.
+The [Classroom release workflow](.github/workflows/release.yml) runs fast student record checks on every branch push except `wft-pages`. Pull requests to `main`, pushes to `main` or `release/**`, and manual runs also run the full inventory on Windows with Edge. Only a push to `main` or a manual run on `main` can publish after all checks pass.
+
+The daily run at 6:17 a.m. Bangkok time checks the public app and replays the upgrade scenarios with simulated Drive files. It has read-only access. A mismatch between the deployed revision and `main` fails this check. Look at the most recent release before investigating the individual tests.
+
+The Windows jobs divide suites by estimated runtime. `scripts/release-groups.cjs` stores approximate durations for slower suites. Update those estimates from successful Actions logs if job times drift apart. The runner discovers the inventory on disk and verifies that each suite appears exactly once.
 
 1. Check the job summaries for missing or failing suites. Download the GitHub run log for the per-suite exit codes and failure excerpts. Detailed local JSON reports stay in the chosen local test directory.
 2. The publishing job checks that GitHub Pages still serves the root of `wft-pages` at `wft.mtomlinson.ca` and that the tested revision is still current. It creates a new commit containing only the site files and the source commit in `release.json`. Never edit this branch by hand.

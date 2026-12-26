@@ -80,10 +80,12 @@ const sync = (p, files, options = {}) => p.evaluate(async ({ files, options }) =
         if (kind(name) === 'portfolio' && discovered) {
             for (const key of Object.keys(files)) if (key.startsWith('wft-unassigned-')) discovered.add(key);
         }
+        if (kind(name) === 'portfolio' && options.duplicate) return [{id:'portfolio'},{id:'duplicate'}];
         return Object.hasOwn(files, kind(name)) ? [{ id: kind(name) }] : [];
     };
     let phase = 'history';
     downloadWftJsonFilePromise = async id => {
+        if (id === 'duplicate') return structuredClone(options.duplicate);
         if (phase === options.stop && id === phase) throw Error('Interrupted ' + phase);
         if (options.corruptArchive && id.startsWith('wft-unassigned-')) return { ...files[id], work: [] };
         if (options.peerUpdate && id.startsWith('wft-unassigned-')) {
@@ -928,6 +930,68 @@ async function twoWriters(browser, replace, renameReplacement = false) {
     await Promise.all([b, c].map(p => p.context().close()));
 }
 
+// One device receives a photo and a new report while the other corrects
+// the roster. Neither writer may have seen the other one's changes.
+async function renameSequence(browser, destination, reuse, rosterFirst, duplicate = false) {
+    const writer = await open(browser, {});
+    await writer.evaluate(() => { addStudent('Seth'); addStudent('Mira'); });
+    await saveEssay(writer, 'Mira', 'original', 'Our tadpoles grew legs.');
+    let files = await checkedSync(writer, await snapshot(writer));
+    const id = files.settings.studentIdMap.Mira;
+    const roster = await open(browser, await writer.evaluate(() => ({ ...localStorage })));
+    await saveEssay(writer, 'Mira', 'late', unseenText);
+    await writer.evaluate(() => {
+        const data = getLocalPortfolioSnapshot();
+        data.Mira.sessions.find(s => s.id === 'original').images = [{imageId:'frog', driveFileId:'pond-photo'}];
+        savePortfolioData(data);
+    });
+    if (destination !== 'MIRA') await correctMira(roster);
+    if (destination !== 'Myra') await roster.evaluate(async to => {
+        wftTextInput = async () => to;
+        await renameStudent(to === 'MIRA' ? 'Mira' : 'Myra');
+    }, destination);
+    assert.equal((await snapshot(roster)).settings.studentIdMap[destination], id);
+    if (reuse) {
+        await roster.evaluate(() => addStudent('Mira'));
+        await saveEssay(roster, 'Mira', 'new', 'My cat caught a moth.');
+    }
+    await saveEssay(roster, 'Seth', 'other', classmateText);
+    const [first, second] = rosterFirst ? [roster, writer] : [writer, roster];
+    const before = structuredClone(files.portfolio);
+    files = await checkedSync(first, files);
+    if (rosterFirst) {
+        files = await checkedSync(second, files, { historyOnly: true });
+        await reload(second);
+    }
+    const extra = duplicate ? {duplicate: files.portfolio} : {};
+    if (duplicate) {
+        files.portfolio = before;
+        const uncertain = structuredClone(extra.duplicate);
+        delete uncertain.Mira.sessions.find(s => s.id === 'original').studentId;
+        const paused = await sync(second, files, {duplicate: uncertain});
+        assert.match(paused.error || '', /older photo/i);
+        assert.ok(!paused.uploads.includes('portfolio'));
+        assert.deepEqual(paused.files.portfolio, before);
+        files = paused.files;
+    }
+    files = await checkedSync(second, files, extra);
+    const reader = await open(browser, {});
+    files = await checkedSync(reader, files);
+    await reload(reader);
+    for (const {settings, portfolio} of [files, await snapshot(reader)]) {
+        assert.equal(settings.studentIdMap[destination], id);
+        assert.deepEqual(portfolio[destination].sessions.map(s => s.id).sort(), ['late','original']);
+        assert.ok(portfolio[destination].sessions.every(s => s.studentId === id));
+        assert.equal(portfolio[destination].sessions.find(s => s.id === 'original').images[0]?.driveFileId, 'pond-photo');
+        assert.equal(portfolio.Seth.sessions[0].originalText, classmateText);
+        if (reuse) {
+            assert.notEqual(settings.studentIdMap.Mira, id);
+            assert.deepEqual(portfolio.Mira.sessions.map(s => [s.id,s.studentId]), [['new',settings.studentIdMap.Mira]]);
+        }
+    }
+    await Promise.all([writer,roster,reader].map(p => p.context().close()));
+}
+
 async function heldEssay(browser, multiple = false) {
     const old = await open(browser, {}, legacy);
     await old.evaluate(() => { addStudent('Mira'); addStudent('Seth'); });
@@ -1162,6 +1226,11 @@ async function unrelatedDeletion(browser) {
             upgradeCanceledReview: b => partialRestore(b, true, 'preArchive'),
             renamedRecovery: b => partialRestore(b, true, 'rename'),
             renameWithPeer: b => twoWriters(b, false),
+            repeatedRename: b => renameSequence(b, 'Mary', false, false),
+            duplicateRename: b => renameSequence(b, 'Mary', false, false, true),
+            capitalizedPhoto: b => renameSequence(b, 'MIRA', false, false),
+            reuseAfterRename: b => renameSequence(b, 'Myra', true, false),
+            interruptedReuseAfterRename: b => renameSequence(b, 'Mary', true, true),
             replacementWithPeer: b => twoWriters(b, true),
             renamedReplacementWithPeer: b => twoWriters(b, true, true),
             conflictingApproval, missingSeparateCopy, legacyEcho, peerDecision, renameDuringReview, recoveryFocus,

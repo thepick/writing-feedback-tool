@@ -1,5 +1,16 @@
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict');
 const runTests = require('./run-tests.cjs');
+const releaseGroups = require('./release-groups.cjs');
+const suites = [...require('./release-suites.json'), 'tests/new-suite.cjs'].sort();
+for (const count of [1, 2, 8, suites.length]) {
+    const groups = releaseGroups(suites, count);
+    assert.equal(groups.length, count);
+    assert.ok(groups.every(group => group.length));
+    assert.deepEqual(groups.flat().sort(), suites);
+    assert.deepEqual(releaseGroups([...suites].reverse(), count), groups);
+}
+assert.throws(() => releaseGroups(suites, 0));
+assert.throws(() => releaseGroups(suites, suites.length + 1));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wft-runner-check-'));
 try {
     for (const dir of ['js', 'tests', 'scripts']) fs.mkdirSync(path.join(root, dir));

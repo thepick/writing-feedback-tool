@@ -180,6 +180,10 @@ Because this is a browser-based tool:
 
 ## Local regression tests
 
+Run `npm run test:sync` to check student ownership, revisions and backup decisions with synthetic records. On Windows, `npm run test:watch` repeats those checks whenever an app script or the matrix changes. Leave it open while editing and press Ctrl+C to stop it. Both use Node without a browser or account.
+
+When you find a bug, add the smallest failing case first. Check that it fails for the expected reason. For changes involving multiple devices, add a browser case in `tests/student-upgrade.browser.cjs`, register its name in `scripts/upgrade-cases.json` and run `npm run test:upgrade`. The browser checks need the pinned historical commits from the [release workflow](.github/workflows/release.yml).
+
 Install the test dependencies once (Playwright and JSZip; the browser suites drive the installed Microsoft Edge), then run:
 
 ```powershell

@@ -8,12 +8,14 @@ const inventory = ['test-google-drive-migration.cjs', ...fs.readdirSync(path.joi
     .filter(f=>f.endsWith('.cjs')).map(f=>'tests/'+f)].sort();
 const required = [...require('./release-suites.json'), ...require('./case-report-suites.json')];
 if (required.some(f=>!inventory.includes(f))) throw Error('Missing required test suite');
-const [out='test-results', group='1', groups='1'] = process.argv.slice(2);
-const index = Number(group), total = Number(groups);
+const [out='test-results', group='1', count='1'] = process.argv.slice(2);
+const index = Number(group), total = Number(count);
 if (!Number.isInteger(index) || !Number.isInteger(total) || index < 1 || index > total || total > inventory.length) {
     throw Error('Invalid release test partition');
 }
-const expected = inventory.filter((_,i)=>i%total === index-1);
+const groups = require('./release-groups.cjs')(inventory, total);
+require('node:assert/strict').deepEqual(groups.flat().sort(), inventory, 'Run each suite exactly once');
+const expected = groups[index-1];
 const result = runTests({root,out:path.resolve(out),selected:total===1?[]:expected});
 const rows = result.suites;
 const failures = rows.filter(r=>r.status!==0 || r.error);
