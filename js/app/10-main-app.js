@@ -4267,7 +4267,7 @@ function positiveObservation(value) {
     const words = commentaryOnly(sentence);
     if (tooManyExamples(sentence) || commentHasRawScoringData(words) ||
         /\b(?:but|though|although|however|yet|missing|missed|wrong|weak|error\w*|mistake\w*|incorrect\w*|confus\w*|hard to|not|instead|need\w*|should|could|fix|check|review|improve|struggl\w*|slips?|trouble|lack\w*|unclear|corrected|problem\w*|don't|doesn't|didn't|can't)\b/i.test(words)) return '';
-    return /\b(?:clear\w*|strong\w*|help\w*|show\w*|explain\w*|support\w*|specific|vivid|creative|thoughtful|easy|interesting|convincing|well|lively|effective\w*|engag\w*|accurate\w*|smooth\w*|careful\w*|bring\w*|powerful|precise|memorable|compare\w*|paint\w*)\b/i.test(words) ? sentence : '';
+    return /\b(?:clear\w*|strong\w*|help\w*|show\w*|explain\w*|support\w*|specific|vivid|creative|thoughtful|easy|interesting|consistent(?:ly)?|convincing|well|lively|effective\w*|engag\w*|accurate\w*|smooth\w*|careful\w*|bring\w*|powerful|precise|memorable|compare\w*|paint\w*)\b/i.test(words) ? sentence : '';
 }
 
 function chooseWritingStrength(detailed, scores) {
