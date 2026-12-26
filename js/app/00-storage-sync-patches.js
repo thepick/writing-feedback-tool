@@ -3215,6 +3215,11 @@ function finishWftGoogleSignInWithAccessToken(accessToken, expiresIn, scope, sou
         setDriveSyncStatus('error', 'Google sign-in returned an invalid token or expiration. Please retry.');
         return false;
     }
+    if (typeof WFT_STORAGE_ROOT !== 'undefined' && WFT_STORAGE_ROOT && scope &&
+        !scope.split(/\s+/).includes('https://www.googleapis.com/auth/drive.file')) {
+        setDriveSyncStatus('error','Allow access to files created by this app to connect Google Drive.');
+        return false;
+    }
     wftGoogleAuthOperationId += 1;
     var operation = captureWftGoogleAuthOperation();
     operation.generations = generations || wftSignOutSnapshot();
@@ -4413,7 +4418,10 @@ function ensureDriveFolderPromise(archiveConnection) {
     var memoryFolderId = driveFolderId || wftSyncState.folderId || "";
     var cachedFolderId = memoryFolderId || getCachedWftDriveFolderId();
 
-    var resolutionPromise = validateCachedDriveFolderPromise(cachedFolderId, archiveConnection).then(function (valid) {
+    // A cached folder may have acquired a same-name sibling on another device.
+    var activeReports = typeof wftReports !== 'undefined' && wftReports;
+    var validation = activeReports ? Promise.resolve(false) : validateCachedDriveFolderPromise(cachedFolderId, archiveConnection);
+    var resolutionPromise = validation.then(function (valid) {
         assertWftArchiveConnection(archiveConnection);
         if (valid) {
             setCachedWftDriveFolderId(cachedFolderId);
@@ -4435,7 +4443,8 @@ function ensureDriveFolderPromise(archiveConnection) {
             wftSyncLog("[WFT Sync][FOLDER] folder search result", files.length, files);
 
             assertWftArchiveConnection(archiveConnection);
-            if (typeof wftReports !== 'undefined' && wftReports && (files.length>1 || data.incompleteSearch || data.nextPageToken))
+            if (activeReports && (!Array.isArray(data?.files) || files.length>1 || data.incompleteSearch || data.nextPageToken ||
+                files.some(file=>!file.id || file.name!==DRIVE_FOLDER_NAME)))
                 throw portfolioSyncProblem('Review duplicate class folders in Drive before syncing.');
             return chooseCanonicalDriveFolderPromise(files, archiveConnection).then(function (selected) {
                 assertWftArchiveConnection(archiveConnection);
@@ -7213,6 +7222,11 @@ function applyLoadedSettings(settings) {
 
 function saveSettingsToDrive() {
     if (!driveAccessToken) return;
+    if (typeof wftReports !== 'undefined' && wftReports) {
+        markWftSettingsDirty('settings-change');
+        scheduleWftCloudSync('settings-change');
+        return;
+    }
     var settings = getLocalSettingsSnapshot();
     saveFileToDrive("wft-settings.json", JSON.stringify(settings, null, 2), "application/json");
 }
@@ -7410,7 +7424,7 @@ function syncSavedPortfolioData(savedData) {
     getLocalPortfolioSnapshot();
     var wftSafeModeActive = (typeof isWftStorageSafeMode === 'function' && isWftStorageSafeMode());
     // ── WFT Sync V2: use dirty flags + debounced sync instead of direct upload ──
-    if (WFT_SYNC_ENGINE_V2 && !wftSafeModeActive) {
+    if (WFT_SYNC_ENGINE_V2 && (!wftSafeModeActive || (typeof wftReports !== 'undefined' && wftReports))) {
         markWftPortfolioDirty("portfolio-change");
         markWftPortfolioIndexDirty("portfolio-change");  // Patch 6
         scheduleWftCloudSync("portfolio-change");
@@ -9239,7 +9253,7 @@ function manualSaveToDrive(reviewed) {
     async function finishManualSaveToDrive() {
         try {
             if (getPendingPortfolioSync() !== pendingBeforeCommit || getPendingPortfolioOwnerSignature(pendingBeforeCommit) !== pendingOwnerSignature) throw new Error('Pending writing changed. Please sync the current writing.');
-            committedPending = await commitPendingPortfolioSync(pendingBeforeCommit, reviewed);
+            if (hadPendingBeforeCommit) committedPending = await commitPendingPortfolioSync(pendingBeforeCommit, reviewed);
             wftSyncLog("[WFT Sync] manualSaveToDrive committed pending portfolio", committedPending);
         } catch (e) {
             wftDebugError('Portfolio commit failed before Drive sync:', e);

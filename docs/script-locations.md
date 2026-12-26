@@ -28,7 +28,7 @@ The browser loads these classic scripts in document order. The Google sign-in cl
 22. `js/app/99-lightbox.js`
 23. `js/app/10-main-app.js`
 
-The early storage script selects the account and sign-out generation. The sync script defines storage defaults once, then runs initialization after defining its helpers. The student identity and draft helpers load before assessment and the portfolio workspace. Main starts an ordinary class immediately. A receipt or expected generation makes main wait for a verified database reopen. Failure pauses editing. Crop defers binding until DOMContentLoaded. Lightbox follows its markup. Main runs last so a failed script cannot start class initialization.
+The early storage script selects the account and sign-out generation. The sync script defines storage defaults once, then runs initialization after defining its helpers. The student identity and draft helpers load before assessment and the portfolio workspace. Main waits for the new class database to be created or verified before starting an editor. Failure pauses editing. Crop defers binding until DOMContentLoaded. Lightbox follows its markup. Main runs last so a failed script cannot start class initialization.
 
 | Setting in `00-storage-sync-patches.js` | Default |
 |---|---|
@@ -37,7 +37,7 @@ The early storage script selects the account and sign-out generation. The sync s
 | Split student file helpers | On. Ordinary Drive sync still uses `wft-portfolio.json`. |
 | Lazy portfolio loading, async portfolio adapter, optional IndexedDB cache, optional student ID map | Off |
 
-Permanent student IDs are handled separately in `student-identity.js`. The optional cache flag does not control the authoritative report database. Its editor lock, transactions, recovery journal and receipts belong to the portfolio scripts. Publishing alone does not convert a class. A fresh profile starts on the ordinary path until activation is approved. Converted classes keep their local save control and block live Drive publishing. The verified peer is exercised with simulated files only.
+Permanent student IDs are handled separately in `student-identity.js`. The optional cache flag does not control the authoritative report database. Its editor lock, transactions, recovery journal and receipts belong to the portfolio scripts. Every fresh class opens in IndexedDB. The release uses a separate browser namespace and Drive folder, with no automatic import of earlier records. The Drive peer reads back the saved reports and deletion history before acknowledging the portfolio. Tests intercept Google responses.
 
 Each local script URL has a revision derived from its exact LF bytes and a matching SHA-256 integrity attribute. Refresh both when editing a script. A failed integrity check stops normal startup. The release test exercises a real HTTP cache and an intentionally mismatched script. `node scripts/publish-pages.cjs --preview` builds the local site tree from the committed files without publishing.
 

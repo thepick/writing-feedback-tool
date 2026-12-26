@@ -1,19 +1,21 @@
-const {chromium,open,seed,setup,finish,fs,assert}=require('./support/portfolio-fixture');
+const {chromium}=require('playwright');
+const {open,seed,setup,finish,fs,assert}=require('./support/portfolio-fixture');
 (async()=>{
  const b=await chromium.launch({channel:'msedge'}),cases=[],info={browser:b.version()};
  function check(name,value){cases.push({name,passed:!!value});assert(value,name)}
  try{
  const p=await open(b);
+ await p.waitForFunction(()=>window.wftWritingDraft && window.wftReports);
  const generated=await seed(p);
  const fixture=process.env.WFT_CAPACITY_FIXTURE?JSON.parse(fs.readFileSync(process.env.WFT_CAPACITY_FIXTURE)):generated;
  info.words=fixture.actualWords;
  await setup(p,fixture);
  await p.evaluate(async()=>{
     clearPendingPortfolioSync();
-    await PortfolioConversion.convert(await PortfolioConversion.backup(),{closed:true});
+    await wftReports.flush();
  });
  await p.reload();
- check('verified empty conversion',await p.evaluate(async()=>await wftOpening && !!wftReports));
+ check('default database active without conversion',await p.evaluate(async()=>await wftOpening && !!wftReports));
  await setup(p,fixture);
  info.bulk=await p.evaluate(async()=>{
     const sizes=[];

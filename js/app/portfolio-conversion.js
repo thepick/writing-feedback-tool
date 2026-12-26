@@ -3,6 +3,7 @@ const PortfolioConversion = (function(){
     const legacy=wftLocal;
     const scope=wftStoragePrefix, account=wftWorkspaceId, generation=wftSessionGeneration;
     function check() {
+        if (wftReports) return wftReports.guard();
         if (wftStoragePrefix!==scope || wftWorkspaceId!==account || wftWorkspaceLocked ||
             generation!==wftSessionGeneration || !wftSessionCurrent()) throw Error('Workspace changed.');
     }
@@ -32,8 +33,10 @@ const PortfolioConversion = (function(){
         }
         if (values[WFT_PENDING]) {
             const p=JSON.parse(values[WFT_PENDING]);
-            const owner=wftStudentId(p.studentName,settings);
-            if (!owner || p.detached || !p.sessionData || owner!==p.studentId || owner!==p.sessionData.studentId ||
+            // Removing a student deliberately detaches an unsaved paper. It
+            // retains its original ID until the teacher explicitly reassigns it.
+            const owner=p.detached===true ? p.studentId : wftStudentId(p.studentName,settings);
+            if (!owner || !p.sessionData || owner!==p.studentId || owner!==p.sessionData.studentId ||
                 !p.sessionData.id) throw Error('Verify pending report ownership before conversion.');
         }
         for (const [key,raw] of Object.entries(values)) {

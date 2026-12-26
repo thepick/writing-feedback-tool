@@ -23,7 +23,7 @@ async function syncVerifiedPortfolio(workspace,peer) {
         validateWftRequiredStorage(WFT_LOG,doc.deletions);
         for (const [name,student] of Object.entries(doc.portfolio)) {
             PortfolioStore.validate(name,student);
-            if (student.studentId!==wftStudentId(name)) throw studentIdentityConflict(name);
+
         }
     }
     const remote=await peer.inspect();
@@ -31,6 +31,20 @@ async function syncVerifiedPortfolio(workspace,peer) {
     const reviewed=local.extras.reviewedConflicts || [];
     if (local.extras.conflicts?.length) throw Error('Resolve the saved conflicts before syncing.');
     const base=local.extras.base;
+    const rawCloud=structuredClone(remote.portfolio);
+    if (owner) {
+        // Match a rename only through the existing verified ID directory and move log.
+        alignStudentPortfolios(local.portfolio,remote.portfolio);
+        if (base) alignStudentPortfolios(base.portfolio,{});
+        for (const [name,record] of Object.entries(remote.portfolio)) {
+            if (record.studentId===wftStudentId(name)) continue;
+            const marker=remote.deletions.deletedStudents?.[getDeletedStudentKey(name)];
+            if (marker?.studentId!==record.studentId || !isStudentDeletedByTombstone(name,remote.deletions) ||
+                local.portfolio[name] || !base || stableStringify(record)!==stableStringify(base.portfolio[name]))
+                throw studentIdentityConflict(name);
+            delete remote.portfolio[name];
+        }
+    }
     const firstPull=!base && !Object.keys(local.portfolio).length && !receipt;
     if (remote.empty && base && Object.keys(base.portfolio).length)
         throw Error('The verified portfolio is missing from Drive. Restore it before syncing.');
@@ -99,7 +113,7 @@ async function syncVerifiedPortfolio(workspace,peer) {
     const merged={portfolio,deletions};
     current();
     let version=remote.version;
-    if (!same(portfolio,remote.portfolio) || !same(deletions,remote.deletions)) {
+    if (!same(portfolio,rawCloud) || !same(deletions,remote.deletions)) {
         version=await peer.publish(structuredClone(merged),remote.version,current);
     }
     const confirmed=await peer.inspect();
@@ -176,6 +190,7 @@ async function syncDriveReports(workspace) {
             throw Error('Review the saved conflicting revisions before syncing.');
         wftSyncState.retryInMemory=false;
         wftSyncState.lastSyncedPortfolioCounter=wftSyncState.localPortfolioCounter;
+        renderStudentList();
         refreshPortfolioDropdown();
         updateSyncPortfolioButtonState();
         portfolioNotice('Portfolio confirmed by Google Drive.');

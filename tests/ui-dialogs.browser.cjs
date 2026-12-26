@@ -175,6 +175,7 @@ const cases = [];
             await context.route('**/*', route => localAppRoute(route, root));
             try {
                 await page.goto('http://127.0.0.1:8765', { waitUntil: 'load' });
+                await page.waitForFunction(()=>window.wftWritingDraft && !document.body.inert);
                 await test(page);
                 assert.deepEqual(errors, []);
                 cases.push({ name, passed: true });

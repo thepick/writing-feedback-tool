@@ -238,10 +238,12 @@ class PortfolioWorkspace {
                 students[name]={...target,sessions:sorted.slice(0,49).concat(row)};
             }
         }
+        if (values[WFT_LOG]) values[WFT_UPLOAD]=JSON.stringify({...JSON.parse(values[WFT_UPLOAD]),deletions:true});
         await this.commit({students,values,only:{name,id:row.id}},revision,()=>{
             if (pending!==pendingPortfolioSync || this.get(WFT_PENDING)!==before || owner!==wftStudentId(name) ||
                 JSON.stringify(pending.sessionData)!==JSON.stringify(row)) throw Error(PENDING_CHANGED_NOTICE);
         });
+        if (values[WFT_LOG]) markWftDeletionsDirty('report-removed');
         pendingPortfolioSync=null;
         pendingPortfolioSyncPersistence='';
         lastSyncedPortfolioSessionSignature=pending.signature;

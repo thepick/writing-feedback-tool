@@ -48,6 +48,7 @@ function switchTab(tab) {
 
     if (tab === "admin") {
         adminPanel.classList.add("active");
+        if (typeof wftReports !== "undefined" && wftReports) renderStudentList();
         adminBtn.classList.add("active");
         if (!students.length) openRosterCreation(false);
     } else if (tab === "portfolio") {

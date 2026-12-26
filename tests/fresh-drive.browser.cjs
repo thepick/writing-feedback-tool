@@ -21,7 +21,7 @@ async function drive(route){
             const name=q.match(/name='([^']+)'/)?.[1];
             if(name!==folder)assert(q.includes("'class' in parents"),q);
             const file=files.get(name);
-            return ok({files:file?(duplicate&&name===book?[file.meta,file.meta]:[file.meta]):[]});
+            return ok({files:file?(duplicate===name?[file.meta,file.meta]:[file.meta]):[]});
         }
         if(method==='POST'&&!u.pathname.startsWith('/upload/')){
             const meta={...req.postDataJSON(),id:'class',trashed:false};
@@ -44,7 +44,7 @@ async function drive(route){
         assert.deepEqual(meta.parents,['class']);
         meta.id=meta.id||'file'+(++counter);
         meta.modifiedTime=stamp();
-        files.set(meta.name,{meta,data:meta.mimeType?.startsWith('image/')?null:JSON.parse(body(2))});
+        files.set(meta.name,{meta,data:parts[2].includes('Content-Type: image/')?null:JSON.parse(body(2))});
         if(lose===true&&meta.name===book)lose='read';
         return ok(meta);
     }catch(e){errors.push(e.message.slice(0,160));console.error(errors.at(-1));return route.abort()}
@@ -61,6 +61,7 @@ async function drive(route){
         sessionStorage.setItem('wft:workspace','{"id":"old"}');
     },old);
     p=await ctx.newPage();
+    p.on('dialog',async d=>{console.log('Dialog',d.message().slice(0,200));await d.dismiss()});
     p.on('pageerror',e=>errors.push(e.message));
     p.setDefaultTimeout(13000);
     await p.goto(origin);
@@ -82,6 +83,7 @@ async function drive(route){
     await p.evaluate(()=>{window.fetch=transport;manualSaveToDrive()});
     await p.waitForFunction(()=>!manualSyncInProgress&&!wftSyncState.isSyncing);
     const first=await stored();
+    assert(await p.evaluate(async()=>!!(await PortfolioConversion.verify(await PortfolioConversion.backup())).counts.reports));
     assert.equal(first.length,1);
     assert.equal(Object.values(files.get(book).data)[0].sessions[0].originalText,first[0]);
     assert(await p.evaluate(()=>!wftLocal.getItem(WFT_UPLOAD)));
@@ -108,7 +110,9 @@ async function drive(route){
     assert(patch);assert(await run());
     assert.deepEqual(await stored(),['A revised essay.']);
     pass('Conditional write with failed readback keeps a retry and never duplicates a paper');
-    duplicate=true;assert.equal(await run(),false);duplicate=false;
+    duplicate=folder;assert.equal(await run(),false);
+    pass('Duplicate folders stop a device with a cached folder ID');
+    duplicate=book;assert.equal(await run(),false);duplicate=false;
     pass('Duplicate portfolios stop synchronization');
     await revise('My version.');
     const remote=files.get(book);Object.values(remote.data)[0].sessions[0].originalText='Other version.';remote.meta.modifiedTime=stamp();
@@ -122,6 +126,66 @@ async function drive(route){
     assert(await run());
     assert.equal((await stored()).length,2);
     pass('Explicit review keeps both versions exactly once');
+    await p.evaluate(async()=>{
+        const [name]=Object.keys(wftReports.portfolio);
+        if (!removeStudentSession(name,wftReports.portfolio[name].sessions[0].id)) throw Error('Removal failed');
+        await wftReports.flush();
+    });
+    assert(await run());
+    assert.equal((await stored()).length,1);
+    pass('Report removal syncs with an existing Drive history');
+    await p.evaluate(async()=>{
+        window.wftTextInput=async()=>'Corrected Name';
+        window.wftConfirm=async()=>true;
+        await renameStudent(Object.keys(wftReports.portfolio)[0]);
+        await wftReports.flush();
+    });
+    assert(await run());
+    assert.deepEqual(Object.keys(files.get(book).data),['Corrected Name']);
+    pass('Rename keeps the same immutable report owner');
+    await p.evaluate(async()=>{await removeStudent('Corrected Name');await wftReports.flush()});
+    assert(await run());
+    assert.deepEqual(Object.keys(files.get(book).data),[]);
+    pass('Class removal leaves no orphaned Drive report');
+    await setup(p,sample);
+    await p.evaluate(async()=>{
+        const roster=bulk(1);
+        const one=roster[names[0]];
+        // A saved local photo must also travel on the next online sync.
+        const canvas=document.createElement('canvas');
+        canvas.width=canvas.height=10;
+        one.sessions[0].images=[{name:'work.png',mimeType:'image/png',dataUrl:canvas.toDataURL()}];
+        await wftReports.commit({students:roster},await wftReports.flush());
+        markWftPortfolioDirty('explicit-sync-to-portfolio');
+    });
+    assert(await run());
+    assert(files.get(book).data['Writer 1'].sessions[0].images[0].driveFileId);
+    pass('Queued local photo is uploaded before Drive confirms the report');
+    await p.evaluate(async()=>{
+        const name=names[0],one=await wftReports.history(name);
+        const row=one.sessions[0];
+        const replacement={...row,id:'replacement',originalText:'A second version.'};
+        pendingPortfolioSync={studentName:name,ownerConfirmedAt:new Date().toISOString(),ownerGeneration:writingOwnerGeneration(name),
+            studentId:row.studentId,signature:replacement.id,sessionData:replacement,
+            replaceSource:{sourceStudentName:name,sourceSessionId:row.id,sourceStudentId:row.studentId}};
+        persistPendingPortfolioSync();
+        if (!await commitPendingPortfolioSync(pendingPortfolioSync))throw Error('Replacement failed');
+        if (!JSON.parse(wftLocal.getItem(WFT_UPLOAD)).deletions)throw Error('Missing history retry');
+    });
+    assert(await run());
+    assert.deepEqual(files.get(book).data['Writer 1'].sessions.map(s=>s.id),['replacement']);
+    pass('Replacement stores and publishes the deletion receipt with an existing history');
+    await p.evaluate(async()=>{
+        const name=names[1],row=paper(1,99);
+        pendingPortfolioSync={studentName:name,ownerConfirmedAt:new Date().toISOString(),
+            ownerGeneration:writingOwnerGeneration(name),studentId:row.studentId,signature:row.id,sessionData:row};
+        persistPendingPortfolioSync();
+        await removeStudent(name);
+        await wftReports.flush();
+    });
+    await p.reload();await p.waitForFunction(()=>!!window.wftWritingDraft && !wftWorkspaceLocked);
+    assert(await p.evaluate(()=>getPendingPortfolioSync()?.detached && pendingNeedsRecovery(getPendingPortfolioSync())));
+    pass('Removing a student leaves the pending paper detached and the class usable on reload');
     finish(cases,{});
  }catch(e){
     console.error(errors,e.message.slice(0,260),e.stack?.split('\n')[1]);
