@@ -66,7 +66,8 @@ const root = path.resolve(__dirname, '..');
             assert.match(await page.locator('#portfolioSaveStatus').innerText(), /Manual sync complete.*Confirmed/i);
         },
         'finding12-signed-out-save-explains-drive-boundary': async page => {
-            assert.match(await page.locator('#setupReadiness').innerText(), /Portfolio saving requires a Drive connection/i);
+            await page.locator('#setupReadiness summary').click();
+            assert.match(await page.locator('#setupReadiness details').innerText(), /Connect Drive to sync between devices/i);
             const result = await page.evaluate(() => {
                 stopWftSyncPolling(); stopDriveAutoSync(); scheduleWftCloudSync = () => {};
                 students = ['Alice']; saveStudents(); populateStudentDropdown(); document.getElementById('studentSelect').value = 'Alice'; updateSelectedStudent();

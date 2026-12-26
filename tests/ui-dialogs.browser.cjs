@@ -7,19 +7,15 @@ const cases = [];
 (async () => {
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     const tests = {
-        'storage-notice-dismissal': async page => {
+        'storage-notices-require-action': async page => {
             const panel = page.locator('#portfolioStorageStatus');
-            const dismiss = panel.getByRole('button', { name: 'Dismiss', exact: true });
-            assert.match(await panel.innerText(), /High-capacity storage is active/);
-            assert(await dismiss.isVisible());
-            await dismiss.press('Enter');
+            const dismiss = panel.getByRole('button', { name: 'Dismiss' });
             assert(await panel.isHidden());
-            await page.keyboard.press('Tab');
-            assert(await page.locator('#mainApp :focus').count());
-            await page.reload();
-            await page.waitForFunction(() => window.wftReports && window.wftWritingDraft);
-            assert(await panel.isHidden());
-            await page.evaluate(() => portfolioNotice('Portfolio confirmed by Google Drive.', 'routine'));
+            await page.evaluate(async () => {
+                await commitLocalReport();
+                portfolioNotice('Ordinary status');
+                portfolioNotice('Drive confirmed.', 'routine');
+            });
             assert(await panel.isHidden());
             await page.getByRole('button', { name: 'Open settings' }).click();
             assert(await page.locator('#storageHealthSection').getByText('Download Emergency Backup').isVisible());
@@ -34,29 +30,90 @@ const cases = [];
             await page.evaluate(() => portfolioNotice('Drive sync incomplete. Offline.', 'sync'));
             assert(await panel.isHidden());
             assert.equal(await page.locator('#studentWriting').inputValue(), 'Keep this draft.');
-            await page.evaluate(() => {
-                portfolioNotice('Portfolio confirmed by Google Drive.', 'routine');
-                portfolioNotice('Drive sync incomplete. Offline.', 'sync');
-            });
-            assert(await dismiss.isVisible());
-            await dismiss.click();
-            await page.evaluate(() => portfolioNotice('Storage is almost full.'));
+            await page.evaluate(() => portfolioNotice('Drive sync incomplete. Changed.', 'sync'));
             assert(await panel.isVisible());
-            await dismiss.click();
+            await page.evaluate(() => clearPortfolioSyncWarning());
+            assert(await panel.isHidden());
+            await page.evaluate(() => {
+                portfolioNotice('Storage is almost full.', 'quota');
+                clearPortfolioSyncWarning();
+            });
+            assert(await panel.isVisible());
+            await dismiss.press('Enter');
             await page.evaluate(() => {
                 document.getElementById('portfolioConflictReview').hidden = false;
-                portfolioNotice('Conflicting revisions saved for review.');
+                portfolioNotice('Conflicting revisions saved for review.', 'conflict');
             });
             assert(await panel.getByText('Review conflicting reports').isVisible());
             assert(await dismiss.isHidden());
             await page.evaluate(() => {
                 document.getElementById('portfolioConflictReview').hidden = true;
                 portfolioNotice('Recovery required.', 'paused');
+                clearPortfolioSyncWarning();
             });
-            await page.evaluate(() => portfolioNotice('Drive confirmed.', 'routine'));
             assert.match(await panel.innerText(), /Recovery required/);
             assert(await dismiss.isHidden());
             assert(await panel.getByText('Download recovery copy').isVisible());
+        },
+        'report-heading-pointer-and-keyboard': async page => {
+            await page.locator('#studentWriting').fill('A red kite landed beside the blue boat.');
+            await page.locator('#analyzeBtn').click();
+            await page.waitForFunction(() => document.activeElement.id === 'reviewHeading');
+            assert.equal(await page.locator('#reviewHeading').evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+            await page.keyboard.press('Tab');
+            assert.equal(await page.evaluate(() => document.activeElement.tagName), 'A');
+            await page.locator('#analyzeBtn').press('Enter');
+            await page.waitForFunction(() => document.activeElement.id === 'reviewHeading');
+            assert.notEqual(await page.locator('#reviewHeading').evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+        },
+        'outside-dismiss-and-explicit-close': async page => {
+            const help = page.locator('#setupReadiness details');
+            await help.locator('summary').click();
+            await help.locator('p').first().click();
+            assert(await help.evaluate(el => el.open));
+            await page.locator('#studentWriting').click();
+            assert(!(await help.evaluate(el => el.open)));
+            await help.locator('summary').click();
+            await help.getByRole('button', { name: 'Close help' }).click();
+            assert(await help.locator('summary').evaluate(el => el === document.activeElement));
+            await page.setViewportSize({ width: 320, height: 680 });
+            await page.getByRole('button', { name: 'Open settings' }).click();
+            const settings = page.locator('#settingsDrawer');
+            await settings.locator('#gradeLevelSelect').selectOption('4');
+            await settings.locator('#advancedStorageDiagnostics summary').click();
+            await settings.evaluate(el => el.scrollTop = el.scrollHeight);
+            const save = settings.getByRole('button', { name: 'Save and close' });
+            assert((await save.boundingBox()).y >= 0);
+            await page.mouse.click(317, 333);
+            assert(await settings.isHidden());
+            await page.reload();
+            await page.waitForFunction(() => window.wftReports && window.wftWritingDraft);
+            await page.getByRole('button', { name: 'Open settings' }).click();
+            assert.equal(await page.locator('#gradeLevelSelect').inputValue(), '4');
+            await save.click();
+            assert(await settings.isHidden());
+        },
+        'outside-dismiss-top-only': async page => {
+            await page.evaluate(() => {
+                showPortfolioFeedbackModal(buildPortfolioFeedbackModalShell('Report', '', 'Text'));
+                wftConfirm('Delete?', { danger:true }).then(value => { window.answer = value; });
+            });
+            await page.locator('.wft-confirm-body').click();
+            assert(await page.locator('.wft-confirm-dialog').isVisible());
+            await page.mouse.click(4, 4);
+            assert.equal(await page.evaluate(() => window.answer), false);
+            assert(await page.locator('.portfolio-feedback-modal').isVisible());
+            await page.mouse.click(4, 4);
+            assert(await page.locator('.portfolio-feedback-modal').isHidden());
+            await page.evaluate(() => { wftTextInput('Name').then(value => { window.answer = value; }); });
+            await page.locator('.wft-modal-input').fill('Unsaved name');
+            await page.locator('.wft-modal-input').hover();
+            await page.mouse.down();
+            await page.mouse.move(4, 4);
+            await page.mouse.up();
+            assert(await page.locator('.wft-modal-input').isVisible());
+            await page.mouse.click(4, 4);
+            assert.equal(await page.evaluate(() => window.answer), null);
         },
         'closed-settings-does-not-take-focus': async page => {
             await page.evaluate(() => document.getElementById('apiKeyInput').focus());

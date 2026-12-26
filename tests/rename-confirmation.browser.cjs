@@ -107,14 +107,14 @@ async function exerciseRenameDialogs(page, spec) {
 
 function captureRenameResult() {
     if (globalThis.renameRestoreStorage) renameRestoreStorage();
-    return JSON.stringify({ before: renameBefore, after: renameSnapshot(), alerts: renameAlerts, error: renameError, settingsReadFailures: globalThis.renameSettingsReadFailures || 0, dialogs: document.querySelectorAll('.wft-confirm-backdrop').length, polluted: Object.hasOwn(Object.prototype, 'sessions') });
+    return JSON.stringify({ before: renameBefore, after: renameSnapshot(), alerts: renameAlerts, status: document.getElementById("rosterStatus").textContent, error: renameError, settingsReadFailures: globalThis.renameSettingsReadFailures || 0, dialogs: document.querySelectorAll('.wft-confirm-backdrop').length, polluted: Object.hasOwn(Object.prototype, 'sessions') });
 }
 
 function assertRenameResult(spec, observed, errors) {
     assert.deepEqual(errors, []); assert.equal(observed.error, null); assert.equal(observed.dialogs, 0); assert.equal(observed.polluted, false);
     if (['source-remove', 'source-rename', 'target-roster', 'target-portfolio', 'cancel', 'corrupt', 'failed-write', 'read-failure', 'settings-read-once'].includes(spec.action)) {
         assert.deepEqual(observed.after, observed.before, 'Invalid/cancelled/failed rename must retain current storage, roster, selection and sync state');
-        assert.equal(observed.alerts.some(text => /^Student renamed to/.test(text)), false, 'No false success');
+        assert.equal(/^Student renamed to/.test(observed.status), false, 'No false success');
         if (spec.action !== 'cancel') assert.ok(observed.alerts.some(text => /roster|portfolio|could not/i.test(text)), 'Teacher gets clear failure feedback');
     } else {
         assertRenamedData(spec, observed);
@@ -134,7 +134,7 @@ function assertRenamedData(spec, observed) {
     assert.equal(settings.studentIdMap[newName], 'id-alice');
     assert.equal(Object.hasOwn(settings.studentIdMap, spec.oldName || 'Alice'), false);
     assert.equal(settings.studentRecords.find(r => r.studentId === 'id-alice').displayName, newName);
-    assert.equal(observed.after.selected, newName); assert.equal(observed.after.uiSelected, newName); assert.ok(observed.alerts.some(text => text === 'Student renamed to ' + newName + '.'));
+    assert.equal(observed.after.selected, newName); assert.equal(observed.after.uiSelected, newName); assert.equal(observed.status, 'Student renamed to ' + newName + '.');
     const markers = JSON.parse(observed.after.bytes.wft_deletions);
     assert.equal(!!markers.deletedStudents['student:' + (spec.oldName || 'Alice').toLowerCase()], newName !== 'ALICE');
 }

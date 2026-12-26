@@ -13,7 +13,7 @@ function wftDialogFocusTargets(dialog) {
     });
 }
 
-function wftOpenDialog(dialog, initialFocus, onDismiss) {
+function wftOpenDialog(dialog, initialFocus, onDismiss, backdrop) {
     if (!dialog || wftDialogStack.some(function(entry) { return entry.dialog === dialog; })) return;
     var entry = { dialog: dialog, opener: document.activeElement, blocked: [], inert: dialog.inert, overflow: document.body.style.overflow, onDismiss: onDismiss };
     dialog.inert = false;
@@ -27,6 +27,7 @@ function wftOpenDialog(dialog, initialFocus, onDismiss) {
             sibling.inert = true;
         });
     }
+    entry.backdrop = backdrop || dialog.parentElement;
     wftDialogStack.push(entry);
     document.body.style.overflow = 'hidden';
     var target = initialFocus || wftDialogFocusTargets(dialog)[0] || dialog;
@@ -54,9 +55,52 @@ function wftCloseDialog(dialog) {
     return true;
 }
 
+// A drag from a field or crop handle to the shaded area is not a dismissal.
+document.addEventListener('pointerdown', function(event) {
+    var top = wftDialogStack.at(-1);
+    if (top) top.startedOutside = event.target === top.backdrop;
+}, true);
+
+function closeDisclosure(details) {
+    details.open = false;
+    details.querySelector('summary').focus();
+}
+
+document.addEventListener('click', function(event) {
+    var top = wftDialogStack.at(-1);
+    if (top && event.target === top.backdrop) {
+        if (top.onDismiss && (top.startedOutside || !event.detail)) {
+            event.stopImmediatePropagation();
+            top.onDismiss();
+        }
+        return;
+    }
+    if (!top && document.getElementById('toggleRosterBtn')?.getAttribute('aria-expanded') === 'true' &&
+            !event.target.closest('#rosterSection, #toggleRosterBtn')) toggleRosterVisibility();
+    var scope = top ? top.dialog : document;
+    scope.querySelectorAll('details[data-dismiss][open]').forEach(function(details) {
+        if (!details.contains(event.target)) details.open = false;
+    });
+}, true);
+
 document.addEventListener('keydown', function(event) {
     var entry = wftDialogStack[wftDialogStack.length - 1];
-    if (!entry) return;
+    if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        var details = event.target.closest?.('details[data-dismiss][open]');
+        if (details && (!entry || entry.dialog.contains(details))) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            closeDisclosure(details);
+            return;
+        }
+    }
+    if (!entry) {
+        if (event.key === 'Escape' && !event.isComposing && event.target.closest?.('#rosterSection')) {
+            toggleRosterVisibility();
+            document.getElementById('toggleRosterBtn').focus();
+        }
+        return;
+    }
     if (event.isComposing || event.keyCode === 229) {
         if (event.key === 'Escape') event.stopImmediatePropagation();
         return;
@@ -89,8 +133,8 @@ function ensureWftConfirmStyles() {
         + '.wft-confirm-dialog{width:min(460px,100%);max-height:calc(100dvh - 36px);background:var(--panel,#fff);border-radius:16px;box-shadow:0 24px 70px rgba(15,23,42,.28);overflow:auto;font-family:inherit;}'
         + '.wft-confirm-header{padding:18px 20px 8px;font-weight:800;font-size:1.05rem;color:var(--text,#1e293b);}'
         + '.wft-confirm-body{padding:0 20px 18px;color:var(--text,#1e293b);font-size:.95rem;line-height:1.5;white-space:pre-wrap;}'
-        + '.wft-confirm-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;padding:14px 20px 18px;background:var(--card,#f8fafc);border-top:1px solid var(--line,#e2e8f0);}'
-        + '.wft-confirm-actions button{border:0;border-radius:999px;padding:10px 16px;font-weight:800;cursor:pointer;font-family:inherit;}'
+        + '.wft-confirm-actions{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;padding:14px 20px 18px;background:var(--card,#f8fafc);border-top:1px solid var(--line,#e2e8f0);}'
+        + '.wft-confirm-actions button{min-height:44px;border:0;border-radius:999px;padding:10px 16px;font-weight:800;cursor:pointer;font-family:inherit;}'
         + '.wft-confirm-cancel,.wft-confirm-alternative{background:#e2e8f0;color:#0f172a;}'
         + '.wft-confirm-ok{background:var(--primary-color,#2563eb);color:#fff;}'
         + '.wft-confirm-ok.danger{background:var(--error-color,#b91c1c);color:#fff;}'
@@ -187,13 +231,10 @@ function wftConfirm(message, options) {
 
         cancelBtn.addEventListener('click', function() { close(false); });
         okBtn.addEventListener('click', function() { close(true); });
-        backdrop.addEventListener('click', function(event) {
-            if (event.target === backdrop) close(false);
-        });
         document.addEventListener('keydown', onKeyDown);
 
         // Keep the warning in view when the action row is below the fold.
-        var longMessage = cancelBtn.getBoundingClientRect().bottom > dialog.getBoundingClientRect().bottom;
+        var longMessage = dialog.scrollHeight > dialog.clientHeight;
         if (longMessage) title.tabIndex = -1;
         wftOpenDialog(dialog, longMessage ? title : cancelBtn, function() { close(false); });
     });
@@ -309,9 +350,6 @@ function wftTextInput(message, options) {
 
         cancelBtn.addEventListener('click', function() { close(null); });
         okBtn.addEventListener('click', submit);
-        backdrop.addEventListener('click', function(event) {
-            if (event.target === backdrop) close(null);
-        });
         document.addEventListener('keydown', onKeyDown);
 
         wftOpenDialog(dialog, input, function() { close(null); });

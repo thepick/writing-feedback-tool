@@ -115,7 +115,8 @@ async function sequence(browser, {open,reload,sharedDrive,synced}, seed, operati
                 const removedId=op==='remove' ? getDeletionsData().deletedStudents[getDeletedStudentKey(name)]?.studentId : null;
                 return {alerts:window.alerts.splice(0),removedId};
             },[op,name,arg]);
-            assert.deepEqual(alerts,op==='rename'?['Student renamed to '+arg+'.']:[]);
+            assert.deepEqual(alerts,[]);
+            if (op==='rename') assert.equal(await page.locator('#rosterStatus').textContent(),'Student renamed to '+arg+'.');
             const state=await read(page);
             if (op==='add') {
                 const id=state.settings.studentIdMap[name];

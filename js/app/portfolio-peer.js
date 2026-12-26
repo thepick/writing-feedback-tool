@@ -92,7 +92,7 @@ async function syncVerifiedPortfolio(workspace,peer) {
     if (conflicts.length) {
         await workspace.commit({extras:{...local.extras,conflicts}},local.revision);
         document.getElementById('portfolioConflictReview').hidden=false;
-        portfolioNotice('Conflicting revisions saved for review. No report was published.');
+        portfolioNotice('Conflicting revisions saved for review. No report was published.', 'conflict');
         return false;
     }
     const deletions=mergeWftDeletions(history,remote.deletions);
@@ -193,11 +193,10 @@ async function syncDriveReports(workspace) {
         renderStudentList();
         refreshPortfolioDropdown();
         updateSyncPortfolioButtonState();
-        portfolioNotice('Portfolio confirmed by Google Drive.', 'routine');
+        clearPortfolioSyncWarning();
         return true;
     } catch (e) {
         wftSyncState.pendingPortfolioPush=true;
-        portfolioNotice('Drive sync incomplete. '+e.message, 'sync');
         throw portfolioSyncProblem(e.message);
     }
 }
@@ -217,7 +216,8 @@ async function reviewDriveConflicts() {
         }
         await workspace.commit({extras:{...extras,conflicts:[],reviewedConflicts:decisions}},revision);
         document.getElementById('portfolioConflictReview').hidden=true;
-        portfolioNotice('Copies approved on this device. Waiting for Drive confirmation.', 'sync');
+        document.getElementById('portfolioStorageStatus').hidden=true;
+        setDriveSyncStatus('pending','Copies approved on this device. Waiting for Drive confirmation.');
         if (!await syncWftNow('manual',{immediate:true})) updateSyncPortfolioButtonState();
-    } catch (error) {portfolioNotice('Review paused. '+error.message);}
+    } catch (error) {portfolioNotice('Review paused. '+error.message, 'recovery');}
 }
