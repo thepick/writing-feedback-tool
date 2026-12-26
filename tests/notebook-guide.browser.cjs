@@ -207,6 +207,8 @@ async function checkSavedNotebookPrint(page, result) {
     const data={detailed,categoryScores:scores,writingGenre:detailed.writingGenre};
     const pick=()=>chooseWritingStrength(detailed,scores);
     const positive=detailed.strength;
+    const timeline='Your minute-by-minute timeline shows how little time is left.';
+    if (chooseWritingStrength({...detailed,strength:timeline},scores)!==timeline) throw Error('Reinterpreted a hyphenated word as a category');
     const invented={categories:structuredClone(categories),strength:'Ideas & Details (8/10) — Your vivid “dolphins” detail helps the reader.'};
     polishFeedback({},invented,draft,draft,null);
     if (invented.strength.includes('dolphins')) throw Error('Invented strength');

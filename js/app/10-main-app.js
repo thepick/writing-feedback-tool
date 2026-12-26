@@ -4269,7 +4269,7 @@ function chooseWritingStrength(detailed, scores) {
     const eligible = Object.keys(scores).filter(key => key !== priority && getNumericAssessmentScore(scores[key]) >= 7 &&
         !detailed.categories[key]?.review).sort((a,b) => scores[b]-scores[a]);
     const original = cleanFeedbackDisplay(detailed.strength || '');
-    const label = original.match(/^(?:Clear )?([A-Za-z &]+?)\s*(?:\([^)]*\))?\s*[-–—:]\s*/i);
+    const label = original.match(/^(?:Clear )?([A-Za-z &]+?)\s*(?:\([^)]*\))?\s*(?:–|—|:|-\s)\s*/i);
     const named = label && eligible.find(key => textMentionsCategory(label[1], key));
     if (named || (!label && eligible.length)) {
         const praise = positiveObservation(label ? original.slice(label[0].length) : original);
@@ -5692,14 +5692,19 @@ function fillNotebookSummary() {
     if (isPracticeNotebook(latestAnalysisData)) return true;
     var goalPlan = getGoalPlan(latestAnalysisData);
     var notebookGrowGoal = goalPlan.growGoal;
-    const notebookStrength = chooseWritingStrength(latestAnalysisData.detailed, latestAnalysisData.categoryScores);
+    // The assessment already selected the strength. Do not reinterpret hyphenated words as category labels.
+    const notebookStrength = positiveObservation(latestAnalysisData.detailed.strength);
 
-    document.getElementById("notebookStrength").textContent = cleanFeedbackDisplay(notebookStrength);
+    const strengthField = document.getElementById("notebookStrength");
+    strengthField.textContent = notebookStrength;
     document.getElementById("notebookGrowGoal").textContent = cleanFeedbackDisplay(notebookGrowGoal);
 
     var nbDetailed = document.getElementById("notebookDetailedAssessment");
     if (nbDetailed) {
         setWftSanitizedInnerHtml(nbDetailed, renderNotebookDetailedAssessment(latestAnalysisData.detailed));
+        if (notebookStrength && [...nbDetailed.querySelectorAll('.evidence-block')].some(block =>
+            feedbackSentences(block.textContent.replace(/^Teacher Comment:\s*/, '')).includes(notebookStrength)))
+            strengthField.textContent = '';
     }
     document.getElementById("notebookTeacherComment").textContent = pickTeacherComment(latestAnalysisData, nbDetailed);
     setWftSanitizedInnerHtml("notebookPage2Content", renderNotebookGuideHtml(ensureNotebookGuide(latestAnalysisData, text), getNotebookPrintGuideRenderOptions()));
