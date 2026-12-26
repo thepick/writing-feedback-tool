@@ -988,7 +988,8 @@ async function confirmClassDraftRemoval(message, options, commit) {
 // Move a peer's draft only once both rosters and the accepted history agree
 // on the immutable ID. Stage all spelling changes in the settings rollback.
 function prepareRemoteDraftRenames(existing, merged, previous) {
-    var changes = [], portfolio, originalPortfolio, movedPortfolio = false;
+    var changes = [], portfolio, originalPortfolio;
+    var destinations = new Set(), moved = new Map();
     if (!wftWritingDraft || !existing.studentIdMap || !merged.studentIdMap) return changes;
     var history = getDeletionsData();
     var names = new Map(merged.students.map(function(name) { return [name.toLowerCase(), name]; }));
@@ -1000,6 +1001,8 @@ function prepareRemoteDraftRenames(existing, merged, previous) {
         var marker = history.restoredStudents[getDeletedStudentKey(newName)];
         if (!id || id !== wftStudentId(newName, merged) || !marker ||
             marker.studentName !== newName || marker.studentId !== id) continue;
+        if (destinations.has(newName)) throw studentIdentityConflict(newName);
+        destinations.add(newName);
         // Settings may arrive without the next Drive download. Keep the raw
         // local portfolio consistent even if the browser closes in between.
         if (!portfolio) {
@@ -1008,8 +1011,7 @@ function prepareRemoteDraftRenames(existing, merged, previous) {
             validateWftPortfolioShape(portfolio);
         }
         if (Object.hasOwn(portfolio, oldName)) {
-            if (!isWftPortfolioStudentKey(oldName) || !isWftPortfolioStudentKey(newName) ||
-                Object.hasOwn(portfolio, newName)) throw studentIdentityConflict(newName);
+            if (!isWftPortfolioStudentKey(oldName) || !isWftPortfolioStudentKey(newName)) throw studentIdentityConflict(newName);
             var record = portfolio[oldName];
             checkedStudentId(oldName, [id, portfolioStudentId(oldName, record)]);
             // Legacy session IDs are derived from the original spelling.
@@ -1020,9 +1022,10 @@ function prepareRemoteDraftRenames(existing, merged, previous) {
                 piece.studentId = id;
                 if (!piece.id) piece.id = pieces[i].id;
             });
-            Object.defineProperty(portfolio, newName, { value: record, enumerable: true, configurable: true });
+            // Stage every source before filling any destination. A peer may
+            // still have both original portfolios when two names trade places.
+            moved.set(newName, record);
             delete portfolio[oldName];
-            movedPortfolio = true;
         }
         var change = {
             students: students.map(function(name) { return name === oldName ? newName : name; }),
@@ -1044,7 +1047,17 @@ function prepareRemoteDraftRenames(existing, merged, previous) {
         for (var key of Object.keys(writes)) previous[key] = wftLocal.getItem(key);
         changes.push({ change: change, writes: writes });
     }
-    if (movedPortfolio) {
+    for (var row of changes) {
+        var source = row.change.draftRename[0];
+        // A different move writes this slot. Its new draft generation must
+        // survive regardless of the order in which the roster was rendered.
+        if (destinations.has(source)) delete row.writes[wftWritingDraftKey(source)];
+    }
+    if (moved.size) {
+        moved.forEach(function(record, name) {
+            if (Object.hasOwn(portfolio, name)) throw studentIdentityConflict(name);
+            Object.defineProperty(portfolio, name, {value: record, enumerable: true, configurable: true});
+        });
         if (wftLocal.getItem('wft_portfolio') !== originalPortfolio) throw studentIdentityConflict();
         previous.wft_portfolio = originalPortfolio;
         changes[0].writes.wft_portfolio = JSON.stringify(portfolio);

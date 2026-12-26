@@ -66,6 +66,10 @@ If a backup disappears, open Recovered work on the device that kept the verified
 
 ## Release evidence
 
+The release suite runs two fixed 160-step sequences from `tests/support/record-sequences.cjs`. The nightly production replay adds a sequence seeded by the GitHub run number. Each step compares the roster, student IDs and essays against a separate model. The test syncs every 13 actions, reloads every 37 and checks a fresh browser at the end. Short cases also check swaps and deletion after name reuse on a device that still holds the earlier class.
+
+To reproduce a failure, use the seed and step number from the log with the same revision. For example, in PowerShell run `$env:WFT_SEEDS='302009859'`, then `$env:WFT_STEPS='156'`, then `node tests/student-upgrade.browser.cjs`. Use a comma-separated seed list for longer runs. Remove both environment variables afterward to restore the default cases. The seeds reproduce the action order. Browser timing and generated student IDs can vary.
+
 The upgrade suite includes `tests/support/sync-stress.cjs`. Two isolated browser contexts share simulated, versioned Drive files. A separate tab in the same context exercises shared browser storage. Tests pause reads and writes, disconnect a browser, interrupt transfers and reopen the workspace. They check student IDs, individual essays, preference values and pending changes. These checks exercise the app with a simulated Drive service. They cannot establish which conditional headers a live Drive account exposes.
 
 Start with `npm run test:sync` for the generated ownership checks. Use `npm run test:upgrade` for browser scenarios with historical apps, two writers, a blank reader, recovery downloads and ZIP contents. Keep the pinned history available as in the release workflow. Both checks run before publication. The workflow replays the browser upgrade cases against the verified production files.

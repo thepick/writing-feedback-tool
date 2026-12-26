@@ -66,5 +66,10 @@
   "unchangedDrawer",
   "gradeOwnerTab",
   "gradeOwnerDevice",
-  "sameGradeReload"
+  "sameGradeReload",
+  "rejectAmbiguousRename",
+  "deleteNamesakeAfterRename",
+  "slowRosterClock",
+  "swapRosterNames",
+  "recordSequences"
 ]

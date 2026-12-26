@@ -347,6 +347,7 @@ module.exports = function stressCases({open, snapshot, reload, saveEssay}) {
         unchangedDrawer: b=>staleForm(b,'close'),
         gradeOwnerTab: b=>gradeOwner(b,true),
         gradeOwnerDevice: b=>gradeOwner(b,false),
-        sameGradeReload: b=>gradeOwner(b,true,8)
+        sameGradeReload: b=>gradeOwner(b,true,8),
+        ...require('./record-sequences.cjs')({open,reload,sharedDrive,synced})
     };
 };
