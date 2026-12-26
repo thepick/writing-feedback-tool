@@ -55,6 +55,40 @@ const cases = [];
             assert(await dismiss.isHidden());
             assert(await panel.getByText('Download recovery copy').isVisible());
         },
+        'analysis-stalled-transport': async page => {
+            const writing = 'Yesterday we walked around the park and enjoyed the sunshine. '.repeat(15).trim();
+            await page.locator('#studentWriting').fill(writing);
+            await page.evaluate(() => {
+                document.getElementById('apiKeyInput').value = 'synthetic-key';
+                const schedule = window.setTimeout;
+                window.setTimeout = (fn, ms, ...args) => {
+                    if (ms !== 90000) return schedule(fn, ms, ...args);
+                    window.expire = fn;
+                    return 0;
+                };
+                window.requests = 0;
+                window.fetch = () => {
+                    window.requests++;
+                    return new Promise(resolve => { window.reply = resolve; });
+                };
+            });
+            await page.locator('#analyzeBtn').click();
+            const progress = page.locator('#analysisProgress');
+            await progress.waitFor();
+            assert.match(await progress.innerText(), /Checking the writing/);
+            await page.locator('#stopAnalysisBtn').click();
+            await progress.waitFor({state:'hidden',timeout:3000});
+            assert(await page.locator('#analyzeBtn').isEnabled());
+            await page.evaluate(() => reply(new Response('late')));
+            await page.locator('#analyzeBtn').click();
+            await progress.waitFor();
+            await page.evaluate(() => expire());
+            await progress.waitFor({state:'hidden',timeout:3000});
+            assert.match(await page.locator('#analysisError').innerText(), /timed out during correction/);
+            assert(await page.locator('#analysisRetry').isVisible());
+            assert.equal(await page.evaluate(() => requests),2);
+            assert.equal(await page.locator('#studentWriting').inputValue(),writing);
+        },
         'report-heading-pointer-and-keyboard': async page => {
             await page.locator('#studentWriting').fill('A red kite landed beside the blue boat.');
             await page.locator('#analyzeBtn').click();

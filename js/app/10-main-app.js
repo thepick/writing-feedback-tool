@@ -4244,17 +4244,31 @@ function getGoalPlan(data) {
 }
 
 
-function getNotebookCategoryPrintData(key, item, saved) {
-    item = item || {};
-    var feedback = saved ? item : buildStudentFeedbackForCategory(key, item);
-    var rows = feedback.noticeRows || [];
-    var noticed = "No assessment note available yet.";
-    if (rows && rows.length) {
-        noticed = (rows[0].area ? rows[0].area + ": " : "") + (rows[0].comment || "No assessment note available yet.");
+// Keep the full evidence in the report. The notebook has room for one supporting detail.
+function combineNotebookComment(comment, rows) {
+    var summary = cleanNotebookSentence(comment);
+    var stem = summary.toLowerCase().replace(/[.!?]+$/, '');
+    var known = new Set(getNotebookGuideContentWords(summary));
+    for (var row of Array.isArray(rows) ? rows : []) {
+        var note = cleanNotebookSentence(row?.comment);
+        if (!note || /^No (?:detailed|assessment) note available/i.test(note)) continue;
+        if (commentHasRawScoringData(note.replace(/\bno (?:grammar )?score was assigned\b/i, ''))) continue;
+        if (!summary) return note;
+        // The observation may be the same sentence with a concrete example added.
+        var detail = note.toLowerCase().replace(/[.!?]+$/, '');
+        if (!detail || stem.includes(detail)) continue;
+        if (detail.startsWith(stem) && /^[ .,!?]/.test(detail.slice(stem.length))) return note;
+        var words = getNotebookGuideContentWords(note);
+        if (!words.length || words.filter(word => known.has(word)).length >= words.length * 0.7) continue;
+        return makeSentence(summary) + ' ' + capitalizeFirstLetter(note);
     }
+    return summary || 'No assessment note available yet.';
+}
+
+function getNotebookCategoryPrintData(key, item, saved) {
+    var feedback = saved ? item : buildStudentFeedbackForCategory(key, item);
     return {
-        teacherComment: feedback.teacherComment,
-        noticed: noticed,
+        teacherComment: combineNotebookComment(feedback.teacherComment, feedback.noticeRows),
         tip: feedback.growthTip || "Choose one part to revise carefully in your next piece of writing."
     };
 }
@@ -4291,7 +4305,6 @@ function renderNotebookDetailedAssessment(detailed, saved) {
         html += '<div class="category-header"><span class="category-name">' + escapeHtml(label) + '</span><span class="score-badge">' + scoreLabel + '</span></div>';
         html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + width + '%"></div></div>';
         html += '<div class="evidence-block"><strong>Teacher Comment:</strong> ' + escapeHtml(printData.teacherComment) + '</div>';
-        html += '<div class="evidence-block"><strong>What I noticed:</strong> ' + escapeHtml(printData.noticed) + '</div>';
         html += '<div class="tip-block"><strong>Tip:</strong> ' + escapeHtml(printData.tip) + '</div>';
         html += '</div>';
         renderedCount += 1;
@@ -6205,6 +6218,17 @@ function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
     // Older saved snapshots keep the original name inside the print-only page.
     var nameField = pages[0] && pages[0].querySelector('.meta-row > span:first-child > span');
     if (nameField) nameField.textContent = studentName || 'No student selected';
+    // Reprint older snapshots without rewriting the saved report or losing the original observations.
+    pages[0]?.querySelectorAll('.assessment-grid .category').forEach(function(category) {
+        var [comment, observation] = category.querySelectorAll('.evidence-block');
+        if (!observation || !/^What I noticed:/i.test(observation.textContent.trim())) return;
+        var summary = comment.textContent.replace(/^\s*Teacher Comment:\s*/i, '');
+        var note = observation.textContent.replace(/^\s*What I noticed:\s*(?:[^:]+:\s*)?/i, '');
+        var label = document.createElement('strong');
+        label.textContent = 'Teacher Comment:';
+        comment.replaceChildren(label, ' ' + combineNotebookComment(summary, [{comment:note}]));
+        observation.remove();
+    });
     var page2 = pages[1];
     var content = page2 && page2.querySelector(".next-time-guide, .corrected-writing");
     if (!content) return buildNotebookPrintHtmlFromPortfolioSession(studentName, session);
@@ -6686,6 +6710,30 @@ function renderScoredAnalysisDebug(data, parsed1, step1, step2, step3) {
         "Word count adjustment:\n" + JSON.stringify(adjustment, null, 2);
 }
 
+function trackAnalysisRequest(phase, retry, limitMs) {
+    var panel = document.getElementById('analysisProgress');
+    var labels = {
+        'text extraction': 'Reading the photo',
+        'correction': 'Checking the writing',
+        'quick rubric': 'Scoring the rubric',
+        'neatness assessment': 'Checking handwriting',
+        'detailed feedback': 'Writing feedback'
+    };
+    var start = Date.now();
+    panel.hidden = false;
+    panel.firstElementChild.textContent = (labels[phase] || 'Analyzing writing') + (retry ? ' (retry)' : '');
+    function tick() {
+        panel.lastElementChild.textContent = '· ' + Math.floor((Date.now() - start) / 1000) + 's elapsed · ' + limitMs / 1000 + 's limit per request';
+    }
+    tick();
+    var timer = setInterval(tick, 1000);
+    return function() {
+        clearInterval(timer);
+        panel.hidden = true;
+        panel.firstElementChild.textContent = panel.lastElementChild.textContent = '';
+    };
+}
+
 function beginWritingAnalysis(btn, stopBtn, policy) {
     clearAnalysisDiagnostics();
     isAnalyzing = true;
@@ -6748,6 +6796,7 @@ function showWritingAnalysisFailure(context, e) {
             : "The AI service rejected your key. Check it in Settings.";
     } else if (e.status === 402 || /OpenRouter error 402|enough credits/.test(message)) message = "Check your OpenRouter credit balance before analyzing again.";
     else if (e.status === 429 || /429|rate.limit/i.test(message)) message = "The AI service is busy.";
+    else if (e.kind === 'timeout') message = 'The AI service timed out during ' + context.phase + '. Your writing is still here.';
     else if (e.kind === "network" || e.status === 408 || e.status >= 500 || /timed out|network|Failed to fetch|OpenRouter error 5/i.test(message)) message = "The AI service did not respond. Check your connection.";
     else message = "Analysis could not finish. Your writing is still here. Check Settings and try again.";
     var canRetry = context.phase && !context.cancelled && !cancelAnalysis && currentAttempt(context) &&
@@ -6895,6 +6944,7 @@ async function analyzeWriting(guard, retry) {
 
     var btn = document.getElementById("analyzeBtn"), stopBtn = document.getElementById("stopAnalysisBtn");
     var context = beginWritingAnalysis(btn, stopBtn, policy);
+    context.trackRequest = trackAnalysisRequest;
     context.pendingGuard = guard;
     context.workspace = wftStoragePrefix;
     context.account = googleUser?.id;

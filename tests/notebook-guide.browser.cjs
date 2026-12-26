@@ -140,7 +140,42 @@ async function checkSavedNotebookPrint(page, result) {
  const page = await browser.newPage({viewport:{width:1000,height:1100}});
  const errors=[];
  await openNotebookGuideTestPage(page, errors);
+ const examples = await page.evaluate(() => {
+    const summary = 'You put the events in a clear order.';
+    const detail = 'You describe the bus ride before the picnic.';
+    const tip = 'Add a transition.';
+    const feedback = {score:8, teacherComment:summary, growthTip:tip,
+        noticeRows:[{area:'Order',comment:'The events are in a clear order.'},{area:'Sequence',comment:detail}]};
+    const fresh = renderNotebookDetailedAssessment({categories:{Organization:feedback}},true);
+    const snapshot = '<div class="page"><div class="assessment-grid"><div class="category">' +
+        '<div class="evidence-block"><strong>Teacher Comment:</strong> ' + summary + '</div>' +
+        '<div class="evidence-block"><strong>What I noticed:</strong> Sequence: ' + detail + '</div>' +
+        '<div class="tip-block"><strong>Tip:</strong> ' + tip + '</div></div></div></div>' +
+        '<div class="page"><div class="next-time-guide">Keep page two</div></div>';
+    return {fresh, reprint:refreshNotebookPage2Guide(snapshot,'Test Student',{}), summary, detail,
+        extended:combineNotebookComment(summary,[{comment:summary+' '+detail}]),
+        richer:combineNotebookComment('You used clear details in your story.',[{comment:'You used clear details in your story about camping.'}]),
+        review:getNotebookCategoryPrintData('Grammar',{review:true}).teacherComment,
+        repeated:combineNotebookComment(summary,[{comment:summary}]),
+        missing:combineNotebookComment('',[{comment:detail}]),
+        score:combineNotebookComment(summary,[{comment:'You made 3 errors.'}])};
+ });
+ for (const html of [examples.fresh,examples.reprint]) {
+    assert.equal((html.match(/Teacher Comment:/g)||[]).length,1);
+    assert(!/What I noticed/i.test(html));
+    assert(html.includes(examples.summary+' '+examples.detail),html);
+    assert(html.includes('Add a transition.'));
+ }
+ assert(examples.reprint.includes('Keep page two'));
+ assert.equal(examples.extended,examples.summary+' '+examples.detail);
+ assert.equal(examples.richer,'You used clear details in your story about camping.');
+ assert.match(examples.review,/No grammar score was assigned/);
+ assert.equal(examples.repeated,examples.summary);
+ assert.equal(examples.missing,examples.detail);
+ assert.equal(examples.score,examples.summary);
  const result = await createNotebookGuideAssessment(page);
+ assert.doesNotMatch(result.savedSnapshot,/What I noticed:/i);
+ assert.match(result.savedSnapshot,/Teacher Comment:/);
  assertNotebookGuideAssessment(result);
  assertNotebookGuideFallbacks(result);
  assertNotebookGuideSavedSnapshots(result);

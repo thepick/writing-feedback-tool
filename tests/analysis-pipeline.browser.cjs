@@ -317,7 +317,8 @@ async function runSide(browser, scenario, side) {
                     const grid = /<div class="assessment-grid">[\s\S]*?(?=<\/div><div class="page auto-fit-page">)/;
                     const section=current.reconstructedNotebook.match(grid)?.[0];
                     assert(section && !section.includes('before printable notebook snapshots'));
-                    assert(section.includes('What I noticed:'));
+                    assert(section.includes('Teacher Comment:'));
+                    assert(!section.includes('What I noticed:'));
                     assert(old.reconstructedNotebook.includes('before printable notebook snapshots'));
                     current.reconstructedNotebook=current.reconstructedNotebook.replace(grid,'');
                     old.reconstructedNotebook=old.reconstructedNotebook.replace(grid,'');

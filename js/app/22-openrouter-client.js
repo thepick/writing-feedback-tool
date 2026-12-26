@@ -83,6 +83,33 @@ function parseOpenRouterResponse(res, rawText) {
     return data.choices[0].message.content;
 }
 
+// Stop waiting even when a browser or network wrapper ignores the abort signal.
+async function readOpenRouterReply(payload, signal) {
+    var abort;
+    var stopped = new Promise(function(resolve, reject) {
+        abort = function() { reject(Object.assign(new Error('Request stopped'), {name:'AbortError'})); };
+        signal.addEventListener('abort', abort, {once:true});
+    });
+    try {
+        var request = fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: {
+                "Authorization": "Bearer " + API_KEY,
+                "Content-Type": "application/json",
+                "HTTP-Referer": window.location.href,
+                "X-OpenRouter-Title": "Writing Feedback Tool"
+            },
+            body: JSON.stringify(payload),
+            signal: signal
+        });
+        var response = await Promise.race([request, stopped]);
+        var text = await Promise.race([response.text(), stopped]);
+        return {response, text};
+    } finally {
+        signal.removeEventListener('abort', abort);
+    }
+}
+
 async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, options) {
     var requestContext = typeof activeAnalysisContext !== "undefined" ? activeAnalysisContext : null;
     if (cancelAnalysis) throw new Error("Analysis cancelled by user.");
@@ -99,8 +126,7 @@ async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, optio
         return parseOpenRouterResponse(res, rawText);
     }
 
-    function prepareOpenRouterRetry(e, timeoutId) {
-        clearTimeout(timeoutId);
+    function prepareOpenRouterRetry(e) {
         if (requestContext) assertCurrentAnalysisContext(requestContext);
         if (e && e.name === "AbortError") {
             if (cancelAnalysis) {
@@ -145,31 +171,20 @@ async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, optio
         if (!API_KEY) {
             throw new Error('No API key found. Open Settings and paste your OpenRouter API key.');
         }
-        var requestController = analysisAbortController;
-        var timeoutId = setTimeout(function() {
-            requestController.abort();
-        }, 90000);
+        const requestController = analysisAbortController;
+        const timeoutMs = 90000;
+        const stopProgress = requestContext?.trackRequest?.(requestContext.phase, attempt > 0, timeoutMs);
+        const timeoutId = setTimeout(() => requestController.abort(), timeoutMs);
         try {
-            var payload = payloadBuilder(model);
-            var res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-                method: "POST",
-                headers: {
-                    "Authorization": "Bearer " + API_KEY,
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": window.location.href,
-                    "X-OpenRouter-Title": "Writing Feedback Tool"
-                },
-                body: JSON.stringify(payload),
-                signal: requestController.signal
-            });
-            // Headers can arrive while the body stalls; keep the timeout through the body read.
-            var rawText = await res.text();
-            clearTimeout(timeoutId);
-            return parseCurrentOpenRouterResponse(res, rawText);
+            const reply = await readOpenRouterReply(payloadBuilder(model), requestController.signal);
+            return parseCurrentOpenRouterResponse(reply.response, reply.text);
         } catch (e) {
-            prepareOpenRouterRetry(e, timeoutId);
-            await sleepMs(Math.min(1200 * (attempt + 1), 3000));
+            prepareOpenRouterRetry(e);
+        } finally {
+            clearTimeout(timeoutId);
+            if (stopProgress) stopProgress();
         }
+        await sleepMs(Math.min(1200 * (attempt + 1), 3000));
         attempt++;
     }
 
