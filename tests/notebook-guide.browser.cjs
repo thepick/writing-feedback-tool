@@ -193,6 +193,26 @@ async function checkSavedNotebookPrint(page, result) {
  assert.equal(checks.repetition,'You used clear verbs. Your verb “sprinted” shows speed.');
  assert.equal(checks.quote,'You used “perfect” to describe the sky.');
  assert.doesNotMatch(checks.spacing,/finger-width/);
+ const concise = await page.evaluate(() => {
+    const praise='You mix crisp, punchy sentences with longer thoughts.';
+    const flow={score:7,teacherComment:praise,patternNotes:[{area:'Sentence length',comment:'The writing uses a mix of sentence lengths. Keep varying the rhythm as you revise.'},{area:'Sentence starters',comment:'Many sentences begin with "i".'}]};
+    const sentence='You use “red” for the sky.';
+    const other='You use “red” for the sea.';
+    const neg='You use “red” for the sky, but not for the sea.';
+    const goal='Check your action words for past tense.';
+    const note='Your sister might disagree with the plan.';
+    const closing=pickTeacherComment({categoryScores:{Grammar:6,Flow:8},detailed:{categories:{Grammar:{score:6,growthTip:goal},Flow:{score:8,teacherComment:note,evidence:note}}}});
+    const original = 'Your story uses “the story” twice.';
+    if (sanitizeGenreReferenceInFeedback(original,getManualGenreInfo('opinion')) !== 'your opinion piece uses “the story” twice.') throw Error('Changed student quote');
+    const contrast=distinctTeacherSentences('You wrote "no!" You wrote "no?" You wrote "no more."');
+    return {contrast, praise,printed:getNotebookCategoryPrintData('Flow',flow).teacherComment,
+        quotes:combineNotebookComment(sentence,[{comment:other}]), neg:distinctTeacherSentences(sentence+' '+neg),closing};
+ });
+ assert.equal(concise.printed,concise.praise);
+ assert.match(concise.quotes,/sky.*sea/);
+ assert.equal(concise.neg.length,2);
+ assert.equal(concise.contrast.length,3);
+ assert.doesNotMatch(concise.closing,/sister|Check your action words/);
  const examples = await page.evaluate(() => {
     const summary = 'You put the events in a clear order.';
     const detail = 'You describe the bus ride before the picnic.';

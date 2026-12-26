@@ -37,7 +37,10 @@ const root = path.resolve(__dirname, '..');
             const labels = ['1. Clear Ideas & Details', '2. Grammar', '3. Word Choice', '4. Organization', '5. Flow', '6. Spelling & Punctuation'];
             const criteria = ['Letter Formation', 'Spacing', 'Staying on the Line', 'Size Consistency', 'Pen Control and Marks', 'Page Layout and Paragraphs'];
             const outcomes = [];
-            for (const [type, value, expected] of [['HANDWRITTEN', 'Missing', null], ['MIXED', 4, 8], ['NOT_SCORABLE', 5, null]]) {
+            for (const [type, value, expected] of [
+                ['HANDWRITTEN', 'Missing', null], ['HANDWRITTEN', 3, 6], ['MIXED', 4, 8],
+                ['NOT_SCORABLE', 5, null], ['TYPED_OR_PRINTED', 5, null]
+            ]) {
                 let calls = 0;
                 callOpenRouter = async () => {
                     calls++;
@@ -52,7 +55,8 @@ const root = path.resolve(__dirname, '..');
                 const pending = getPendingPortfolioSync();
                 const scores = { ...latestAnalysisData.categoryScores };
                 delete scores.Neatness;
-                const outcome = { type, calls, score: latestAnalysisData.categoryScores.Neatness,
+                const outcome = { type, expected, calls, score: latestAnalysisData.categoryScores.Neatness,
+                    weights: latestAnalysisData.assessment.weights,
                     source: latestAnalysisData.detailed.categories.Neatness.sourceType,
                     overall: latestAnalysisData.overall, withoutNeatness: computeOverallScore(scores, getGradeProfile()),
                     pendingScore: pending.sessionData.categoryScores.Neatness, pendingAssessed: pending.sessionData.neatnessAssessed,
@@ -66,7 +70,9 @@ const root = path.resolve(__dirname, '..');
             return { outcomes, alerts };
         });
         for (const outcome of result.outcomes) {
-            const expected = outcome.type === 'MIXED' ? 8 : null;
+            const expected = outcome.expected;
+            assert.equal(outcome.weights.Neatness, expected == null ? undefined : 7.5);
+            assert.equal(outcome.weights.Grammar, expected == null ? 15 : 13.875);
             assert.equal(outcome.calls, 3);
             assert.equal(outcome.score, expected, JSON.stringify(outcome));
             assert.equal(outcome.source, outcome.type);

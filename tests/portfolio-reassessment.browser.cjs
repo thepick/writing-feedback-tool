@@ -13,6 +13,13 @@ function seed({ late }) {
     localStorage.clear(); sessionStorage.clear();
     const saved = { id: 'saved-alice', title: 'Synthetic saved essay', createdAt: '2026-10-01T00:00:00.000Z', gradeLevel: 6,
         originalText: 'Alice saved an older story about a mountain.', sourceType: 'typed+photo', neatnessAssessed: true,
+        correctedMarkup: 'Alice **saved** an older story about a mountain.',
+        feedbackSummary: { growGoal: 'Describe the `mountain`.' },
+        detailedFeedback: { categories: { Grammar: {
+            score: null, teacherComment: 'Check the correction with your teacher before grading.',
+            noticeRows: [{ area: 'Review', comment: 'No grammar score was assigned.' }, { area: 'Verbs', comment: 'Check **past tense** in `saved`.' }],
+            growthTip: 'Read `Alice saved` aloud.'
+        } } },
         images: [{ name: 'saved-alice.png', dataUrl: png, imageId: 'saved-photo', imageRevision: 'saved-revision' }] };
     localStorage.setItem('wft_portfolio', JSON.stringify({ Alice: { sessions: [saved] }, Bob: { sessions: [] } }));
     localStorage.setItem('wft_students', JSON.stringify(['Alice', 'Bob']));
@@ -99,6 +106,36 @@ const cases = [];
                     await page.waitForFunction(() => fixtureRequestHeld);
                 }
                 await showAlicePortfolio(page);
+                if (name === 'ordinary-cancel') {
+                    const before = await page.evaluate(() => fixtureSnapshot());
+                    await page.locator('.portfolio-session-summary').click();
+                    const details = page.locator('.btn-view-detailed-feedback');
+                    await details.click();
+                    const modal = page.locator('.portfolio-feedback-modal');
+                    const text = await modal.innerText();
+                    check('Opening historical feedback keeps the warning, distinct observations and emphasis without Markdown wrappers', () => {
+                        assert.match(text, /Grammar - Not scored/);
+                        assert.match(text, /Check the correction with your teacher before grading/);
+                        assert.match(text, /No grammar score was assigned/);
+                        assert.match(text, /Check past tense in .*saved/);
+                        assert.match(text, /Read .*Alice saved.* aloud/);
+                        assert.doesNotMatch(text, /`/);
+                    });
+                    assert.equal(await modal.locator('.portfolio-feedback-table strong').innerText(), 'past tense');
+                    assert.equal(await modal.locator('.portfolio-feedback-close').evaluate(el => el === document.activeElement), true);
+                    await page.keyboard.press('Escape');
+                    assert.equal(await details.evaluate(el => el === document.activeElement), true);
+                    assert.equal(await page.locator('.corrected-highlight').innerText(), 'saved');
+                    const goal = await page.locator('.session-next-goal').innerText();
+                    const notes = await page.locator('.session-artifact-box').last().innerText();
+                    const after = await page.evaluate(() => fixtureSnapshot());
+                    check('Viewing saved notes preserves the original report, draft, pending work and export text', () => {
+                        assert.deepEqual(after, before);
+                        assert.doesNotMatch(goal + notes, /`/);
+                    });
+                    const exported = await page.evaluate(() => buildSessionExportFeedbackText(findPortfolioSession('Alice', 'saved-alice')));
+                    assert.match(exported, /Describe the `mountain`\./);
+                }
                 if (name === 'legacy-timestamp-confirm') await page.evaluate(() => { globalThis.legacyRun = reassessPortfolioSession('Alice', '2026-10-01T00:00:00.000Z'); });
                 else await page.locator('.btn-reassess[data-session="saved-alice"]').click();
                 await page.locator('#wftConfirmTitle').waitFor({ state: 'visible' });
@@ -264,6 +301,6 @@ const cases = [];
     if (process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT, JSON.stringify(report, null, 2));
     console.log('Portfolio reassessment: ' + report.passed + '/' + report.count + ' cases, ' + report.assertions + ' checks, ' + report.failedAssertions + ' failed checks.');
     assert.equal(report.count, 16, 'All reassessment cases ran');
-    assert.equal(report.assertions, 79, 'All preservation checks and premises ran');
+    assert.equal(report.assertions, 81, 'All preservation checks and premises ran');
     assert.equal(failed.length, 0, 'Portfolio reassessment: ' + failed.map(c => c.name).join(', '));
 })().catch(error => { console.error(error); process.exitCode = 1; });

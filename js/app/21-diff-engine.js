@@ -4,9 +4,13 @@
    names unchanged, loaded before 10-main-app.js.
    ============================================================================= */
 
+function cleanFeedbackDisplay(text) {
+    return String(text ?? '').replace(/\x60+([^\x60\n]+)\x60+/g, '$1');
+}
+
 function renderMarkdownBold(s) {
     // Convert **text** into <strong>text</strong> after escaping HTML
-    var escaped = escapeHtml(s);
+    var escaped = escapeHtml(cleanFeedbackDisplay(s));
     return escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
 

@@ -91,7 +91,13 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                 data.detailed.categories[key] = { score: 6, evidence: 'A synthetic observed example.', growthTip: 'Reread the observed example and revise it.' };
                 check('known category goal ' + key, getGoalPlan(data).growGoal !== 'Review my writing with my teacher before choosing a grow goal.');
                 check('known category closing ' + key, buildEncouragingClosing(data).length > 50);
-                check('known category teacher ' + key, pickTeacherComment(data).includes('synthetic observed example'));
+                const closing = pickTeacherComment(data);
+                check('known category teacher ' + key, !closing.includes('synthetic observed example') && closing.toLowerCase().includes(categoryDisplayLabel(key).toLowerCase()), closing);
+                for (const band of [null,4,7,10]) {
+                    const item = { score:band, evidence:'The order of your ideas is clear.' };
+                    const result = getNotebookCategoryPrintData(key,item);
+                    check('preserve '+key+' '+band, item.score===band && result.tip && result.teacherComment && !/\d+\/10/.test(result.teacherComment), result);
+                }
             }
             for (const genre of ['Narrative / Story', 'Opinion / Argument', 'Informational / Explanatory', 'Procedural / How-To', 'Letter / Email', 'Poem / Creative Writing', 'Literary Analysis / Text Response', 'Journal / Reflection', 'Speech / Presentation']) {
                 const data = makeData(null); data.writingGenre = makeWritingGenreInfo(genre, genre, 'piece of writing', 'manual', 'manual');

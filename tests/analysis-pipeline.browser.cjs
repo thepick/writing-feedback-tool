@@ -94,7 +94,7 @@ async function exercise(page, scenario) {
             let detail = labels.map(label => '**' + label + ':** ' + (scenario.mode === 'explicit-missing' ? 'Missing' : scenario.mode === 'malformed-detail' ? '7.5' : '8/10')
                 + '\n- Teacher Comment: ' + (scenario.mode === 'unsafe-detail' ? malicious : 'The events are clear.')
                 + '\n- What I Noticed:\n  - Area: Details\n    Comment: ' + (scenario.mode === 'unsafe-detail' ? malicious : 'The writing names a park.')
-                + '\n- Growth Tip: Add one clear detail.').join('\n')
+                + '\n- Growth Tip: ' + (scenario.mode === 'typed' && label === '5. Flow' ? 'Split after `park`.' : 'Add one clear detail.')).join('\n')
                 + '\n## Grow Goal Selection\n**Your Writing Strength:** Clear events.\n**Your Grow Goal:** Add details.\n**Try This Next Time:** Add an example.\n**Keep Writing!** Keep sharing your ideas.';
             if (scenario.mode === 'guide') detail += '\n## Notebook Guide Candidate JSON\n```json\n' + JSON.stringify({ candidates: [{ area: 'Organization', skill: 'Use paragraphs', page1Connection: 'Organization', originalQuote: text.slice(0, 120), nextTimeExample: text.slice(0, 60) + '\n\n' + text.slice(60, 120), whyThisWorks: 'The paragraph separates events.' }] }) + '\n```';
             return detail;
@@ -248,6 +248,30 @@ function assertScenarioResult(result, errors, scenario) {
     if (scenario.mode === 'reassessment') { assert.equal(result.pending.replaceSource.sourceSessionId, 'old'); assert.equal(result.data.inputContext.reassessmentSource, null); }
 }
 
+async function checkSavedFlow(page, result) {
+    assert.match(result.ui.step3Raw, /Split after `park`\./, 'Keep provider wording in diagnostics');
+    const tip = result.saved.detailedFeedback.categories.Flow.growthTip;
+    assert.match(tip, /^Split after .*park/i);
+    assert.doesNotMatch(tip, /`/);
+    assert.equal(result.saved.originalText, result.writing);
+    const resultFlow = page.locator('#detailedAssessment .assessment-item').filter({ hasText: '5. Flow' });
+    assert.equal(await resultFlow.locator('.assessment-sub').last().textContent(), 'Growth Tip: ' + tip);
+    for (const html of [result.saved.notebookPrintHtml, result.reconstructedNotebook]) {
+        const printed = await page.evaluate(html => {
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const flow = [...template.content.querySelectorAll('.category')].find(c => c.querySelector('.category-name').textContent === 'Flow');
+            return flow.querySelector('.tip-block').textContent;
+        }, html);
+        assert.equal(printed, 'Tip: ' + tip);
+    }
+    await page.reload({ waitUntil: 'load' });
+    await page.evaluate(id => openPortfolioDetailedFeedback('Synthetic', id), result.saved.id);
+    const flow = page.locator('.portfolio-feedback-category').filter({ has: page.locator('summary', { hasText: 'Flow' }) });
+    assert.equal(await flow.locator('.portfolio-feedback-text').last().textContent(), tip);
+    assert.deepEqual(await page.evaluate(id => findPortfolioSession('Synthetic', id).detailedFeedback, result.saved.id), result.saved.detailedFeedback);
+}
+
 async function runSide(browser, scenario, side) {
     const context = await browser.newContext(), page = await context.newPage(), errors = [], external = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -269,6 +293,7 @@ async function runSide(browser, scenario, side) {
             window.eval(source);
         }, reference);
         const result = await exercise(page, scenario);
+        if (side === 'refactored' && scenario.mode === 'typed') await checkSavedFlow(page, result);
         if (side === 'refactored' && failedReplies.includes(scenario.mode)) {
             assert.equal(result.data, null);
             assertScoringResult(result, scenario);

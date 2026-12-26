@@ -65,6 +65,21 @@ check('convention focused heuristics',()=>{assert.deepEqual(plain(window.detectC
 
             return { cases };
         });
+        const checks = await page.evaluate(() => {
+            const issues = [];
+            const check = (name, ok) => { if (!ok) issues.push(name); };
+            for (const tip of ['Remove the unrelated paragraph.', 'Move the first step before the results.', 'Cut the extra reason.', 'Reorder the steps.', 'Break up the long paragraph.', 'Split after “basket.”']) {
+                check(tip, buildGrowthTip('Organization', {score:7,growthTip:tip}, []) === tip);
+            }
+            for (const tip of ['Improve your writing.', 'Check your work.', 'Remove.', 'You use clear words.', 'Check spelling.', 'Add a score of 8/10.', 'Write your password here.']) {
+                check('reject '+tip, !isValidGrowthTip(tip,'Organization',{score:7},[]));
+            }
+            const sample = 'The reader might see '+String.fromCharCode(96)+'“perfect chronological order!”'+String.fromCharCode(96)+' in chronological order.';
+            const cleaned = teacherizeWording(sample, 'Organization', 7);
+            check('protect quotes and modals', cleaned === 'Your reader might see “perfect chronological order!” in chronological order.' && teacherizeWording(cleaned,'Organization',7) === cleaned);
+            return issues;
+        });
+        assert.deepEqual(checks, []);
         assert.deepEqual(errors, []);
         assert.equal(renderer.cases.length, 20);
         assert.equal(flow.cases.length, 10);

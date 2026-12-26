@@ -19,6 +19,9 @@ Use exactly one source type:
 - MIXED = both typed/printed text and student handwriting are visible, and there is enough student handwriting to judge fairly.
 - NOT_SCORABLE = too blurry, cropped, dark, blocked, or there is not enough student handwriting to judge fairly.
 
+Compare several instances of the same letter or word. Identical shapes, spacing and alignment can indicate a handwriting font. Ruled lines, slanted letters or a paper background alone do not prove handwriting.
+Classify simulated handwriting and handwriting fonts as TYPED_OR_PRINTED. If you cannot tell whether there is enough genuine handwriting, use NOT_SCORABLE. Give one visible reason for your choice.
+
 If the source type is TYPED_OR_PRINTED, do not score neatness. Handwriting neatness is not assessed for typed or printed work.
 If the source type is NOT_SCORABLE, do not score neatness. Use Missing rather than guessing.
 If the source type is MIXED, score only the student's handwriting. Ignore typed instructions, typed prompts, printed worksheets, and computer-generated text.
@@ -153,8 +156,12 @@ function parseNeatnessSubScore(label, responseText) {
 
 function parseNeatnessSourceType(responseText) {
     var text = String(responseText || '').replace(/\*\*/g, '');
-    var sourceMatch = text.match(/(?:\*\*)?Source\s*Type(?:\*\*)?\s*:\s*(HANDWRITTEN|TYPED_OR_PRINTED|MIXED|NOT_SCORABLE)/i);
-    if (sourceMatch) return sourceMatch[1].toUpperCase();
+    var sourceMatch = text.match(/Source\s*Type\s*:\s*(.*)/i);
+    if (sourceMatch) {
+        // An unknown label must not fall through to the legacy numeric-only handwriting format.
+        var type = sourceMatch[1].trim().replace(/\.$/, '').toUpperCase();
+        return ['HANDWRITTEN', 'TYPED_OR_PRINTED', 'MIXED', 'NOT_SCORABLE'].includes(type) ? type : 'NOT_SCORABLE';
+    }
     if (/\b(TYPED_OR_PRINTED|typed\s+or\s+printed|typed\s+work|printed\s+work|appears\s+to\s+be\s+typed|mostly\s+typed|computer\s+typed)\b/i.test(text)) return 'TYPED_OR_PRINTED';
     if (/\b(NOT_SCORABLE|not\s+scorable|cannot\s+score|not\s+enough\s+handwriting|does\s+not\s+show\s+enough\s+handwriting)\b/i.test(text)) return 'NOT_SCORABLE';
     return '';

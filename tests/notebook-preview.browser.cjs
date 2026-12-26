@@ -36,8 +36,29 @@ const artifactDir = path.resolve(process.env.WFT_PREVIEW_ARTIFACT_DIR || path.jo
                         actualWords: countWords(writing), targetWords: 100, sampleStatus: { status: 'scorable' }, writingGenre: { mainGenre: 'Narrative / Story' }, inputContext: captureCurrentWritingContext() };
                     const session = { id: 'saved-preview', date: '15/10/2026', createdAt: '2026-10-15T06:00:00Z', title: 'Saved park story', gradeLevel: 6,
                         originalText: 'Saved historical writing.', overall: 85, categoryScores: scores, detailedFeedback: { categories }, feedbackSummary: { strength: 'Historical strength.' }, images: [photo] };
-                    if (scenario === 'saved-legacy') { delete session.gradeLevel; delete session.date; delete session.createdAt; }
+                    if (scenario === 'saved-legacy') {
+                        delete session.gradeLevel; delete session.date; delete session.createdAt;
+                        session.originalText = 'We chose the steep trail through the park. Dark clouds covered the sky.';
+                        session.overall = null;
+                    }
                     session.notebookPrintHtml = buildNotebookPrintHtmlFromPortfolioSession('Saved Student', session);
+                    if (scenario === 'saved-legacy') {
+                        // A historical snapshot stored a second evidence block and Markdown examples.
+                        const snapshot = document.createElement('template');
+                        snapshot.innerHTML = session.notebookPrintHtml;
+                        const first = snapshot.content.querySelector('.category');
+                        first.querySelector('.evidence-block').textContent = 'Teacher Comment: You describe the park.';
+                        const tip = first.querySelector('.tip-block');
+                        tip.textContent = 'Tip: Explain why you chose `the steep trail`.';
+                        tip.insertAdjacentHTML('beforebegin', '<div class="evidence-block">What I noticed: Setting: The dark clouds suggest a storm.</div>');
+                        const grammar = [...snapshot.content.querySelectorAll('.category')].find(div => div.querySelector('.category-name').textContent === 'Grammar');
+                        session.categoryScores = { ...scores, Grammar: null };
+                        grammar.querySelector('.score-badge').textContent = 'Missing';
+                        grammar.querySelector('.score-bar-fill').style.width = '0%';
+                        grammar.querySelector('.evidence-block').textContent = 'Teacher Comment: Check the correction with your teacher before grading.';
+                        grammar.querySelector('.tip-block').insertAdjacentHTML('beforebegin', '<div class="evidence-block">What I noticed: Review: No grammar score was assigned.</div>');
+                        session.notebookPrintHtml = snapshot.innerHTML;
+                    }
                     localStorage.setItem('wft_portfolio', JSON.stringify({ 'Saved Student': { sessions: [session] } }));
                     pendingPortfolioSync = { studentName: 'Current Student', signature: 'protected-preview', sessionData: { id: 'pending-preview', originalText: writing, images: selectedImages.slice() } };
                     persistPendingPortfolioSync();
@@ -75,6 +96,16 @@ const artifactDir = path.resolve(process.env.WFT_PREVIEW_ARTIFACT_DIR || path.jo
                 for (let index = 0; index < 2; index++) await preview.locator('.page').nth(index).screenshot({ path: path.join(artifactDir, scenario + '-screen-page' + (index + 1) + '.png') });
                 await preview.emulateMedia({ media: 'print' });
                 assert.equal(await preview.locator('.screen-controls').isVisible(), false, 'Preview toolbar must not print');
+                if (scenario === 'saved-legacy') {
+                    const first = preview.locator('.assessment-grid .category').first();
+                    assert.equal(await first.locator('.evidence-block').innerText(), 'Teacher Comment: You describe the park. The dark clouds suggest a storm.');
+                    const review = preview.locator('.assessment-grid .category').filter({ hasText: 'Check the correction' });
+                    assert.match(await review.innerText(), /No grammar score was assigned\./);
+                    assert.equal(await review.locator('.score-badge').innerText(), 'Missing');
+                    const tip = await first.locator('.tip-block').innerText();
+                    assert.match(tip, /Explain why you chose .*the steep trail/);
+                    assert.doesNotMatch(tip, /`/);
+                }
                 const layout = await preview.locator('.page').evaluateAll(pages => pages.map(p => ({ width: p.getBoundingClientRect().width, height: p.clientHeight, scroll: p.scrollHeight, warning: p.classList.contains('fit-warning') })));
                 assert.ok(layout.every(p => Math.abs(p.width - 794) <= 1 && Math.abs(p.height - 1123) <= 1 && p.scroll <= p.height + 1 && !p.warning), JSON.stringify(layout));
                 const pdf = await preview.pdf({ path: path.join(artifactDir, scenario + '.pdf'), preferCSSPageSize: true, printBackground: true });

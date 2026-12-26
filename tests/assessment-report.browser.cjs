@@ -71,6 +71,8 @@ function check(name, fn) {
                 ['I dont like apples.',"I don't like apples."],
                 ['i can see jose.','I can see Jose.'],
                 ['I walked home. It was so cold. I wished I could stay.','I walked home. It rained. I wished I could stay.'],
+                ['We was surprise.','We were surprised.'],
+                ['The water was not blue.','The water was blue.'],
                 ['They go home.','They **go** home.']
             ];
             return pairs.map(([a,b])=>{
@@ -79,7 +81,8 @@ function check(name, fn) {
             });
         });
         check('conventions and ambiguous rewrites',()=>assert.deepEqual(extra,[
-            [0,['punctuation'],false],[0,['capitalization','capitalization'],false],[0,['review'],true],[0,[],false]
+            [0,['punctuation'],false],[0,['capitalization','capitalization'],false],[0,['review'],true],
+            [1,['grammar'],false],[0,['review'],true],[0,[],false]
         ]));
         const verb=paper.replace('was playing','were play');
         const specs=[

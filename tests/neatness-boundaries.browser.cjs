@@ -23,6 +23,21 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             inputs.push({ name: 'legacy-valid-' + score, text: 'Neatness result: ' + score + '/10.', score });
         }
         const labels = ['Letter Formation', 'Spacing', 'Staying on the Line', 'Size Consistency', 'Pen Control and Marks', 'Page Layout and Paragraphs'];
+        for (const [source, reason, expected] of [
+            ['TYPED_OR_PRINTED', 'Typed on a computer.', 'TYPED_OR_PRINTED'],
+            ['TYPED_OR_PRINTED', 'A printed worksheet.', 'TYPED_OR_PRINTED'],
+            ['TYPED_OR_PRINTED', 'A handwriting font repeats identical letters.', 'TYPED_OR_PRINTED'],
+            ['NOT_SCORABLE', 'The page is out of focus.', 'NOT_SCORABLE'],
+            ['ARTIFICIAL', 'Generated handwriting.', 'NOT_SCORABLE'],
+            ['HANDWRITTEN_STYLE_FONT', 'Computer-generated lettering.', 'NOT_SCORABLE'],
+            ['\nHandwritten.', 'The source label wraps to another line.', 'HANDWRITTEN'],
+            ['MIXED', 'The answers below the printed prompts are handwritten.', 'MIXED'],
+            ['HANDWRITTEN', 'The handwritten text is clear.', 'HANDWRITTEN']
+        ]) {
+            const text = '**Source Type:** ' + source + '\n**Source Type Reason:** ' + reason + '\n'
+                + labels.map(label => '- ' + label + ': 4/5').join('\n') + '\n- Neatness: 8/10 - Clear letters.';
+            inputs.push({ name: reason, text, source: expected, score: ['HANDWRITTEN', 'MIXED'].includes(expected) ? 8 : null });
+        }
         for (const denominator of ['50', '5.5', '5,5', '5oops']) inputs.push({ name: 'subscore-denominator-' + denominator, text: labels.map(label => '- ' + label + ': 4/' + denominator).join('\n') + '\n- Neatness: Missing/10 - No valid score.', score: null });
         inputs.push({ name: 'legacy-sentence-comma-space', text: 'Neatness result: 8/10, with clear spacing.', score: 8 });
         inputs.push({ name: 'legacy-sentence-comma-text', text: 'Neatness result: 8/10,with clear spacing.', score: 8 });
@@ -33,10 +48,13 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             stopWftSyncPolling(); stopDriveAutoSync();
             return inputs.map(input => {
                 const result = parseNeatnessAssessmentResponse(input.text);
-                return { name: input.name, score: result && result.quickRubric ? result.quickRubric.score : null };
+                return { name: input.name, score: result?.quickRubric?.score ?? null, source: result?.quickRubric?.sourceType };
             });
         }, inputs);
-        observed.forEach((row, index) => cases.push({ ...row, expected: inputs[index].score, passed: row.score === inputs[index].score }));
+        observed.forEach((row, index) => {
+            const { score, source } = inputs[index];
+            cases.push({ ...row, expected: score, expectedSource: source, passed: row.score === score && (!source || row.source === source) });
+        });
         assert.deepEqual(errors, []);
     } finally { await browser.close(); }
     const report = { root, cases, count: cases.length, failed: cases.filter(row => !row.passed).length };

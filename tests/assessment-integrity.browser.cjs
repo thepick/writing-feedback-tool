@@ -120,6 +120,24 @@ async function check(name, run) {
             await page.reload();
             assert.equal(await page.evaluate(()=>getPortfolioData().Pip.sessions[0].overall),null);
         });
+        await check('removing a negation withholds grades and saves the reason',async()=>{
+            await fresh();
+            const result=await page.evaluate(async()=>{
+                typePaper(paper+' The water was not blue.');
+                answers=[paper+' The water was blue.',quick,detail];
+                await requestWritingAnalysis();
+                fillNotebookSummary();
+                const report=latestAnalysisData.assessment;
+                return [report.basis.Grammar.source,report.categories.Grammar,report.overall,
+                    report.review,el('notebookDetailedAssessment').textContent,commitPendingPortfolioSync()];
+            });
+            assert.deepEqual(result.slice(0,3),['review',null,null]);
+            assert.match(result[3],/Removed “not”.*withheld/);
+            assert.match(result[4],/check the correction with your teacher/i);
+            assert.equal(result[5],true);
+            await page.reload();
+            assert.equal(await page.evaluate(()=>getPortfolioData().Pip.sessions[0].assessment.review),result[3]);
+        });
         await check('reserved names rejected, similar spelling allowed',async()=>{
             await fresh();
             assert.deepEqual(await page.evaluate(()=>{
