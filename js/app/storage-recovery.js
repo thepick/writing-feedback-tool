@@ -1,22 +1,24 @@
+// One release namespace for accounts, sessions, drafts, caches and portfolio generations.
+var WFT_STORAGE_ROOT = 'wft:v2:';
 // The first class keeps its existing keys. Each additional Google account gets
 // a separate namespace. Freeze the selection for this document so pending
 // callbacks and pagehide saves can never target a newly selected class.
-var WFT_WORKSPACE_KEY = 'wft:workspace';
-var WFT_PRIMARY_OWNER = 'wft:primary-owner';
+var WFT_WORKSPACE_KEY = WFT_STORAGE_ROOT + 'wft:workspace';
+var WFT_PRIMARY_OWNER = WFT_STORAGE_ROOT + 'wft:primary-owner';
 var wftWorkspace = (function() {
     try { return JSON.parse(sessionStorage.getItem(WFT_WORKSPACE_KEY)) || {}; }
     catch (e) { return {}; }
 })();
 var wftWorkspaceId = wftWorkspace.id || '';
 function wftWorkspacePrefix(id) {
-    return id ? 'wft:account:' + encodeURIComponent(id) + ':' : '';
+    return WFT_STORAGE_ROOT + (id ? 'wft:account:' + encodeURIComponent(id) + ':' : WFT_STORAGE_ROOT ? 'local:' : '');
 }
 var wftStoragePrefix = wftWorkspacePrefix(wftWorkspaceId);
 var DRIVE_TOKEN_SESSION_KEY = "wft_drive_token_session_gmail_v1";
 
 // A session belongs to the sign-out generation in which it was issued.
 // Keep this outside class data, including on a sign-in-only page.
-var WFT_SIGNOUT_PREFIX = 'wft:signout:';
+var WFT_SIGNOUT_PREFIX = WFT_STORAGE_ROOT + 'wft:signout:';
 function wftSignOutKey(id) { return WFT_SIGNOUT_PREFIX + encodeURIComponent(id); }
 function wftGeneration(id) { return localStorage.getItem(wftSignOutKey(id)) || ''; }
 var wftSessionGeneration = '';
@@ -42,6 +44,10 @@ function wftDamagedReceipt(prefix) {
 function wftRetainedOwner() {
     var owner = wftWorkspaceId || localStorage.getItem(WFT_PRIMARY_OWNER);
     if (owner) return owner;
+    if (WFT_STORAGE_ROOT) {
+        const mark=JSON.parse(localStorage.getItem(wftWorkspacePrefix('')+'wft:reports:receipt') || 'null');
+        return mark?.owner || '';
+    }
     if (wftDamagedReceipt('')) return WFT_UNKNOWN_OWNER;
     var receipt = JSON.parse(localStorage.getItem('wft_portfolio_upload') || 'null');
     return receipt && receipt.account || '';
@@ -57,7 +63,7 @@ var wftSignInOnly = (function() {
         return !(session && wftSessionGeneration && session.generation === wftSessionGeneration && (session.token || session.accessToken) && (session.expiresAt || session.tokenExpiresAt) > Date.now());
     } catch (e) { return true; }
 })();
-if (wftSignInOnly) wftStoragePrefix = 'wft:locked:';
+if (wftSignInOnly) wftStoragePrefix = WFT_STORAGE_ROOT + 'wft:locked:';
 
 function setWftWorkspaceLocked(locked) {
     var unlocking = wftWorkspaceLocked && !locked;

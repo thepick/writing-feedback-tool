@@ -1,4 +1,4 @@
-const {chromium}=require('playwright');
+const {chromium}=require('./support/previous-workspace');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),JSZip=require('jszip');
 const root=path.resolve(process.env.WFT_TEST_ROOT||path.join(__dirname,'..'));
 const scenarios=['views-export-print','read-success','read-missing','read-malformed','duplicate-cancel','duplicate-existing','duplicate-create','duplicate-move-error','duplicate-folder-error','media-discover','media-create','media-cache','drop-image','drop-invalid'];

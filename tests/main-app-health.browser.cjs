@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./support/previous-workspace');
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const localAppRoute = require('./support/local-app-route');
 const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');

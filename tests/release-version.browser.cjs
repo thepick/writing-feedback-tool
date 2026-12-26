@@ -50,14 +50,17 @@ const server=http.createServer((req,res)=>{
         }
         mode=scenario;
         await p.goto(origin);
+        await p.evaluate(()=>window.wftOpening);
         const state=await p.evaluate(async()=>({
             old:!!window.previousWriter,db:(await indexedDB.databases()).some(d=>d.name.startsWith('wft-reports-v1:')),
-            receipt:localStorage.getItem('wft:reports:receipt'),stale:localStorage.getItem('wrong-build'),
+            receipt:localStorage.getItem('wft:v2:local:wft:reports:receipt'),stale:localStorage.getItem('wrong-build'),
             ready:!!window.wftWritingDraft,blocked:!!document.querySelector('[data-release-error]'),
             portfolio:localStorage.getItem('wft_portfolio'),settings:localStorage.getItem('wft_settings'),
             flags:[window.WFT_PROACTIVE_STRIP_V1,window.WFT_IMAGE_COMPRESSION_V1,window.WFT_PORTFOLIO_INDEX_V1,window.WFT_STORAGE_HEALTH_UI_V1,window.WFT_SPLIT_STUDENT_FILES_V1,window.WFT_ASYNC_PORTFOLIO_ACCESS_V1,window.WFT_INDEXEDDB_CACHE_V1,window.WFT_STUDENT_ID_MAP_V1,window.WFT_LAZY_PORTFOLIO_LOAD_V1]
         }));
-        assert(!state.old&&!state.db&&!state.receipt&&!state.stale,scenario);
+        assert(!state.old&&!state.stale,scenario);
+        assert.equal(!!state.db,!scenario.startsWith('mixed:'));
+        assert.equal(!!state.receipt,!!state.db);
         if(scenario.startsWith('mixed:')){
             assert(state.blocked&&!state.ready,scenario);
             assert.equal(state.portfolio,'{"Robin":{"sessions":[]}}');
@@ -66,7 +69,8 @@ const server=http.createServer((req,res)=>{
             assert.deepEqual(errors,[]);
             assert(state.ready&&!state.blocked);
             assert.deepEqual(state.flags,[true,true,true,true,true,false,false,false,false]);
-            if(scenario==='cached')assert(await p.evaluate(()=>students.includes('Robin')));
+            assert(await p.evaluate(()=>!!wftReports && students.length===0));
+            if(scenario==='cached')assert.equal(state.portfolio,'{"Robin":{"sessions":[]}}');
         }
         cases.push({name:scenario,passed:true});
         await p.close();

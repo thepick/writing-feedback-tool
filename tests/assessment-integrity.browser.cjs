@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright');
+const {chromium} = require('./support/previous-workspace');
 const local = require('./support/local-app-route');
 const root = path.resolve(__dirname, '..');
 const cases = [];

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { chromium } = require('./support/previous-workspace');
 const routeApp = require('./support/local-app-route');
 const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
 const names = ['Lee/A', 'Lee:A'];

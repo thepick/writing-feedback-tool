@@ -1,5 +1,5 @@
 // Real app methods and request boundaries; Google identity and service replies are synthetic.
-const {chromium}=require('playwright');
+const {chromium}=require('./support/previous-workspace');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(process.env.WFT_TEST_ROOT||path.join(__dirname,'..'));
 const scenarios=['current','legacy-current','retry-late-success','retry-late-error','newer-during-upload','signout-current','signout-timeout-reconnect','reconnect-during-upload'];

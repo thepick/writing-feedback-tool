@@ -1,4 +1,4 @@
-const {chromium}=require('playwright'), local=require('./local-app-route');
+const {chromium}=require('./previous-workspace'), local=require('./local-app-route');
 const fs=require('node:fs'),path=require('node:path'), assert=require('node:assert/strict');
 const origin='http://127.0.0.1:8765/', app=path.resolve(__dirname,'../..');
 async function open(b,root=app){
@@ -18,7 +18,8 @@ async function seed(p,body){
         document.getElementById('apiKeyInput').value='synthetic-only';
         const report=[body,'**Quick Rubric:**\n'+CATEGORY_KEYS.map(key=>'- '+key+': 8/10 - Add one clear detail.').join('\n'),
             CATEGORY_KEYS.map((label,i)=>'**'+(i+1)+'. '+label+':** 8/10\n- Evidence: You describe the cold water and muddy shoes.\n- Growth Tip: Explain how the mud feels on your feet.').join('\n')];
-        window.fetch=async()=>new Response(JSON.stringify({choices:[{message:{content:report.shift()}}]}));
+        const transport=window.fetch;
+        window.fetch=async(url,options)=>String(url).includes("googleapis.com") ? transport(url,options) : new Response(JSON.stringify({choices:[{message:{content:report.shift()}}]}));
         await requestWritingAnalysis();
         const sample=getPendingPortfolioSync().sessionData;
         for(let i=1;i<=25;i++)addStudent('Writer '+i);

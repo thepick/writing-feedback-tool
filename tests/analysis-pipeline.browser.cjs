@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./support/previous-workspace');
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 // Frozen original orchestration at the accepted Stage 1 commit; all other code stays shipped.

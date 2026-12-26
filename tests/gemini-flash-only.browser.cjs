@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./support/previous-workspace');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const localAppRoute = require('./support/local-app-route');

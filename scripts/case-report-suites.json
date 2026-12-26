@@ -12,6 +12,7 @@
   "tests/detailed-parser.browser.cjs",
   "tests/drive-lifecycle.browser.cjs",
   "tests/feedback-compatibility.browser.cjs",
+  "tests/fresh-drive.browser.cjs",
   "tests/google-drive-migration.browser.cjs",
   "tests/identity-export.browser.cjs",
   "tests/main-app-health.browser.cjs",

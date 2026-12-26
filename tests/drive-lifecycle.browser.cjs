@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./support/previous-workspace');
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'));
 const scenarios = ['fetch-401', 'fetch-permission', 'fetch-quota', 'fetch-rate', 'fetch-404', 'fetch-malformed', 'fetch-network', 'fetch-offline', 'fetch-expired', 'fetch-url', 'fetch-redaction',

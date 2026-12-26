@@ -1,5 +1,5 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { chromium } = require('./support/previous-workspace');
 const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
 
 function exerciseSessionRetention() {

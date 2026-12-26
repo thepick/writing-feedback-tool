@@ -1,4 +1,4 @@
-// Conversion is opt-in. There is no automatic conversion on startup or sign-in.
+// Previously saved classes are never imported at startup.
 const PortfolioConversion = (function(){
     const legacy=wftLocal;
     const scope=wftStoragePrefix, account=wftWorkspaceId, generation=wftSessionGeneration;
@@ -199,6 +199,19 @@ const PortfolioConversion = (function(){
         const release=await reserve();
         let db;
         try {
+            if (WFT_STORAGE_ROOT && !localStorage.getItem(portfolioKey('receipt')) && !localStorage.getItem(portfolioKey('expected'))) {
+                if (!wftSessionCurrent() || scope!==wftStoragePrefix || Object.keys(readOriginal()).length ||
+                    localStorage.getItem(portfolioKey('intent'))) throw Error('Unexpected class data. Reopen to check storage.');
+                const fingerprint=await digest({});
+                const initial={portfolio:{},values:{},extras:{}};
+                db=await PortfolioStore.open(scope,true);
+                const id=await db.prepare({}, {}, fingerprint);
+                const dataHash=await digest(stableStringify(initial));
+                if (!wftSessionCurrent() || scope!==wftStoragePrefix || Object.keys(readOriginal()).length)
+                    throw Error('Class changed during setup.');
+                seal('receipt',JSON.stringify({scope,generation:id,owner:wftRetainedOwner(),fingerprint,dataHash,status:'prepared'}));
+                db.close();
+            }
             const receipt=localStorage.getItem(portfolioKey('receipt'));
             const guard=()=>{
                 if (!wftSessionCurrent() || scope!==wftStoragePrefix || localStorage.getItem(portfolioKey('receipt'))!==receipt)

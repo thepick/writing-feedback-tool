@@ -1,5 +1,5 @@
 // Native request boundaries only; service responses and identity are synthetic.
-const { chromium } = require('playwright');
+const { chromium } = require('./support/previous-workspace');
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'));
 (async () => {

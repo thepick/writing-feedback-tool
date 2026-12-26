@@ -1,6 +1,6 @@
 // Run in Edge with local assets, a fresh profile and fictional replies only.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const {chromium} = require('playwright');
+const {chromium} = require('./support/previous-workspace');
 const local = require('./support/local-app-route');
 const root = path.resolve(__dirname,'..');
 const cases = [], examples = [];

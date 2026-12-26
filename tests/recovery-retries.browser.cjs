@@ -1,6 +1,6 @@
 // Run each local write with storage interrupted once, then retry the merge.
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright');
+const {chromium} = require('./support/previous-workspace');
 const fs = require('node:fs');
 const route = require('./support/local-app-route');
 const root = require('node:path').resolve(__dirname, '..');
