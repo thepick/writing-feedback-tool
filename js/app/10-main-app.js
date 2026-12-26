@@ -7047,7 +7047,7 @@ if (!wftSignInOnly && (WFT_STORAGE_ROOT || localStorage.getItem(portfolioKey('ex
         return true;
     }).catch(e=>{
         document.body.inert=false;
-        portfolioNotice('Recovery required. '+e.message+' No records were changed.',true);
+        portfolioNotice('Recovery required. '+e.message+' No records were changed.', 'paused');
         return false;
     });
 } else startWritingClass();

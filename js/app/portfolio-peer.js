@@ -193,11 +193,11 @@ async function syncDriveReports(workspace) {
         renderStudentList();
         refreshPortfolioDropdown();
         updateSyncPortfolioButtonState();
-        portfolioNotice('Portfolio confirmed by Google Drive.');
+        portfolioNotice('Portfolio confirmed by Google Drive.', 'routine');
         return true;
     } catch (e) {
         wftSyncState.pendingPortfolioPush=true;
-        portfolioNotice('Drive sync incomplete. '+e.message);
+        portfolioNotice('Drive sync incomplete. '+e.message, 'sync');
         throw portfolioSyncProblem(e.message);
     }
 }
@@ -217,7 +217,7 @@ async function reviewDriveConflicts() {
         }
         await workspace.commit({extras:{...extras,conflicts:[],reviewedConflicts:decisions}},revision);
         document.getElementById('portfolioConflictReview').hidden=true;
-        portfolioNotice('Copies approved on this device. Waiting for Drive confirmation.');
+        portfolioNotice('Copies approved on this device. Waiting for Drive confirmation.', 'sync');
         if (!await syncWftNow('manual',{immediate:true})) updateSyncPortfolioButtonState();
     } catch (error) {portfolioNotice('Review paused. '+error.message);}
 }

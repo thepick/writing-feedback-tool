@@ -3448,12 +3448,19 @@
     #firstStudent span { flex:1 1 180px; }
     #firstStudent button { min-height:44px; }
     #setupReadiness .control-actions:has(> button:only-child[hidden]) { display:none; }
+    #portfolioStorageStatus {
+        display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+        padding:12px; background:white; color:#193c46; overflow-wrap:anywhere;
+    }
+    #portfolioStorageStatus span { text-wrap:balance; }
+    #portfolioStorageStatus button { min-height:44px; padding-inline:12px; }
 </style></head>
 <body>
-<aside id="portfolioStorageStatus" hidden style="padding:12px;background:white;color:#193c46;overflow-wrap:anywhere">
+<aside id="portfolioStorageStatus" hidden>
     <span role="status"></span>
     <button type="button" class="secondary-btn" id="portfolioConflictReview" hidden onclick="reviewDriveConflicts()">Review conflicting reports</button>
     <button type="button" class="secondary-btn" onclick="downloadPortfolioRecovery()">Download recovery copy</button>
+    <button type="button" class="secondary-btn" id="portfolioDismiss" onclick="dismissPortfolioNotice()">Dismiss</button>
 </aside>
 
 <section id="workspaceGate" hidden aria-labelledby="workspaceTitle">
@@ -4064,9 +4071,9 @@ window.addEventListener('error', function(event) {
 <script src="js/app/student-identity.js?v=e328e68777f9" integrity="sha256-4yjmh3f5Aoj/rsjAECxw1AX+QqFJJtUQfdT3V2vtyq0="></script>
 <script src="js/app/writing-drafts.js?v=61aef547eca0" integrity="sha256-Ya71R+ygtc4XbsfxsUwZaFVAL/Hy5L/IyHis+8gCrrI="></script>
 <script src="js/app/assessment.js?v=67fc5400fc29" integrity="sha256-Z/xUAPwp0Q4H4mF9cYjwUMvIXQyTNbt8PitmgOR4Jdo="></script>
-<script src="js/app/portfolio-workspace.js?v=09c643efb784" integrity="sha256-CcZD77eEcAyQBNVDOeMTDyIbbx/A709eIfrcLUxNdJE="></script>
-<script src="js/app/portfolio-peer.js?v=8c4e9cb04038" integrity="sha256-jE6csEA4Ivao5jVTOWHpOgPQvUOTwQadxflAnQlBJdU="></script>
-<script src="js/app/portfolio-conversion.js?v=c09e048212a1" integrity="sha256-wJ4EghKhWriJxtlaLlvir4AYh21G+0+/e2+eIbesqQc="></script>
+<script src="js/app/portfolio-workspace.js?v=d3b1394baba6" integrity="sha256-07E5S6umcmdpETAQ/4yUFIjsvvpJDDS3oHZdE7LNQhg="></script>
+<script src="js/app/portfolio-peer.js?v=bfa8d129ad39" integrity="sha256-v6jRKa0514B/BcnwggD6c7YEWZL9VYNFw8oIvYEPFd0="></script>
+<script src="js/app/portfolio-conversion.js?v=83b341d0e610" integrity="sha256-g7NB0OYQIT6xhJxUVtSVc5JvChgf/vShXPYeDgsLY3g="></script>
 <script src="js/app/photo-crop.js?v=51d69d144a11" integrity="sha256-UdadFEoRCmNmJvjGta1DJNdUX5SVkW6TXQagT7IjUFA="></script>
 
 
@@ -4104,6 +4111,6 @@ window.addEventListener('error', function(event) {
 
 <script src="js/app/99-lightbox.js?v=72091dec1065" integrity="sha256-cgkd7BBlCQ9nWZrgEnrBhpPO6evr6yH2FEvF5Iklc60="></script>
 
-<script src="js/app/10-main-app.js?v=b37dd956ed27" integrity="sha256-s33ZVu0n5yOZyPZOGmFzyCKSgCH25DXF9WASglyreB0="></script>
+<script src="js/app/10-main-app.js?v=0a3b83d98ac1" integrity="sha256-CjuD2YrBqasDNqAuLj8W1DJO/3te1O9b6ZEq6ZpIEoc="></script>
 
 </body></html>

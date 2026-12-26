@@ -12,11 +12,33 @@ const portfolioManaged = key => [WFT_BOOK,WFT_PENDING,WFT_UPLOAD,WFT_LOG,'wft_se
     /^(wft_writing_draft_v1:|wft_removed_work_v1:)/.test(key);
 const portfolioKey = name => wftStoragePrefix + 'wft:reports:' + name;
 
-function portfolioNotice(message, pause=false) {
+const routineNoticeKey='wft:ui:hidePortfolioStatus';
+let hideRoutineNotices=false;
+try { hideRoutineNotices=localStorage.getItem(routineNoticeKey)==='1'; } catch {}
+
+function dismissPortfolioNotice() {
     const panel=document.getElementById('portfolioStorageStatus');
-    panel.hidden=false;
-    panel.querySelector('span').textContent=message;
-    if (pause) {
+    if (panel.dataset.kind==='routine') {
+        hideRoutineNotices=true;
+        try { localStorage.setItem(routineNoticeKey,'1'); } catch {}
+    }
+    panel.hidden=true;
+}
+
+function portfolioNotice(message, kind='notice') {
+    const panel=document.getElementById('portfolioStorageStatus');
+    const previous=panel.dataset.kind;
+    const status=panel.querySelector('span');
+    if (previous==='paused') return;
+    // A background sync must not replace an unrelated warning or repeat a dismissed error.
+    if (kind==='routine' && !panel.hidden && previous==='notice') return;
+    if (kind==='sync' && previous==='sync' && status.textContent===message) return;
+    panel.dataset.kind=kind;
+    panel.hidden=kind==='routine' && hideRoutineNotices;
+    status.textContent=message;
+    document.getElementById('portfolioDismiss').hidden=kind==='paused' ||
+        !document.getElementById('portfolioConflictReview').hidden;
+    if (kind==='paused') {
         document.querySelectorAll('body > *').forEach(el=>{
             if (el!==panel && el.tagName!=='SCRIPT') el.inert=true;
         });
@@ -57,7 +79,7 @@ class PortfolioWorkspace {
     }
     block(e) {
         this.failure=e;
-        portfolioNotice('Portfolio paused. '+e.message+' Keep this tab open and download a recovery copy.',true);
+        portfolioNotice('Portfolio paused. '+e.message+' Keep this tab open and download a recovery copy.', 'paused');
     }
     get(key) {
         if (!portfolioManaged(key)) return this.legacy.getItem(key);
@@ -279,10 +301,10 @@ class PortfolioWorkspace {
         });
         window.addEventListener('focus',()=>this.recheck().catch(e=>this.block(e)));
         document.getElementById('portfolioLocalCommit').hidden=false;
-        document.getElementById('portfolioStorageStatus').hidden=false;
         const conflict=this.extras.conflicts?.length;
         document.getElementById('portfolioConflictReview').hidden=!conflict;
-        portfolioNotice(conflict ? 'Conflicting revisions saved for review.' : 'High-capacity storage is active on this device.');
+        if (conflict) portfolioNotice('Conflicting revisions saved for review.');
+        else portfolioNotice('High-capacity storage is active on this device.', 'routine');
         navigator.storage?.estimate?.().then(s=>{
             if (s.quota && s.usage/s.quota>=0.85) portfolioNotice('Storage is almost full. Download a backup before adding photos.');
         }).catch(()=>{});
@@ -294,7 +316,7 @@ async function commitLocalReport() {
         const pending=getPendingPortfolioSync();
         if (!pending) {portfolioNotice('There is no pending report to save.');return;}
         if (await commitPendingPortfolioSync(pending)) {
-            portfolioNotice('Saved on this device. Drive has not confirmed this report.');
+            portfolioNotice('Saved on this device. Drive has not confirmed this report.', 'sync');
             setDriveSyncStatus('pending','Saved on this device. Drive sync pending.');
         } else portfolioNotice('Check the report owner and any missing photos. The report is still pending.');
     } catch(e) {
