@@ -7,6 +7,57 @@ const cases = [];
 (async () => {
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     const tests = {
+        'storage-notice-dismissal': async page => {
+            const panel = page.locator('#portfolioStorageStatus');
+            const dismiss = panel.getByRole('button', { name: 'Dismiss', exact: true });
+            assert.match(await panel.innerText(), /High-capacity storage is active/);
+            assert(await dismiss.isVisible());
+            await dismiss.press('Enter');
+            assert(await panel.isHidden());
+            await page.keyboard.press('Tab');
+            assert(await page.locator('#mainApp :focus').count());
+            await page.reload();
+            await page.waitForFunction(() => window.wftReports && window.wftWritingDraft);
+            assert(await panel.isHidden());
+            await page.evaluate(() => portfolioNotice('Portfolio confirmed by Google Drive.', 'routine'));
+            assert(await panel.isHidden());
+            await page.getByRole('button', { name: 'Open settings' }).click();
+            assert(await page.locator('#storageHealthSection').getByText('Download Emergency Backup').isVisible());
+            await page.keyboard.press('Escape');
+            await page.setViewportSize({ width: 320, height: 700 });
+            await page.locator('#studentWriting').fill('Keep this draft.');
+            await page.evaluate(() => portfolioNotice('Drive sync incomplete. Offline.', 'sync'));
+            assert(await dismiss.isVisible());
+            assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+            assert.equal(await page.evaluate(() => document.activeElement.id), 'studentWriting');
+            await dismiss.click();
+            await page.evaluate(() => portfolioNotice('Drive sync incomplete. Offline.', 'sync'));
+            assert(await panel.isHidden());
+            assert.equal(await page.locator('#studentWriting').inputValue(), 'Keep this draft.');
+            await page.evaluate(() => {
+                portfolioNotice('Portfolio confirmed by Google Drive.', 'routine');
+                portfolioNotice('Drive sync incomplete. Offline.', 'sync');
+            });
+            assert(await dismiss.isVisible());
+            await dismiss.click();
+            await page.evaluate(() => portfolioNotice('Storage is almost full.'));
+            assert(await panel.isVisible());
+            await dismiss.click();
+            await page.evaluate(() => {
+                document.getElementById('portfolioConflictReview').hidden = false;
+                portfolioNotice('Conflicting revisions saved for review.');
+            });
+            assert(await panel.getByText('Review conflicting reports').isVisible());
+            assert(await dismiss.isHidden());
+            await page.evaluate(() => {
+                document.getElementById('portfolioConflictReview').hidden = true;
+                portfolioNotice('Recovery required.', 'paused');
+            });
+            await page.evaluate(() => portfolioNotice('Drive confirmed.', 'routine'));
+            assert.match(await panel.innerText(), /Recovery required/);
+            assert(await dismiss.isHidden());
+            assert(await panel.getByText('Download recovery copy').isVisible());
+        },
         'closed-settings-does-not-take-focus': async page => {
             await page.evaluate(() => document.getElementById('apiKeyInput').focus());
             assert.notEqual(await page.evaluate(() => document.activeElement.id), 'apiKeyInput');

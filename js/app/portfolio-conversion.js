@@ -195,7 +195,7 @@ const PortfolioConversion = (function(){
             return copy.counts;
         } finally {
             db?.close();await release();
-            if (localStorage.getItem(portfolioKey('receipt'))) portfolioNotice('Reopen the class to verify the converted portfolio.',true);
+            if (localStorage.getItem(portfolioKey('receipt'))) portfolioNotice('Reopen the class to verify the converted portfolio.', 'paused');
         }
     }
     async function reopen() {
