@@ -114,7 +114,7 @@ function runDetailedParserCases() {
     checkSafeRendering();
 
     function prepareAnalysis() {
-        students=['Synthetic']; selectedStudent='Synthetic'; populateStudentDropdown(); document.getElementById('studentSelect').value='Synthetic';
+        if (addStudent('Synthetic')!=='Synthetic') throw Error('Could not create test student');
         document.getElementById('studentWriting').value=original;
         document.getElementById('useWordCountTarget').checked=false; document.getElementById('assessScriptQuality').checked=false;
         selectedImages=[]; syncSelectedImageState();
@@ -146,11 +146,11 @@ function runDetailedParserCases() {
                 check('stopped at failed step '+name,n===(name==='both responses missing'?2:3));
                 continue;
             }
-            function checkAnalysisPersistence() {
+            async function checkAnalysisPersistence() {
                 check('pipeline scores '+name,n===3 && latestAnalysisData?.categoryScores['Ideas & Details']===expectedIdeas && latestAnalysisData.categoryScores['Word Choice']===expectedWord,latestAnalysisData?.categoryScores);
                 const pending=getPendingPortfolioSync()?.sessionData;
                 check('pending scores '+name,pending?.categoryScores['Ideas & Details']===expectedIdeas && pending.categoryScores['Word Choice']===expectedWord,pending?.categoryScores);
-                check('commit saved '+name,commitPendingPortfolioSync()===true);
+                check('commit saved '+name,(await commitPendingPortfolioSync())===true);
                 const saved=getPortfolioData().Synthetic.sessions.find(s=>s.id===pending.id);
                 check('saved scores '+name,saved?.categoryScores['Ideas & Details']===expectedIdeas && saved.categoryScores['Word Choice']===expectedWord,saved?.categoryScores);
                 check('saved snapshot '+name,!!saved?.notebookPrintHtml && !!saved.detailedFeedback && !/<img/i.test(saved.notebookPrintHtml));
@@ -159,7 +159,7 @@ function runDetailedParserCases() {
                 if(name==='untrusted model content') check('actual publication and saved HTML safe',!document.querySelector('#detailedAssessment img, #detailedAssessment script') && !window.parserInjected && !/<img/i.test(buildNotebookPrintHtmlFromPortfolioSession('Synthetic',saved)));
                 if(name==='missing category with sections') check('all allowed inheritance',latestAnalysisData.categoryScores.Organization===8 && latestAnalysisData.categoryScores['Spelling & Punctuation']===9 && latestAnalysisData.categoryScores.Flow===Math.min(7,flowScoreCap(latestAnalysisData.flowData)),latestAnalysisData.categoryScores);
             }
-            checkAnalysisPersistence();
+            await checkAnalysisPersistence();
         }
         let step=0;
         callOpenRouter=async()=>++step===1?'# Corrected Story\n'+original:step===2?quick:headings.map(h=>'**'+h+':** Missing').join('\n')+'\n'+sections[1];
@@ -233,6 +233,7 @@ function runDetailedParserCases() {
             return route.fulfill(fs.existsSync(file) ? {contentType:file.endsWith('.js') ? 'application/javascript' : 'text/html', body:fs.readFileSync(file)} : {status:404, body:''});
         });
         await page.goto('http://127.0.0.1:8765', {waitUntil:'domcontentloaded'});
+        await page.waitForFunction(() => window.wftReports && window.wftWritingDraft && !document.body.inert);
         const result = await page.evaluate(runDetailedParserCases);
         const failed=result.cases.filter(c=>!c.passed);
         const report={root,...result,errors,total:result.cases.length,passed:result.cases.length-failed.length};
