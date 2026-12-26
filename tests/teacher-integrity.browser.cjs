@@ -343,7 +343,12 @@ function pass(name) {
         await reload();
         await p.evaluate(n=>{
             const sample=getPortfolioData()[n].sessions[0];
-            const records=[null,42,88,79,64].map((score,i)=>({...sample,overall:score,id:'example-'+i,
+            // A scored example needs a scored report. The original practice
+            // report deliberately keeps a null total even if old fields disagree.
+            if (reportOverall({...sample,overall:99})!==null) throw Error('Practice acquired a grade');
+            const records=[null,42,88,79,64].map((score,i)=>({...sample,overall:score,
+                assessment:score==null ? sample.assessment : {...sample.assessment,status:'complete',overall:score,categories:{Ideas:6}},
+                id:'example-'+i,
                 createdAt:'2026-12-'+(10+i)+'T08:00:00Z',date:(10+i)+'/12/2026',
                 categoryScores:score==null?{}:{Ideas:6},gradeLabel:i===4?'Grade 6':'Grade 5',
                 title:['A robin','Our school garden','The old lighthouse','Weekend in the park','My grandparents'][i]}));

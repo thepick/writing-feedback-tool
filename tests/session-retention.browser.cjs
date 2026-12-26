@@ -267,24 +267,26 @@ function exerciseSessionRetention() {
     try {
         const page = await browser.newPage(), errors = [];
         page.on('pageerror', error => errors.push(error.stack || error.message));
+        // Observe the real script before main starts. Altering the served JS
+        // would invalidate the release integrity check.
+        await page.addInitScript(() => {
+            document.addEventListener('load', event => {
+                if (event.target.tagName !== 'SCRIPT' || new URL(event.target.src).pathname !== '/js/app/writing-drafts.js') return;
+                if (getPendingPortfolioSync() && typeof isAnalyzing === 'undefined') {
+                    window.earlySaveProbe = { ready: document.readyState, handled: false };
+                    const originalReconcile = reconcilePeerSave;
+                    reconcilePeerSave = function() {
+                        if (typeof isAnalyzing !== 'undefined') earlySaveProbe.handled = true;
+                        return originalReconcile();
+                    };
+                    window.dispatchEvent(new StorageEvent('storage', { key: wftStoragePrefix + PENDING_PORTFOLIO_SYNC_KEY }));
+                }
+            }, true);
+        });
         await page.route('**/*', route => {
             const url = new URL(route.request().url());
             if (url.origin !== 'http://127.0.0.1:8765') return route.abort();
             const file = path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
-            if (url.pathname === '/js/app/writing-drafts.js') {
-                const probe = `
-                    if (getPendingPortfolioSync() && typeof isAnalyzing === 'undefined') {
-                        window.earlySaveProbe = { ready: document.readyState, handled: false };
-                        const originalReconcile = reconcilePeerSave;
-                        reconcilePeerSave = function() {
-                            if (typeof isAnalyzing !== 'undefined') earlySaveProbe.handled = true;
-                            return originalReconcile();
-                        };
-                        window.dispatchEvent(new StorageEvent('storage', { key: wftStoragePrefix + PENDING_PORTFOLIO_SYNC_KEY }));
-                    }
-                `;
-                return route.fulfill({body: fs.readFileSync(file, 'utf8') + '\n' + probe, contentType: 'application/javascript'});
-            }
             return fs.existsSync(file) ? route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith('.js') ? 'application/javascript' : 'text/html' }) : route.fulfill({ status: 404, body: '' });
         });
         await page.goto('http://127.0.0.1:8765', { waitUntil: 'domcontentloaded' });
@@ -295,6 +297,7 @@ function exerciseSessionRetention() {
         });
         await page.reload({ waitUntil: 'load' });
         const probe = await page.evaluate(() => window.earlySaveProbe);
+        console.log('Probe',probe);
         cases.push({name: 'early storage notification is handled after editor startup', passed: probe?.ready === 'loading' && probe.handled});
         const committed = await page.evaluate(() => {
             stopWftSyncPolling(); stopDriveAutoSync(); scheduleWftCloudSync = scheduleWftDriveSync = () => {};

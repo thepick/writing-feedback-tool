@@ -14,16 +14,21 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
         const url = route.request().url();
         if (/chart\.js@/.test(url)) { libraries.push('chart'); return route.fulfill({ contentType: 'application/javascript', body: 'window.Chart=function(){window.__chartReadyCount=(window.__chartReadyCount||0)+1;this.destroy=function(){};this.setDatasetVisibility=function(){};this.update=function(){};};' }); }
         if (/jszip@/.test(url)) { libraries.push('zip'); return route.fulfill({ contentType: 'application/javascript', body: 'window.JSZip=function(){};' }); }
-        if (url.includes('/js/app/10-main-app.js')) {
-            const body = fs.readFileSync(path.join(root, 'js/app/10-main-app.js'), 'utf8').replace('function updateGenreReviewBox(knownWords) {', 'function updateGenreReviewBox(knownWords) { window.__genreRuns = (window.__genreRuns || 0) + 1;');
-            return route.fulfill({ contentType: 'application/javascript', body });
-        }
         return routeApp(route, root);
     });
     try {
         await page.goto('http://127.0.0.1:8765', { waitUntil: 'load' });
         metrics.startupLibraries = libraries.slice();
-        await page.evaluate(() => { stopWftSyncPolling(); stopDriveAutoSync(); scheduleWftCloudSync = () => {}; });
+        await page.evaluate(() => {
+            stopWftSyncPolling(); stopDriveAutoSync(); scheduleWftCloudSync = () => {};
+            // Instrument the verified runtime. Rewriting the response fails script integrity.
+            const update = window.updateGenreReviewBox;
+            window.__genreRuns = 0;
+            window.updateGenreReviewBox = function(...args) {
+                window.__genreRuns++;
+                return update.apply(this, args);
+            };
+        });
         metrics.paste = await page.evaluate(() => {
             const sentence = 'Our class visited the river to observe plants and animals. We recorded clear details and compared our notes after returning to school.';
             const text = Array(60).fill(sentence).join('\n');
