@@ -35,7 +35,7 @@ async function openNotebookGuideTestPage(page, errors) {
   return route.fulfill({status:200,contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.html')?'text/html':'application/octet-stream',body:fs.readFileSync(file)});
  });
  await page.goto('http://127.0.0.1:8765', {waitUntil:'load'});
- await page.waitForFunction(() => typeof ensureNotebookGuide === 'function');
+ await page.waitForFunction(() => window.wftReports && window.wftWritingDraft && !document.body.inert);
 }
 
 async function createNotebookGuideAssessment(page) {
@@ -57,9 +57,7 @@ async function createNotebookGuideAssessment(page) {
   const malformed=parseNotebookGuideCandidatesFromStep3Text('## Notebook Guide Candidate JSON\n{oops',original,data.writingGenre);
   const low=ensureNotebookGuide({sampleStatus:{status:'insufficient'},writingGenre:data.writingGenre},'dog');
   const missing=buildNotebookGuidePriorities({categoryScores:{Flow:4,Grammar:null}});
-  selectedStudent='Test Student';
-  students=['Test Student'];
-  populateStudentDropdown();
+  if (addStudent('Test Student')!=='Test Student') throw Error('Could not create test student');
   document.getElementById('studentWriting').value=original;
   latestAnalysisData=data;
   data.inputContext=captureCurrentWritingContext();

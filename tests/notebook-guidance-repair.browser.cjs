@@ -278,10 +278,8 @@ function runNotebookGuidanceCases() {
         check('shared revision validator rejects unchanged candidate', unchanged === null, unchanged);
     }
     checkNotebookGuidanceDecisions();
+    if (addStudent('Synthetic') !== 'Synthetic') throw Error('Could not create test student');
     document.getElementById('studentWriting').value = original;
-    selectedStudent = 'Synthetic';
-    students = ['Synthetic'];
-    populateStudentDropdown();
     latestAnalysisData = {...data, overall:60, actualWords:10, targetWords:100};
     latestAnalysisData.inputContext = captureCurrentWritingContext();
     fillNotebookSummary();
@@ -303,6 +301,7 @@ function runNotebookGuidanceCases() {
         page.on('pageerror', error => errors.push(error.message));
         await page.route('**/*', route => localAppRoute(route, root));
         await page.goto('http://127.0.0.1:8765', {waitUntil:'domcontentloaded'});
+        await page.waitForFunction(() => window.wftReports && window.wftWritingDraft && !document.body.inert);
         const result = await page.evaluate(runNotebookGuidanceCases);
         assert.deepEqual(errors, []);
         if (process.env.WFT_GUIDE_REPORT) fs.writeFileSync(process.env.WFT_GUIDE_REPORT, JSON.stringify({root, cases:result.cases, passed:result.cases.filter(c => c.passed).length, total:result.cases.length}, null, 2) + '\n');
