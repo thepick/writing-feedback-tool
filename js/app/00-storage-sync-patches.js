@@ -4799,19 +4799,28 @@ function getDeletedSessionKey(studentName, sessionId) {
     return "session:" + String(studentName || "").trim().toLowerCase() + ":" + String(sessionId || "").trim();
 }
 
+// Order a new local decision after the changes for this name that the
+// teacher has already seen, including on a device whose clock runs behind.
+function nextRosterTimestamp(history, key) {
+    return new Date(Math.max(Date.now(),
+        getWftTombstoneTimeMs(history.deletedStudents?.[key], 'deletedAt') + 1,
+        getWftTombstoneTimeMs(history.restoredStudents?.[key], 'restoredAt') + 1)).toISOString();
+}
+
 function recordStudentDeletion(studentName, deletions, studentId) {
     var name = String(studentName || "").trim();
     if (!name) return;
 
     var staged = !!deletions;
     deletions = deletions || getDeletionsData();
-    deletions.deletedStudents[getDeletedStudentKey(name)] = {
+    var key = getDeletedStudentKey(name);
+    deletions.deletedStudents[key] = {
         studentName: name,
-        deletedAt: new Date().toISOString(),
+        deletedAt: nextRosterTimestamp(deletions, key),
         reason: "teacher_delete"
     };
     if (!studentId && typeof wftStudentId === 'function') studentId = wftStudentId(name);
-    if (studentId) deletions.deletedStudents[getDeletedStudentKey(name)].studentId = studentId;
+    if (studentId) deletions.deletedStudents[key].studentId = studentId;
     if (!staged) saveDeletionsData(deletions);
 }
 
@@ -4861,7 +4870,7 @@ function restoreStudentDeletion(studentName, reason, deletions) {
 
     deletions = deletions || getDeletionsData();
     key = getDeletedStudentKey(name);
-    now = new Date().toISOString();
+    now = nextRosterTimestamp(deletions, key);
 
     var retired = deletions.deletedStudents[key];
     if (retired) {
@@ -4899,14 +4908,17 @@ function clearStudentDeletion(studentName, deletions) {
     restoreStudentDeletion(studentName, "teacher_readd", deletions);
 }
 
-function recordSessionDeletion(studentName, sessionId, deletions) {
+function recordSessionDeletion(studentName, sessionId, deletions, observed) {
     var name = String(studentName || "").trim();
     var id = String(sessionId || "").trim();
     if (!name || !id) return;
 
     var staged = !!deletions;
     deletions = deletions || getDeletionsData();
-    var now = new Date().toISOString();
+    // Order the deletion after the specific version the teacher removed.
+    // A later, unseen revision must still pass the normal review checks.
+    var seen = observed && Date.parse(observed.updatedAt || observed.createdAt);
+    var now = new Date(Math.max(Date.now(), (seen || 0) + 1)).toISOString();
     var studentId = "";
     try {
         var settings = getRawSettings ? getRawSettings() : {};
@@ -5086,7 +5098,10 @@ function renamedStudentTarget(name, id, history) {
     if (!id) return '';
     var source = history.restoredStudents[getDeletedStudentKey(name)];
     if (isStudentDeletedByTombstone(name, history, true)) {
-        if (renameSourceId(name, history) !== id) return '';
+        // The old label may already have been reused and deleted again.
+        // Follow only a documented predecessor, never an unrelated owner.
+        var deletion = history.deletedStudents[getDeletedStudentKey(name)];
+        if (renameSourceId(name, history) !== id && !deletionFollowsReplacement(deletion, id, history)) return '';
     } else if (!retiredStudentId(source, id) &&
         !(source?.studentId === id && source.studentName !== name &&
           getDeletedStudentKey(source.studentName) === getDeletedStudentKey(name))) return '';
@@ -5128,7 +5143,7 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
         if (options?.remote && !options.preflight && typeof renameSourceId === 'function') {
             // Reusing a spelling replaces its deletion marker. The old ID
             // still identifies the student at the verified destination.
-            var sourceId = deleted ? renameSourceId(studentName, cleanDeletions) : currentId;
+            var sourceId = currentId || (deleted && renameSourceId(studentName, cleanDeletions));
             var target = renamedStudentTarget(studentName, sourceId, cleanDeletions);
             if (target && (!currentId || currentId === sourceId)) {
                 // A move list can only mention essays known to the renaming
@@ -5140,7 +5155,9 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
                     restoredAt: enrollment?.restoredAt || cleanDeletions.deletedStudents[getDeletedStudentKey(studentName)].deletedAt }, unknown);
                 var tagged = remaining.filter(function(piece) { return piece.studentId === sourceId; });
                 if (tagged.length) {
-                    if (Object.hasOwn(result, target) || Object.hasOwn(cleanPortfolio, target)) throw studentIdentityConflict(target);
+                    // Another input may be moving out of this slot (even in
+                    // a swap). Check collisions at the final destinations.
+                    if (Object.hasOwn(result, target)) throw studentIdentityConflict(target);
                     result[target] = { studentId: sourceId, sessions: tagged };
                 }
                 continue;
@@ -5153,6 +5170,9 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
             if (deletedId && currentId && deletedId !== currentId) {
                 // Never drop previously unseen work just because its owner retired.
                 if (deletionFollowsReplacement(deletion, currentId, cleanDeletions)) {
+                    if (options?.remote && options.preflight &&
+                        renamedStudentTarget(studentName, currentId, cleanDeletions) &&
+                        studentData.sessions.every(function(piece) { return piece.studentId === currentId; })) continue;
                     var retiredLog = { records: getWftDeletionRecords(cleanDeletions).filter(function(record) {
                         return record && record.studentId === currentId;
                     }) };
@@ -5239,6 +5259,7 @@ function applyDeletionsToPortfolio(portfolio, deletions, options) {
             (!studentData.studentId || studentData.studentId === restored.studentId) &&
             settings.studentIdMap?.[restored.studentName] === restored.studentId) continue;
         studentData.sessions = filteredSessions;
+        if (Object.hasOwn(result, studentName)) throw studentIdentityConflict(studentName);
         result[studentName] = studentData;
     }
 
@@ -7158,9 +7179,10 @@ function applyLoadedSettings(settings) {
         wftSourcePresence = null;
         markWftPortfolioIndexDirty('roster-capitalization');
     }
+    var selectedBeforeRename = selectedStudent;
     for (var rename of renames) {
         if (rename.change.nextPending) pendingPortfolioSync = rename.change.nextPending;
-        if (rename.change.draftRename[0] === selectedStudent) finishWritingDraftStudentChange(rename.change, rename.writes);
+        if (rename.change.draftRename[0] === selectedBeforeRename) finishWritingDraftStudentChange(rename.change, rename.writes);
     }
     applyWftPreferenceForm(merged);
     if (rosterChanged) {
@@ -7760,7 +7782,7 @@ function removeStudentSession(studentName, sessionId) {
     if (index < 0) return false;
     var removedSession = sessions.splice(index, 1)[0];
     var deletions = getDeletionsData();
-    recordSessionDeletion(studentName, getSessionKey(removedSession), deletions);
+    recordSessionDeletion(studentName, getSessionKey(removedSession), deletions, removedSession);
     saveWftStudentChange({ portfolio: portfolio, deletions: deletions });
     if (typeof latestAnalysisData !== 'undefined' && latestAnalysisData && latestAnalysisData.portfolioSessionId === sessionId) {
         latestAnalysisData.removedFromPortfolio = true;
@@ -9729,7 +9751,7 @@ function commitPendingPortfolioReplacement(pending) {
     var oldSessionId = oldSession.id || oldSession.createdAt || sourceSessionId;
     if (sourceStudent !== targetStudent || String(oldSessionId) !== String(newSession.id || newSession.createdAt || "")) {
         deletions = getDeletionsData();
-        recordSessionDeletion(sourceStudent, oldSessionId, deletions);
+        recordSessionDeletion(sourceStudent, oldSessionId, deletions, oldSession);
     }
     saveWftStudentChange({ portfolio: portfolio, deletions: deletions });
     try { renderStudentPortfolio(); } catch (e) { wftDebugError('Portfolio saved, but portfolio rendering failed:', e); }

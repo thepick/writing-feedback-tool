@@ -285,7 +285,7 @@ function recordRemovedWriting(name, portfolio, deletions) {
     if (!record || !Array.isArray(record.sessions)) return;
     record.sessions.forEach(function(session) {
         var id = getSessionKey(session);
-        if (id) recordSessionDeletion(name, id, deletions);
+        if (id) recordSessionDeletion(name, id, deletions, session);
     });
 }
 
