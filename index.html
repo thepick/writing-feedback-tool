@@ -3718,7 +3718,9 @@
                                 <button id="analyzeBtn" class="primary-btn" disabled="disabled">✨ Analyze Writing</button>
                                 <button id="stopAnalysisBtn" type="button" class="stop-btn" disabled="disabled">Stop Analysis</button>
                             </div>
-                            <!-- Removed duplicate right-side analyzing indicator; the button spinner already shows analysis state. -->
+                            <div id="analysisProgress" class="small-note" hidden>
+                                <span role="status"></span> <span aria-hidden="true"></span>
+                            </div>
                         </div>
                         <div role="status" id="analysisAnnouncement" class="visually-hidden"></div>
                         <div id="analysisIssue" hidden>
@@ -4077,7 +4079,7 @@ window.addEventListener('error', function(event) {
 <script src="js/app/portfolio-export.js?v=24856f6cf5b4" integrity="sha256-JIVvbPW0KJ3do1CFfkamrDlCUMzYGvHBkgfAV0wPwNw="></script>
 <script src="js/app/20-text-metrics.js?v=97ca3cdac0ae" integrity="sha256-l8o82sCuFuGHGFW5xM3j8N5wEjGzuZ7Ey8p41rLix4A="></script>
 <script src="js/app/21-diff-engine.js?v=42c385ab00e1" integrity="sha256-QsOFqwDhBkojoAlSXc4sOPZTEEpo5nNoAY1TVUfW86k="></script>
-<script src="js/app/22-openrouter-client.js?v=89d5d094b6ae" integrity="sha256-idXQlLau1d49wbk2I3RS96IhuBO1oIOmL8TNhnLryII="></script>
+<script src="js/app/22-openrouter-client.js?v=14e08ae360eb" integrity="sha256-FOCK42DrYKmzOySC184Sgwu29RosnOdn/fg4uYCMSs0="></script>
 <script src="js/app/23-feedback-wording.js?v=b10181226bfa" integrity="sha256-sQGBImv6TPSjaphXLpwgFCjY3jlY0vGWzYx4+uIKP4I="></script>
 <script src="js/app/24-feedback-parsing.js?v=25e9da5989e0" integrity="sha256-JenaWYngVGRRneshFeTbc3AJUgjaYDPzAX9MQ9XrbcM="></script>
 <script src="js/app/25-writing-titles.js?v=566e74258dc0" integrity="sha256-Vm50JY3AMTGJsikMa8qVMsgllXZnWc3C90Z26O9Oy70="></script>
@@ -4124,6 +4126,6 @@ window.addEventListener('error', function(event) {
 
 <script src="js/app/99-lightbox.js?v=d38fba47057e" integrity="sha256-04+6RwV+Co3FOLCTGkloboTvS0e0Sh/rh9xpQWvw2Oo="></script>
 
-<script src="js/app/10-main-app.js?v=1fd198a411af" integrity="sha256-H9GYpBGv9Fp6r5O0IRY9JMIorN/qu1Ajyj1ouB5FxaU="></script>
+<script src="js/app/10-main-app.js?v=b8a38f534399" integrity="sha256-uKOPU0OZ6U/B4+7UbWcDbe7LfCBm+A4Mktp0PbPENy0="></script>
 
 </body></html>
