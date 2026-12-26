@@ -93,6 +93,18 @@ const cases = [];
             await save.click();
             assert(await settings.isHidden());
         },
+        'roster-outside-close-keeps-entry': async page => {
+            await page.locator('#adminTabBtn').click();
+            const roster = page.locator('#rosterSection');
+            if (await roster.isHidden()) await page.locator('#toggleRosterBtn').click();
+            await page.locator('#studentNameInput').fill('New student');
+            await page.locator('#adminPanel h2').first().click();
+            assert(await roster.isHidden());
+            await page.locator('#toggleRosterBtn').click();
+            assert.equal(await page.locator('#studentNameInput').inputValue(), 'New student');
+            await roster.getByRole('button', { name: 'Close roster' }).click();
+            assert(await roster.isHidden());
+        },
         'outside-dismiss-top-only': async page => {
             await page.evaluate(() => {
                 showPortfolioFeedbackModal(buildPortfolioFeedbackModalShell('Report', '', 'Text'));

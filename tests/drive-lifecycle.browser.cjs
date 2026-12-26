@@ -61,9 +61,10 @@ async function checkLegacyScenario(scenario, page, check, downloads) {
 
 async function checkIndexScenario(scenario, page, check, alerts) {
     await page.locator('button', { hasText: 'Reload Index from Drive' }).evaluate(b => b.click());
-    await page.waitForFunction(() => document.readyState === 'complete');
-    for (let i = 0; i < 50 && !alerts.length; i++) await page.waitForTimeout(20);
-    check('index UI reports result', scenario === 'index-success' ? alerts.some(a => /1 students/.test(a)) : alerts.some(a => /could not|failed|invalid/i.test(a)));
+    await page.waitForFunction(() => /loaded|No index|could not/i.test(document.getElementById('indexReloadStatus').textContent));
+    const status = await page.locator('#indexReloadStatus').textContent();
+    check('index UI reports result inline', scenario === 'index-success' ? /Students: 1$/.test(status) : /could not|failed|invalid/i.test(status));
+    check('index result does not interrupt work', !alerts.length);
 }
 
 async function checkBroadcastScenario(context, page, check) {

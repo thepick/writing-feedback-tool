@@ -19,7 +19,7 @@ assert.ok(start >= 0 && end > start);
 function setup(options = {}) {
     const original = options.portfolio || { Alice: { sessions: [{ id: 'saved', originalText: 'Keep this writing' }] }, Bob: { sessions: [{ id: 'other' }] } };
     let stored = JSON.stringify(original);
-    const events = [], alerts = [], writes = [];
+    const events = [], alerts = [], writes = [], status = {textContent:""};
     const app = vm.runInNewContext(names + commitSource + source.slice(start, end) + '\n;globalThis', {
         wftWorkspaceLocked: false, students: ['Alice', 'Bob'], selectedStudent: 'Alice',
         wftTextInput: async () => Object.hasOwn(options, 'name') ? options.name : 'Alicia', wftConfirm: async () => options.confirm !== false,
@@ -37,11 +37,11 @@ function setup(options = {}) {
         rosterOwnerStamp: () => 'student-1',
         wftLocal: { getItem: () => null, setItem: (key, value) => { writes.push([key, value]); if (key === 'wft_students') events.push('roster-save'); if (key === 'wft_settings') events.push(JSON.parse(value).recordEvent); } },
         saveStudents: () => events.push('roster-save'),
-        document: { getElementById: () => null }, renderStudentList() {}, populateStudentDropdown() {},
+        document: { getElementById: id => id === 'rosterStatus' ? status : null }, renderStudentList() {}, populateStudentDropdown() {},
         refreshPortfolioDropdown() {}, renderStudentPortfolio() {}, updateExportSelectedStudentButton() {},
         alert: message => alerts.push(message), wftDebugError() {}
     });
-    return { app, events, alerts, writes, original, get stored() { return stored; } };
+    return { app, events, alerts, writes, status, original, get stored() { return stored; } };
 }
 (async () => {
     const failure = setup({ failSave: true });
@@ -57,6 +57,8 @@ function setup(options = {}) {
     assert.match(failure.alerts[0], /could not be renamed/i);
     const success = setup();
     await success.app.renameStudent('Alice');
+    assert.equal(success.status.textContent, 'Student renamed to Alicia.');
+    assert.deepEqual(success.alerts, []);
     const saved = JSON.parse(success.stored);
     assert.equal(saved.Alicia.sessions[0].originalText, 'Keep this writing');
     assert.equal(saved.Alice, undefined);

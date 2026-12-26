@@ -161,11 +161,13 @@ async function runStudentIdentityCases(run) {
         await run('native-roster-import-own-keys-and-case-deduplication', async () => {
             const alerts = []; window.alert = text => alerts.push(text);
             importStudents({ target: { files: [new File(['constructor\n__proto__\nAlice\nCONSTRUCTOR\nalice\ntoString\nhasOwnProperty'], 'synthetic.txt')], value: 'synthetic' } });
-            for (let i = 0; i < 100 && !alerts.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
-            if (!alerts.length) throw Error('FileReader did not complete');
+            const status = document.getElementById('rosterStatus');
+            for (let i = 0; i < 100 && !status.textContent; i++) await new Promise(resolve => setTimeout(resolve, 10));
+            if (!status.textContent) throw Error('FileReader did not complete');
             const merged = mergeWftStudents(students, ['ALICE', 'constructor', '__proto__']);
             return { stored: JSON.parse(localStorage.getItem('wft_students')), merged, alerts, dropdown: Array.from(document.getElementById('studentSelect').options).map(o => o.value) };
         }, r => {
+            assert.deepEqual(r.alerts, []);
             assert.deepEqual(r.stored.slice().sort(), ['constructor', '__proto__', 'Alice', 'toString', 'hasOwnProperty'].sort());
             assert.deepEqual(r.merged.slice().sort(), r.stored.slice().sort());
             for (const name of r.stored) assert.ok(r.dropdown.includes(name));

@@ -92,17 +92,21 @@ async function drive(route){
     await p.waitForFunction(()=>window.wftReports?.owner==='teacher' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
  }
  const run=()=>p.evaluate(()=>syncWftNow('manual',{immediate:true}));
+ // Isolate this attempt. A real online event would race the failed-readback fixture.
+ const runOffline=()=>p.evaluate(async()=>{
+    Object.defineProperty(navigator,'onLine',{value:false,configurable:true});
+    try{return await syncWftNow('manual',{immediate:true});}
+    finally{delete navigator.onLine;}
+ });
  const stored=()=>p.evaluate(async()=>Object.values((await wftReports.snapshot()).portfolio).flatMap(s=>s.sessions).map(s=>s.originalText));
  try{
     await device();
     pass('Old Damien collision, stale token, receipt and owner ignored on startup and Google sign-in');
     await p.evaluate(()=>{window.transport=fetch;window.messages=[];const issue=reportAnalysisIssue;window.reportAnalysisIssue=(m,s)=>{messages.push(m);return issue(m,s)}});
     const sample=await seed(p);
-    const banner=p.locator('#portfolioStorageStatus');
-    await p.context().setOffline(true);
-    assert.equal(await run(),false);
-    assert(await banner.isHidden(), 'An unsaved analysis is not a failed upload');
-    await p.context().setOffline(false);
+    const banner=()=>p.locator('#portfolioStorageStatus');
+    assert.equal(await runOffline(),false);
+    assert(await banner().isHidden(), 'An unsaved analysis is not a failed upload');
     await p.evaluate(()=>{window.fetch=transport;manualSaveToDrive()});
     await p.waitForFunction(()=>!manualSyncInProgress&&!wftSyncState.isSyncing);
     const first=await stored();
@@ -129,16 +133,14 @@ async function drive(route){
         return {name,id:record.sessions[0].id};
     },text);
     await revise('A revised essay.');
-    await p.context().setOffline(true);
-    assert.equal(await run(),false);
-    assert.match(await banner.innerText(), /Download a recovery copy/);
-    await p.context().setOffline(false);
+    assert.equal(await runOffline(),false);
+    assert.match(await banner().innerText(), /Download a recovery copy/);
     lose=true;
     assert.equal(await run(),false);
     assert(await p.evaluate(()=>!!wftLocal.getItem(WFT_UPLOAD)));
-    assert(await banner.isVisible());
+    assert(await banner().isVisible());
     assert(patch);assert(await run());
-    assert(await banner.isHidden(), 'Verified recovery clears the sync warning');
+    assert(await banner().isHidden(), 'Verified recovery clears the sync warning');
     assert.deepEqual(await stored(),['A revised essay.']);
     pass('Conditional write with failed readback keeps a retry and never duplicates a paper');
     duplicate=folder;assert.equal(await run(),false);
