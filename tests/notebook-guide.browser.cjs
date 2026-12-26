@@ -233,6 +233,10 @@ async function checkSavedNotebookPrint(page, result) {
     const why='Changing turn, say, and is to past tense shows readers that the storm already happened.';
     const guideText=renderNotebookGuideExamples({examples:[{area:'Grammar',whyThisWorks:why}]},{});
     if (guideText.includes('turn, say') || !guideText.includes('past tense')) throw Error('Too many verbs in the explanation');
+    const conventions=getNotebookCategoryPrintData('Spelling & Punctuation',{
+      teacherComment:'Check your capitals and apostrophes, like writing "dont" without an apostrophe and "monday" without a capital.',
+      growthTip:'Capitalize days like "monday" and "tuesday" in paragraph three.'},true);
+    if (conventions.teacherComment.includes('dont') || !conventions.tip.includes('tuesday')) throw Error('Count examples across the comment and tip');
     const timeline='Your minute-by-minute timeline shows how little time is left.';
     if (chooseWritingStrength({...detailed,strength:timeline},scores)!==timeline) throw Error('Reinterpreted a hyphenated word as a category');
     const invented={categories:structuredClone(categories),strength:'Ideas & Details (8/10) — Your vivid “dolphins” detail helps the reader.'};

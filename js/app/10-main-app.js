@@ -4444,8 +4444,13 @@ function getNotebookCategoryPrintData(key, item, saved) {
     let tip = cleanFeedbackDisplay(feedback.growthTip);
     if (saved && listsErrors(comment, key)) comment = feedbackSentences(comment).filter(s => !listsErrors(s,key)).join(' ');
     if (saved && listsErrors(tip, key)) tip = focusRevision(tip,key);
+    let printed = combineNotebookComment(comment, notebookEvidence(key, feedback));
+    // A before/after pair in the tip already illustrates the rule.
+    if ((key === 'Grammar' || key === 'Spelling & Punctuation') && tooManyExamples(printed + ' ' + tip)) {
+        printed = comment.replace(/,\s+(?:like|such as|for example)\s+.*$/i, '.');
+    }
     return {
-        teacherComment: combineNotebookComment(comment, notebookEvidence(key, feedback)),
+        teacherComment: printed,
         tip: tip || "Choose one part to revise carefully in your next piece of writing."
     };
 }
