@@ -172,8 +172,20 @@ function pass(name) {
             return moves;
         });
         assert.ok(Object.keys(unmarked).length);
-        await assert.rejects(staleMerge(cloud),/Student ID conflict|same writing appears under two/);
-        assert.deepEqual(await p.evaluate(n=>getPortfolioData()[n].sessions.map(s=>s.originalText),name),[dragonfly]);
+        // A verified ID survives a missing move log. The new student's
+        // local-only work still needs explicit approval before upload.
+        const owners = await p.evaluate(()=>getRawSettings().studentIdMap);
+        assert.equal(cloud[name].sessions[0].studentId,owners[corrected]);
+        assert.notEqual(owners[corrected],owners[name]);
+        await assert.rejects(staleMerge(cloud),/saved only on this device/);
+        assert.ok(await p.evaluate(()=>wftSyncState.portfolioNeedsApproval));
+        const conflict = structuredClone(cloud);
+        conflict[name].studentId = owners[name];
+        await assert.rejects(staleMerge(conflict),/Student ID conflict/);
+        for (const [owner,expected] of Object.entries(merged.local)) {
+            const entries=await p.evaluate(n=>getPortfolioData()[n].sessions.map(s=>[s.studentId,s.originalText]),owner);
+            assert.deepEqual(entries,expected.map(text=>[owners[owner],text]));
+        }
         pass('A stale download before and after a name is reused keeps both portfolios and exports separate');
 
         await start();
