@@ -13,7 +13,8 @@ function buildFallbackModelList() {
 }
 
 function isRetryableOpenRouterStatus(status) {
-    return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
+    // Only an explicit rate-limit rejection is safe to replay automatically.
+    return status === 429;
 }
 
 function summarizeOpenRouterFailure(status, rawText) {
@@ -57,16 +58,22 @@ function parseOpenRouterResponse(res, rawText) {
         throw new Error("OpenRouter returned non-JSON");
     }
 
+    if (!data || typeof data !== "object") throw new Error("Unexpected OpenRouter response shape");
     if (data.error) {
         var status = Number(data.error.code) || 0;
         throw openRouterFailure("OpenRouter payload error " + status, { status: status });
     }
 
-    if (!data.choices || !data.choices.length) {
+    if (!Array.isArray(data.choices) || !data.choices.length) {
         throw new Error("OpenRouter returned no choices");
     }
 
-    if (!data.choices[0].message || typeof data.choices[0].message.content !== "string") {
+    var choice = data.choices[0];
+    if (choice && (choice.error || (choice.message && choice.message.refusal) ||
+        (choice.finish_reason != null && choice.finish_reason !== 'stop'))) {
+        throw openRouterFailure("Incomplete provider response", {kind: 'incomplete'});
+    }
+    if (!choice || !choice.message || typeof data.choices[0].message.content !== "string") {
         throw new Error("Unexpected OpenRouter response shape");
     }
     if (!data.choices[0].message.content.trim()) {
@@ -116,12 +123,12 @@ async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, optio
         var summary = summarizeOpenRouterFailure(status, lastError && lastError.message ? lastError.message : "");
         attempts.push(model + " attempt " + (attempt + 1) + ": " + summary);
 
-        var retryable = !status || isRetryableOpenRouterStatus(status);
+        var retryable = isRetryableOpenRouterStatus(status);
         var hasAnotherAttemptSameModel = attempt < maxRetriesPerModel;
         var hasAnotherModel = m < models.length - 1;
 
         if (!(retryable && (hasAnotherAttemptSameModel || hasAnotherModel))) {
-            throw openRouterFailure("OpenRouter request failed after retries: " + (lastError.message || String(lastError)), lastError);
+            throw openRouterFailure("OpenRouter request failed: " + (lastError.message || String(lastError)), lastError);
         }
     }
 
@@ -166,7 +173,7 @@ async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, optio
         attempt++;
     }
 
-    throw new Error("OpenRouter request failed after retries: " + (lastError && lastError.message ? lastError.message : "Unknown error") + (attempts.length ? " Attempts: " + attempts.join(" | ") : ""));
+    throw new Error("OpenRouter request failed: " + (lastError && lastError.message ? lastError.message : "Unknown error") + (attempts.length ? " Attempts: " + attempts.join(" | ") : ""));
 }
 
 async function callOpenRouter(model, prompt) {

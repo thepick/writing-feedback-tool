@@ -1,3 +1,6 @@
+if (typeof document !== 'undefined' && document.querySelector?.('[data-release-error]')) {
+    throw Error('Incomplete app version. Startup blocked.');
+}
 var students = [];
 var selectedStudent = "";
 
@@ -175,6 +178,7 @@ function addStudent(copyName) {
         alert("Please enter a student name.");
         return;
     }
+    if (rejectReservedStudentName(name)) return;
     var exists = students.some(function(s) { return s.toLowerCase() === name.toLowerCase(); });
     if (exists) {
         alert("That student is already in the list.");
@@ -479,6 +483,7 @@ async function renameStudent(oldName) {
         return;
     }
 
+    if (rejectReservedStudentName(newName)) return;
     if (newName === oldName) {
         return;
     }
@@ -512,7 +517,7 @@ async function renameStudent(oldName) {
     try {
         var portfolio = getLocalPortfolioSnapshot();
         var portfolioNameConflict = Object.keys(portfolio).some(function(key) {
-            return key !== "_meta" && key !== "updatedAt" && key !== "__syncMeta" && key !== "syncMeta" && key !== "lastSyncedAt" && key !== "lastSyncStatus"
+            return isWftPortfolioStudentKey(key)
                 && key !== oldName && String(key).toLowerCase() === newName.toLowerCase();
         });
         if (portfolioNameConflict) {
@@ -620,6 +625,7 @@ function importStudents(event) {
         var content = String(e.target.result || "");
         var rawNames = content.split(/\r?\n|,/).map(function(n) { return n.trim(); }).filter(function(n) { return n.length > 0; });
         var names = [];
+        if (rawNames.some(rejectReservedStudentName)) { event.target.value = ''; return; }
         var seenImportNames = Object.create(null);
         var added = 0;
         var nextStudents = students.slice();
@@ -722,6 +728,29 @@ var isAnalyzing = false;
 var cancelAnalysis = false;
 var analysisAbortController = null;
 var activeAnalysisContext = null;
+// Only successful steps of the failed attempt are held, never persisted or auto-submitted.
+var writingRetry = null;
+var writingRevision = 0;
+
+function clearWritingRetry() {
+    writingRetry = null;
+    document.getElementById('analysisRetry').hidden = true;
+}
+
+function sameWritingOwner(context) {
+    return !wftWorkspaceLocked && wftSessionCurrent() &&
+        context.workspace === wftStoragePrefix && context.account === googleUser?.id &&
+        context.revision === writingRevision;
+}
+
+function currentAttempt(context) {
+    return sameWritingOwner(context) && isCurrentWritingContext(context.input) &&
+        JSON.stringify(context.policy) === JSON.stringify(captureAssessmentPolicy());
+}
+
+function retryWritingStep() {
+    if (writingRetry && !isAnalyzing) return requestWritingAnalysis(writingRetry);
+}
 
 function captureAssessmentPolicy() {
     return {
@@ -746,7 +775,7 @@ function assertCurrentAnalysisContext(context) {
     if (activeAnalysisContext !== context || context.cancelled || cancelAnalysis) {
         throw new Error("Analysis cancelled by user.");
     }
-    if (!isCurrentWritingContext(context.input)) {
+    if (!isCurrentWritingContext(context.input) || (context.workspace !== undefined && !sameWritingOwner(context))) {
         throw new Error("Writing changed. Analyze the current writing again.");
     }
     if (context.policy && JSON.stringify(context.policy) !== JSON.stringify(captureAssessmentPolicy())) {
@@ -756,16 +785,13 @@ function assertCurrentAnalysisContext(context) {
 
 var SAMPLE_STATUS_CONFIG = {
     insufficient: {
-        label: "No scorable sample",
-        minWords: 0
+        label: "No scorable sample"
     },
     limited: {
-        label: "Limited sample",
-        minWords: 8
+        label: "Limited sample"
     },
     scorable: {
-        label: "Scorable sample",
-        minWords: 30
+        label: "Scorable sample"
     }
 };
 
@@ -1056,14 +1082,14 @@ function initializeGradeLevelFeature() {
 function hasSentenceEndingPunctuation(text) {
     var cleaned = stripCorrectionMarkdown(text || "").trim();
     if (!cleaned) return false;
-    cleaned = cleaned.replace(/[\s"')\]}]+$/g, "");
+    cleaned = cleaned.replace(/[\s"'’”)\]}]+$/g, "");
     return /[.!?]$/.test(cleaned);
 }
 
 function hasCompleteClause(text) {
     var cleaned = stripCorrectionMarkdown(text || "").replace(/\r\n?|\n/g, " ").trim().toLowerCase();
     if (!cleaned) return false;
-    var words = cleaned.match(/\b[a-z][a-z'\-]*\b/g);
+    var words = writingWords(cleaned);
     if (!words || words.length < 4) return false;
 
     var subjectPattern = /\b(i|you|he|she|it|we|they|my|our|the|a|an|this|that|these|those|there|students?|children|child|teacher|person|people|friend|family|boy|girl|dog|cat|animal|character|story)\b/;
@@ -1224,12 +1250,18 @@ function applyEligibilityToDetailed(detailed, eligibility) {
 
 // ── Grade level result note ──
 // FIX O5: Display "Grade X" not "Grade: Grade X"
+function isPartialFeedback(result) {
+    return result?.assessment?.version === 1 ? result.assessment.status === 'partial'
+        : !!(result && result.overall == null && result.sampleStatus?.label === 'Partial feedback');
+}
+
 function updateGradeLevelResultNote() {
     var el = document.getElementById("gradeLevelResultNote");
     if (!el) return;
     var profile = latestAnalysisData && latestAnalysisData.assessmentPolicy
         ? latestAnalysisData.assessmentPolicy.gradeProfile : getGradeProfile(latestAnalysisData && latestAnalysisData.gradeLevel);
-    el.textContent = latestAnalysisData && latestAnalysisData.overall == null
+    el.textContent = isPartialFeedback(latestAnalysisData) ? 'Ungraded · ' + (profile.gradeLabel || profile.label)
+        : latestAnalysisData && latestAnalysisData.overall == null
         ? (profile.gradeLabel || profile.label) + " practice • More writing needed"
         : "Scored using " + (profile.gradeLabel || profile.label) + " expectations.";
 }
@@ -1256,7 +1288,7 @@ function updateScoreDisplay(data) {
     }
     if (data.overall == null) {
         overallScoreEl.textContent = statusData ? statusData.label : "Not scored";
-        noteEl.textContent = "A full percentage is hidden until there is enough writing to score fairly.";
+        noteEl.textContent = isPartialFeedback(data) ? "Only assessed categories are shown. No overall grade was assigned." : "A full percentage is hidden until there is enough writing to score fairly.";
     } else {
         overallScoreEl.textContent = data.overall + "%";
         noteEl.textContent = weightingText;
@@ -2029,7 +2061,10 @@ async function extractTextFromSelectedImage(isAutomatic) {
         if (selectedImageExtractionPromise) return selectedImageExtractionPromise;
     }
 
-    var context = isAutomatic ? activeAnalysisContext : { input: captureCurrentWritingContext(), cancelled: false };
+    var context = isAutomatic ? activeAnalysisContext : {
+        input: captureCurrentWritingContext(), cancelled: false, revision: writingRevision,
+        workspace: wftStoragePrefix, account: googleUser?.id
+    };
     if (!isAutomatic) {
         activeAnalysisContext = context;
         cancelAnalysis = false;
@@ -2099,7 +2134,11 @@ async function extractTextFromSelectedImage(isAutomatic) {
             document.getElementById("studentWriting").focus();
             return combinedText;
         } catch (e) {
-            if (activeAnalysisContext === context) setOcrStatus(e.message || "Text extraction failed.", "error");
+            if (activeAnalysisContext === context) {
+                var retryNote = !isAutomatic && !cancelAnalysis && e.status !== 401 && e.status !== 402
+                    ? ' The service may have processed this request. Choose Extract Text to retry this page.' : '';
+                setOcrStatus((e.message || "Text extraction failed.") + retryNote, "error");
+            }
             throw e;
         } finally {
             if (activeAnalysisContext === context) {
@@ -2167,9 +2206,9 @@ function getStrictnessRuleForPrompt(strictness, optGradeProfile) {
     return base;
 }
 
-function buildStep1Prompt(text, optGradeProfile) {
+function buildStep1Prompt(text, optGradeProfile, strictness) {
     var profile = optGradeProfile || getGradeProfile();
-    var strictness = getGrammarStrictness();
+    if (strictness == null) strictness = getGrammarStrictness();
     var strictnessRule = getStrictnessRuleForPrompt(strictness, profile);
     return [
         "You are checking a " + profile.audience + "'s writing for grammar accuracy.",
@@ -2812,6 +2851,11 @@ function cleanNoticeRowsForDisplay(key, item, rows) {
 }
 
 function buildStudentFeedbackForCategory(key, item) {
+    if (item?.review) return {
+        teacherComment:'Check the correction with your teacher before grading.',
+        noticeRows:[{area:'Grammar', comment:'A change needs review. No grammar score was assigned.'}],
+        growthTip:'Compare the original and corrected writing. Check that your meaning stayed the same.'
+    };
     var displayItem = copyFeedbackItemForDisplay(key, item || {});
     var rows = buildNoticeRowsForCategory(key, displayItem);
     rows = cleanNoticeRowsForDisplay(key, displayItem, rows);
@@ -3089,7 +3133,7 @@ function getAuditScoreBandLabel(score) {
 }
 
 function getAuditScoreSource(key, item, data) {
-    if (key === "Grammar") return "Computed error density plus grammar pattern analysis.";
+    if (key === "Grammar") return data?.assessment?.review || "Computed error density plus grammar pattern analysis.";
     if (key === "Flow") return "Computed sentence variety, repeated starters, sentence length pattern, and rhythm notes.";
     if (key === "Neatness") return item && item.notAssessedReason ? "Image source check skipped handwriting neatness scoring." : "Image-based handwriting sub-scores converted into student-friendly comments.";
     if (key === "Ideas & Details") return "Rubric evidence plus word-count adjustment when the target is enabled.";
@@ -3295,11 +3339,12 @@ function renderTeacherAuditView(data) {
 }
 
 function formatGrammarCalc(calc) {
+    if (calc.grammarScore == null) return escapeHtml(calc.weightedCalculation);
     var densityClass = calc.errorDensity > 20 ? "error" : (calc.errorDensity > 10 ? "warn" : "success");
     return '' +
         '<table class="calc-table">' +
-            '<tr><td>Bolded correction segments</td><td>' + calc.totalErrors + '</td></tr>' +
-            '<tr><td>Error counting method</td><td>Count the bolded correction segments in the corrected story.</td></tr>' +
+            '<tr><td>Grammar correction groups</td><td>' + calc.totalErrors + '</td></tr>' +
+            '<tr><td>Error counting method</td><td>Compare the two texts. Count adjacent word changes together. Exclude punctuation-only edits.</td></tr>' +
             '<tr><td>Corrected story word count</td><td>' + calc.wordCount + '</td></tr>' +
             '<tr><td>Error density formula</td><td>(total errors / word count) x 100</td></tr>' +
             '<tr><td>Error density</td><td class="' + densityClass + '">' + calc.errorDensity.toFixed(2) + '</td></tr>' +
@@ -4095,7 +4140,7 @@ function buildNotebookActionChecklist(data, fallbackChecklist, fallbackNextTime,
 }
 
 function getLowestNotebookCategory(categoryScores) {
-    var labels = getActiveCategoryKeys();  // Dynamic based on settings + photos
+    var labels = CATEGORY_KEYS.concat("Neatness");
     var lowest = null;
     var lowestScore = Infinity;
     for (var i = 0; i < labels.length; i++) {
@@ -4110,7 +4155,7 @@ function getLowestNotebookCategory(categoryScores) {
 }
 
 function getHighestNotebookCategory(categoryScores) {
-    var labels = getActiveCategoryKeys();  // Dynamic based on settings + photos
+    var labels = CATEGORY_KEYS.concat("Neatness");
     var highest = null;
     var highestScore = -Infinity;
     for (var i = 0; i < labels.length; i++) {
@@ -4201,9 +4246,9 @@ function getGoalPlan(data) {
 }
 
 
-function getNotebookCategoryPrintData(key, item) {
+function getNotebookCategoryPrintData(key, item, saved) {
     item = item || {};
-    var feedback = buildStudentFeedbackForCategory(key, item);
+    var feedback = saved ? item : buildStudentFeedbackForCategory(key, item);
     var rows = feedback.noticeRows || [];
     var noticed = "No assessment note available yet.";
     if (rows && rows.length) {
@@ -4216,7 +4261,7 @@ function getNotebookCategoryPrintData(key, item) {
     };
 }
 
-function renderNotebookDetailedAssessment(detailed) {
+function renderNotebookDetailedAssessment(detailed, saved) {
     if (!detailed || !detailed.categories) {
         return '<div class="category"><div class="category-header"><span class="category-name">Detailed Assessment</span><span class="score-badge">--</span></div><div class="evidence-block"><strong>Teacher Comment:</strong> No assessment data.</div><div class="tip-block"><strong>Tip:</strong> Analyze the writing first to create a notebook summary.</div></div>';
     }
@@ -4243,7 +4288,7 @@ function renderNotebookDetailedAssessment(detailed) {
         var hasNumericScore = score != null;
         var scoreLabel = hasNumericScore ? (escapeHtml(String(item.score)) + " / " + RUBRIC_MAX) : "Missing";
         var width = score != null ? Math.max(0, Math.min(100, Math.round((score / RUBRIC_MAX) * 100))) : 0;
-        var printData = getNotebookCategoryPrintData(key, item);
+        var printData = getNotebookCategoryPrintData(key, item, saved);
         html += '<div class="category">';
         html += '<div class="category-header"><span class="category-name">' + escapeHtml(label) + '</span><span class="score-badge">' + scoreLabel + '</span></div>';
         html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + width + '%"></div></div>';
@@ -5380,7 +5425,7 @@ function buildNotebookReconstructionDataFromSession(session) {
             strength: savedGrowGoal.strength || detailedFeedback.strength || feedback.strength || "",
             titleSuggestion: detailedFeedback.titleSuggestion || session.title || ""
         },
-        categoryScores: session.categoryScores || {},
+        categoryScores: reportCategories(session) || {},
         flowData: session.flowData || null,
         writingGenreInfo: getWritingGenreInfoFromSession(session),
         writingGenre: session.writingGenre || "",
@@ -5390,7 +5435,7 @@ function buildNotebookReconstructionDataFromSession(session) {
         correctedText: session.correctedPlainText || stripCorrectionMarkdown(session.correctedMarkup || "") || "",
         teacherCommentFallback: feedback.closing || feedback.nextTime || "",
         sampleStatus: session.sampleStatus || null,
-        overall: session.overall,
+        overall: reportOverall(session),
         isPortfolioReconstruction: true
     };
 }
@@ -5799,7 +5844,14 @@ function findPortfolioSession(studentName, sessionId) {
 
 function renderNotebookDetailedAssessmentFromSavedSession(session) {
     session = session || {};
-    var scores = session.categoryScores || {};
+    var scores = reportCategories(session) || {};
+    if (session.assessment?.version === 1 && session.detailedFeedback?.categories) {
+        var categories = {};
+        Object.keys(session.detailedFeedback.categories).forEach(function(key) {
+            categories[key] = Object.assign({}, session.detailedFeedback.categories[key], {score:scores[key]});
+        });
+        return renderNotebookDetailedAssessment({categories}, true);
+    }
     var order = [
         ["Ideas & Details", "Ideas & Details"],
         ["Flow", "Flow"],
@@ -5847,8 +5899,9 @@ function buildNotebookPrintHtmlFromPortfolioSession(studentName, session) {
     var strength = sanitizeGenreReferenceInFeedback(feedback.strength || "Saved portfolio entry.", genreInfo);
     var growGoal = sanitizeGenreReferenceInFeedback(feedback.growGoal || feedback.nextTime || "Review the corrected writing and improve one focus area.", genreInfo);
     var teacherComment = sanitizeGenreReferenceInFeedback(feedback.closing || feedback.nextTime || "Review the saved feedback from this portfolio entry.", genreInfo);
-    var wordCountText = countWords(originalText) + " words";
-    var scoreText = session.overall == null ? "Not scored" : (session.overall + "%");
+    var wordCountText = session.assessment && session.targetWords > 0
+        ? reportedWords(session) + " / " + session.targetWords : reportedWords(session) + " words";
+    var scoreText = isPartialFeedback(session) ? "Partial feedback" : reportOverall(session) == null ? "Not scored" : (reportOverall(session) + "%");
 
     return ''
         + '<div class="page page-1 auto-fit-page">'
@@ -6099,6 +6152,10 @@ async function reassessPortfolioSession(studentName, sessionId) {
     var reassessGenreSelect = document.getElementById("writingGenreSelect");
     if (reassessGenreSelect) reassessGenreSelect.value = "__auto__";
     activePortfolioReassessmentSource = { sourceStudentName: studentName, sourceSessionId: sessionId };
+    if (typeof wftReports !== 'undefined' && wftReports) {
+        const source=wftReports.portfolio[studentName]?.sessions.find(row=>row.id===sessionId);
+        if (source) activePortfolioReassessmentSource.sourceVersion=stableStringify(source);
+    }
     if (wftWritingDraft.studentId) activePortfolioReassessmentSource.sourceStudentId = wftWritingDraft.studentId;
     wftFinishWritingReplacement();
     var reassessmentDraft = wftWritingDraft, reassessmentUndo = wftWritingDraft.undo, reassessmentSnapshot = JSON.stringify(wftDraftSnapshot());
@@ -6332,6 +6389,7 @@ async function copyUnassignedWriting() {
 }
 
 function reportTargetDescription(result) {
+    if (isPartialFeedback(result)) return ' · Partial feedback · Ungraded';
     if (!result || isPracticeNotebook(result)) return '';
     var policy = result.assessmentPolicy || {};
     var target = policy.targetWords != null ? policy.targetWords : result.targetWords;
@@ -6436,7 +6494,7 @@ function refreshTeacherWorkflow(checkedRecovery) {
     document.querySelector('#reportTools a[href="#resultActions"]').textContent =
         unassigned ? 'Jump to print' : 'Jump to save or print';
     document.getElementById('reportWriter').textContent = latestAnalysisData
-        ? (resultOwner || 'Unassigned writing') + ' · Grade ' + grade + reportTargetDescription(latestAnalysisData) + ' · '
+        ? (failedWritingInput ? 'Previous report · ' : '') + (resultOwner || 'Unassigned writing') + ' · Grade ' + grade + reportTargetDescription(latestAnalysisData) + ' · '
             + (unassigned ? 'No portfolio save' : latestAnalysisData.cacheMissing ? 'Portfolio copy unavailable · Check Drive' : latestAnalysisData.removedFromPortfolio ? 'Removed from portfolio · Draft kept' : sameReport ? 'Waiting to save' : wftSyncState.pendingPortfolioPush ? 'Drive sync pending'
             : lastSyncedPortfolioSessionSignature && lastSyncedPortfolioSessionSignature === getCurrentPortfolioSessionSignature() ? 'Saved' : 'Check save status')
         : '';
@@ -6457,6 +6515,7 @@ function clearDisplayedAnalysis() {
     correctedHtmlForDiff = "";
     originalTextForDiff = "";
     updateScoreDisplay(null);
+    document.getElementById("changeNotes").textContent = "";
     document.getElementById("correctedStory").textContent = "No corrected story yet.";
     document.getElementById("detailedAssessment").textContent = "Analyze the current writing for feedback.";
     document.getElementById("growGoalBox").textContent = "No grow goal yet.";
@@ -6469,6 +6528,7 @@ function syncUiState(history) {
     var btn = document.getElementById("analyzeBtn");
     var stopBtn = document.getElementById("stopAnalysisBtn");
     if (!ta || !btn) return;
+    if (writingRetry && !currentAttempt(writingRetry)) clearWritingRetry();
     if (failedWritingInput && !isCurrentWritingContext(failedWritingInput)) dismissObsoleteAnalysisIssue();
     if (latestAnalysisData && !isCurrentWritingContext(latestAnalysisData.inputContext)) {
         clearDisplayedAnalysis();
@@ -6488,6 +6548,7 @@ function syncUiState(history) {
 
 
 function clearAnalysisDiagnostics(keepPendingNotice) {
+    clearWritingRetry();
     failedWritingInput = null;
     document.getElementById('teacherReviewDetails').open = false;
     ['step1Raw', 'step3Raw', 'grammarCalc', 'debugRaw', 'diagnosticOwner'].forEach(function(id) {
@@ -6509,6 +6570,7 @@ function dismissObsoleteAnalysisIssue() {
 }
 
 function reportAnalysisIssue(message, settings) {
+    clearWritingRetry();
     failedWritingInput = null;
     document.getElementById('analysisIssue').hidden = false;
     document.getElementById('analysisSettings').hidden = !settings;
@@ -6534,183 +6596,6 @@ function setLoadingButtonState(button, isLoading, busyLabel) {
 }
 
 
-function applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, actualWords, targetWords, gradeProfile) {
-    var correctedText = parsed1.correctedStory || text;
-    var correctedWordCount = countWords((parsed1.correctedStory || "").replace(/\*\*/g, ""));
-    if (!correctedWordCount) correctedWordCount = countWords(text);
-    var totalErrors = parsed1.errorCounts.grammar + parsed1.errorCounts.punctuation + parsed1.errorCounts.spelling;
-    var errorDensity = correctedWordCount ? (totalErrors / correctedWordCount) * 100 : 0;
-    var grammarScore = grammarDensityBand(errorDensity, gradeProfile);
-
-    parsed1.quickRubric["Grammar"] = parsed1.quickRubric["Grammar"] || { score: grammarScore, reason: softFallback("Grammar", actualWords, targetWords) };
-    parsed1.quickRubric["Grammar"].score = eligibility["Grammar"] ? grammarScore : null;
-
-    if (!detailed.categories["Grammar"]) {
-        detailed.categories["Grammar"] = {
-            score: eligibility["Grammar"] ? grammarScore : null,
-            evidence: "Grammar patterns in the piece still need support.",
-            growthTip: "Slow down and check verb tense and sentence correctness before you finish.",
-            contentOrganization: "",
-            sentenceVariety: ""
-        };
-    } else {
-        detailed.categories["Grammar"].score = eligibility["Grammar"] ? grammarScore : null;
-    }
-    if (detailed.categories["Grammar"]) {
-        detailed.categories["Grammar"].scoreBasis = buildGrammarScoreBasis(totalErrors, correctedWordCount, errorDensity);
-        detailed.categories["Grammar"].totalErrors = totalErrors;
-        detailed.categories["Grammar"].wordCount = correctedWordCount;
-        detailed.categories["Grammar"].errorDensity = errorDensity;
-        detailed.categories["Grammar"].patternNotes = buildGrammarPatternNotes(grammarScore, text, parsed1.correctedStory || correctedText || text);
-    }
-    return { totalErrors: totalErrors, correctedWordCount: correctedWordCount, errorDensity: errorDensity, grammarScore: grammarScore };
-}
-
-function reconcileDetailedAnalysis(parsed1, detailed, text, flowData, eligibility) {
-    // Use dynamic category keys to include Neatness if present
-    var activeKeys = getActiveCategoryKeys();
-    for (var inheritIndex = 0; inheritIndex < activeKeys.length; inheritIndex++) {
-        var inheritKey = activeKeys[inheritIndex];
-        if (!detailed.categories[inheritKey] && parsed1.quickRubric[inheritKey]) {
-            var qr = parsed1.quickRubric[inheritKey];
-            detailed.categories[inheritKey] = buildInheritedCategory(inheritKey, qr);
-        }
-    }
-
-    // Inherit absent categories before eligibility creates unscored display placeholders.
-    applyEligibilityToDetailed(detailed, eligibility);
-    polishFeedback(parsed1.quickRubric, detailed, text, parsed1.correctedStory, flowData);
-
-    fillQuickRubricReasons();
-
-    detailed.categories["Flow"].sentenceVariety = "";
-    detailed.categories["Flow"].flowPattern = detailed.categories["Flow"].flowPattern || buildFlowPatternSummary(flowData);
-    detailed.categories["Flow"].patternNotes = detailed.categories["Flow"].patternNotes || buildFlowPatternNotes(flowData);
-    if (!detailed.categories["Flow"].growthTip) detailed.categories["Flow"].growthTip = parsed1.flowTip;
-
-    function buildInheritedCategory(inheritKey, qr) {
-        if (inheritKey === "Neatness") {
-            return buildInheritedNeatnessCategory(qr);
-        } else {
-            return {
-                score: qr.score,
-                evidence: "",
-                growthTip: qr.reason || "",
-                contentOrganization: "",
-                sentenceVariety: "",
-                rawBody: ""
-            };
-        }
-    }
-
-    function buildInheritedNeatnessCategory(qr) {
-        // For Neatness the quick rubric 'reason' is an observation (evidence),
-        // and 'growthTip' is the separate actionable tip from the image prompt.
-        return {
-            score: qr.score,
-            evidence: qr.reason || "",
-            growthTip: qr.growthTip || "",
-            contentOrganization: "",
-            sentenceVariety: "",
-            rawBody: "",
-            subScores: qr.subScores || null,
-            sourceType: qr.sourceType || "",
-            notAssessedReason: qr.notAssessedReason || "",
-            scoreBasis: qr.scoreBasis || ""
-        };
-    }
-
-    function fillQuickRubricReasons() {
-        for (var i = 0; i < CATEGORY_KEYS.length; i++) {
-            var key = CATEGORY_KEYS[i];
-            if (!parsed1.quickRubric[key] || !parsed1.quickRubric[key].reason) {
-                var dKey = detailed.categories[key];
-                parsed1.quickRubric[key] = {
-                    score: dKey ? dKey.score : null,
-                    reason: dKey && dKey.growthTip ? dKey.growthTip : getEvidenceNote(key)
-                };
-            }
-        }
-    }
-}
-
-function buildAnalysisCategoryScores(parsed1, detailed, eligibility, grammarScore) {
-    var scores = {};
-    for (var i = 0; i < CATEGORY_KEYS.length; i++) {
-        var key = CATEGORY_KEYS[i];
-        if (!eligibility[key]) {
-            scores[key] = null;
-        } else if (detailed.categories[key]) {
-            // A present category with a Missing score must not inherit a scored quick item.
-            scores[key] = detailed.categories[key].score;
-        } else if (key === "Grammar") {
-            scores[key] = grammarScore;
-        } else {
-            scores[key] = parsed1.quickRubric[key] ? parsed1.quickRubric[key].score : null;
-        }
-    }
-    if (shouldAssessNeatness()) {
-        scores["Neatness"] = detailed.categories["Neatness"] ? detailed.categories["Neatness"].score : (parsed1.quickRubric["Neatness"] ? parsed1.quickRubric["Neatness"].score : null);
-    }
-    return scores;
-}
-
-function reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibility, actualWords, policy) {
-    var adjustment = applyWordCountToIdeas(parsed1, detailed, actualWords, policy.targetWords, policy.gradeProfile);
-    applyComputedFlowToFlow(parsed1, detailed, flowData);
-    applyOrganizationFallback(parsed1, detailed, eligibility);
-    var grammarAudit = applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, actualWords, policy.targetWords, policy.gradeProfile);
-    reconcileDetailedAnalysis(parsed1, detailed, text, flowData, eligibility);
-    var categoryScores = buildAnalysisCategoryScores(parsed1, detailed, eligibility, grammarAudit.grammarScore);
-    var terms = [];
-    var overall = computeOverallScore(categoryScores, policy.gradeProfile, terms);
-    grammarAudit.weightedCalculation = terms.total
-        ? 'Weighted score = (' + terms.join(' + ') + ') ÷ ' + terms.total
-            + ' (sum of included weights). Skip unscored categories. Round once to ' + overall + '%.'
-        : 'No weighted score. No scored categories.';
-    var goalPlan = getGoalPlan({ categoryScores: categoryScores, detailed: detailed });
-    detailed.growGoal = goalPlan.growGoal;
-    detailed.nextTime = goalPlan.nextTime;
-    return {
-        overall: overall,
-        categoryScores: categoryScores,
-        quickRubric: parsed1.quickRubric,
-        detailed: detailed,
-        correctedStory: parsed1.correctedStory || text,
-        flowData: flowData,
-        wordCountAdjustment: adjustment,
-        categoryEligibility: eligibility,
-        grammarAudit: grammarAudit
-    };
-}
-
-function buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampleStatus, assessment) {
-    var policy = context.policy;
-    var gradeProfile = policy.gradeProfile;
-    var data = {
-        inputContext: context.input,
-        assessmentPolicy: policy,
-        overall: assessment.overall,
-        gradeLevel: gradeProfile.grade,
-        gradeLabel: gradeProfile.gradeLabel || gradeProfile.label,
-        gradeTier: gradeProfile.tier,
-        gradeProfileVersion: GRADE_PROFILE_VERSION,
-        actualWords: actualWords,
-        targetWords: policy.targetWords,
-        categoryScores: assessment.categoryScores,
-        quickRubric: assessment.quickRubric,
-        detailed: assessment.detailed,
-        correctedStory: assessment.correctedStory || text,
-        writingGenre: writingGenreInfo,
-        sampleStatus: sampleStatus,
-        flowData: assessment.flowData || null,
-        wordCountAdjustment: assessment.wordCountAdjustment || null,
-        categoryEligibility: assessment.categoryEligibility || null
-    };
-    if (sampleStatus.status === "scorable") data.grammarAudit = assessment.grammarAudit;
-    return data;
-}
-
 function checkReportDestination(context) {
     var guard = context.pendingGuard;
     if (guard && (manualSyncInProgress || guard.pending !== getPendingPortfolioSync()
@@ -6723,7 +6608,9 @@ function presentAnalysisResult(data, text) {
     document.getElementById('diagnosticOwner').textContent = data.inputContext.studentName || 'Unassigned writing';
     ensureNotebookGuide(data, text);
     updateScoreDisplay(data);
-    setWftSanitizedInnerHtml("correctedStory", renderCorrected(text, data.correctedStory));
+    var record = data.assessment;
+    document.getElementById('changeNotes').textContent = correctionNote(record);
+    setWftSanitizedInnerHtml("correctedStory", renderCorrectionMarkdown(data.correctedStory));
     renderDetailedAssessment(data.detailed);
     renderTeacherAuditView(data);
 }
@@ -6780,7 +6667,7 @@ function renderScoredAnalysisDebug(data, parsed1, step1, step2, step3) {
     overviewLines.push("Sample status: " + sampleStatus.label + " | " + sampleStatus.reason);
     overviewLines.push("Target words: " + (targetWords > 0 ? targetWords : "Off") + " | Actual words: " + actualWords);
     if (parsed1.sentenceCount != null) overviewLines.push("Sentences: " + parsed1.sentenceCount + (parsed1.wordsPerSentence ? " | Avg length: " + parsed1.wordsPerSentence : ""));
-    overviewLines.push("Errors found: " + totalErrors + " bolded correction segments");
+    overviewLines.push(data.assessment.review || "Grammar correction groups: " + totalErrors);
     if (flowData && flowData.sentenceCount) {
         overviewLines.push("Flow: " + flowData.flowRating + " | Sentence Variety Pattern: " + flowData.varietyLabel + " (" + flowData.varietyScore + "/100)");
         overviewLines.push("Sentence pattern: " + flowData.bandSummary + " | Shortest: " + flowData.shortest + " | Longest: " + flowData.longest);
@@ -6820,12 +6707,9 @@ function beginWritingAnalysis(btn, stopBtn, policy) {
 }
 
 function applyCorrectedWritingMetrics(parsed1, correctedText) {
-    parsed1.errorCounts.grammar = countBoldedSegments(correctedText);
-    parsed1.errorCounts.punctuation = 0;
-    parsed1.errorCounts.spelling = 0;
     var correctedPlainText = stripCorrectionMarkdown(correctedText);
     var correctedSentences = splitSentences(correctedPlainText);
-    var flowData = analyzeSentenceVariety(getSentenceLengths(correctedPlainText), correctedSentences);
+    var flowData = analyzeSentenceVariety(correctedSentences.map(countWords), correctedSentences);
     parsed1.sentenceCount = flowData.sentenceCount;
     parsed1.wordsPerSentence = flowData.average ? flowData.average.toFixed(1) + " words each" : "";
     parsed1.varietyScore = flowData.varietyScore;
@@ -6865,11 +6749,22 @@ function showWritingAnalysisFailure(context, e) {
         message = /No API key found/i.test(message) ? "Add an OpenRouter API key in Settings to analyze this writing."
             : "The AI service rejected your key. Check it in Settings.";
     } else if (e.status === 402 || /OpenRouter error 402|enough credits/.test(message)) message = "Check your OpenRouter credit balance before analyzing again.";
-    else if (e.status === 429 || /429|rate.limit/i.test(message)) message = "The AI service is busy. Wait a moment, then try Analyze again.";
-    else if (e.kind === "network" || e.status === 408 || e.status >= 500 || /timed out|network|Failed to fetch|OpenRouter error 5/i.test(message)) message = "The AI service did not respond. Check your connection and try Analyze again.";
+    else if (e.status === 429 || /429|rate.limit/i.test(message)) message = "The AI service is busy.";
+    else if (e.kind === "network" || e.status === 408 || e.status >= 500 || /timed out|network|Failed to fetch|OpenRouter error 5/i.test(message)) message = "The AI service did not respond. Check your connection.";
     else message = "Analysis could not finish. Your writing is still here. Check Settings and try again.";
+    var canRetry = context.phase && !context.cancelled && !cancelAnalysis && currentAttempt(context) &&
+        !settings && e.status !== 402 && !/could not be saved|Pending report changed|cancelled by user/i.test(e.message);
+    if (canRetry) {
+        if (e.kind === 'incomplete') message = 'The service did not return a usable ' + context.phase + ' response.';
+        message += e.status === 429 ? ' Retry this step when ready.' : ' The service may have processed this request. Retry this step?';
+    }
+    if (canRetry && latestAnalysisData) message += ' The previous report is still displayed.';
     document.getElementById("debugRaw").textContent = (reason ? reason[0] + ': ' : '') + message;
     reportAnalysisIssue(message, settings);
+    if (canRetry) {
+        writingRetry = context;
+        document.getElementById('analysisRetry').hidden = false;
+    }
     if (!/Pending report changed|could not be saved/i.test(e.message)) failedWritingInput = captureCurrentWritingContext();
 }
 
@@ -6941,7 +6836,8 @@ function acceptExtractedWritingText(context, text) {
 }
 
 // All interactive entry points, including the shortcut, use this guard.
-async function requestWritingAnalysis() {
+async function requestWritingAnalysis(request) {
+    var retry = request && request === writingRetry ? request : null;
     if (wftIdentityFailure) return false;
     if (isAnalyzing || !requireValidWordTarget()) return;
     async function run(lock) {
@@ -6975,7 +6871,11 @@ async function requestWritingAnalysis() {
                 || stored !== wftLocal.getItem(PENDING_PORTFOLIO_SYNC_KEY)) throw new Error('Pending report changed');
             if (choice === 'alternative') { manualSaveToDrive(); return; }
         }
-        await analyzeWriting({ pending: pending, stored: stored });
+        if (retry && (retry !== writingRetry || !currentAttempt(retry))) {
+            reportAnalysisIssue('This writing or its settings changed. Start a new analysis.');
+            return;
+        }
+        await analyzeWriting({ pending: pending, stored: stored }, retry);
     }
     try {
         if (navigator.locks) await navigator.locks.request(wftStoragePrefix + 'wft-report-analysis', { ifAvailable: true }, run);
@@ -6985,7 +6885,7 @@ async function requestWritingAnalysis() {
     }
 }
 
-async function analyzeWriting(guard) {
+async function analyzeWriting(guard, retry) {
     if (isAnalyzing || !requireValidWordTarget()) return;
     var text = document.getElementById("studentWriting").value.trim();
     var policy = captureAssessmentPolicy();
@@ -6998,9 +6898,15 @@ async function analyzeWriting(guard) {
     var btn = document.getElementById("analyzeBtn"), stopBtn = document.getElementById("stopAnalysisBtn");
     var context = beginWritingAnalysis(btn, stopBtn, policy);
     context.pendingGuard = guard;
+    context.workspace = wftStoragePrefix;
+    context.account = googleUser?.id;
+    context.revision = writingRevision;
+    var steps = context.steps = retry ? retry.steps : {};
+    // Reparse cached replies so scoring adjustments are never applied twice.
 
     try {
         if (!text) {
+            context.phase = 'text extraction';
             text = String(await extractTextFromSelectedImage(true) || "").trim();
             assertCurrentAnalysisContext(context);
             if (!acceptExtractedWritingText(context, text)) return;
@@ -7022,25 +6928,33 @@ async function analyzeWriting(guard) {
             return;
         }
 
-        var step1 = await callOpenRouter(model, buildStep1Prompt(text, gradeProfile));
+        context.phase = 'correction';
+        var step1 = steps.correction || await callOpenRouter(model, buildStep1Prompt(text, gradeProfile, policy.grammarStrictness));
         assertCurrentAnalysisContext(context);
-        var parsed1 = parseStep1(step1, text, targetWords);
+        requireCorrection(step1, text);
+        var parsed1 = parseStep1(step1, context.input.writingText, targetWords);
+        steps.correction = step1;
 
         var correctedText = parsed1.correctedStory || text;
         var flowData = applyCorrectedWritingMetrics(parsed1, correctedText);
 
-        var step2 = await callOpenRouter(model, buildStep2Prompt(text, correctedText, targetWords, actualWords, gradeProfile, writingGenreInfo));
+        context.phase = 'quick rubric';
+        var step2 = steps.quick || await callOpenRouter(model, buildStep2Prompt(text, correctedText, targetWords, actualWords, gradeProfile, writingGenreInfo));
         assertCurrentAnalysisContext(context);
         parsed1.quickRubric = parseStep2QuickRubric(step2, text, targetWords);
+        requireRubric(step2, parsed1.quickRubric, true);
+        steps.quick = step2;
         var eligibility = getCategoryEligibility(sampleStatus);
         applyEligibilityToQuickRubric(parsed1.quickRubric, eligibility);
 
         // If neatness is enabled and we have an image, do image-based neatness assessment.
         // Store it separately until after Step 3 parsing so the parser cannot overwrite the sub-scores.
         var pendingNeatnessDetail = null;
-        if (shouldAssessNeatness() && selectedImageDataUrl) {
-            var neatnessResult = await assessNeatnessFromImage(selectedImageDataUrl, model);
+        if (policy.neatnessActive && selectedImageDataUrl) {
+            context.phase = 'neatness assessment';
+            var neatnessResult = 'neatness' in steps ? cloneWftJson(steps.neatness) : await assessNeatnessFromImage(selectedImageDataUrl, model);
             assertCurrentAnalysisContext(context);
+            steps.neatness = neatnessResult ? cloneWftJson(neatnessResult) : null;
             if (neatnessResult) {
                 parsed1.quickRubric["Neatness"] = neatnessResult.quickRubric;
                 pendingNeatnessDetail = buildPendingNeatnessDetail(neatnessResult);
@@ -7048,9 +6962,12 @@ async function analyzeWriting(guard) {
         }
 
         var detailInput = prepareWritingAnalysisDetailInput(parsed1.quickRubric, flowData);
+        context.phase = 'detailed feedback';
         var step3 = await callOpenRouter(model, buildStep3Prompt(correctedText, detailInput.quickRubricText, flowData, targetWords, actualWords, gradeProfile, writingGenreInfo, text, detailInput.notebookGuidePriorities));
         assertCurrentAnalysisContext(context);
         var detailed = parseWritingAnalysisDetail(step3, text, writingGenreInfo, pendingNeatnessDetail);
+        requireRubric(step3, detailed.categories, false);
+        context.phase = '';
 
         var assessment = reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibility, actualWords, policy);
 
@@ -7110,6 +7027,7 @@ var targetWordCountInput = document.getElementById("targetWordCount");
 var useWordCountTargetInput = document.getElementById("useWordCountTarget");
 var modelSelect = document.getElementById("modelSelect");
 modelSelect.value = DEFAULT_MODEL;
+function startWritingClass() {
 loadStudents();
 initializeStudentIdentity();
 loadSettingsFromLocalStorage();
@@ -7119,6 +7037,19 @@ populateStudentDropdown();
 // Grade initialization reads the active student, so restore the roster first.
 try { initializeGradeLevelFeature(); } catch (e) { wftDebugWarn('Grade init:', e); }
 refreshScoreWeightingDescription();
+}
+if (!wftSignInOnly && (localStorage.getItem(portfolioKey('expected')) || localStorage.getItem(portfolioKey('receipt')))) {
+    document.body.inert=true;
+    wftOpening=PortfolioConversion.reopen().then(()=>{
+        startWritingClass();
+        document.body.inert=false;
+        return true;
+    }).catch(e=>{
+        document.body.inert=false;
+        portfolioNotice('Recovery required. '+e.message+' No legacy writer was started.',true);
+        return false;
+    });
+} else startWritingClass();
 
 // Let the browser restore the scroll position for Back, then restore the keyboard path.
 document.getElementById('revisePractice').addEventListener('click', function() {
@@ -7148,6 +7079,8 @@ window.addEventListener('hashchange', function(event) {
 });
 
 studentWriting.addEventListener("input", function() {
+        writingRevision++;
+        clearWritingRetry();
     // Share only this keystroke's snapshot. The queued draft write checks
     // the current owner again after acquiring its lock.
     var history = getDeletionsData();
@@ -7246,6 +7179,7 @@ document.getElementById("extractTextBtn").addEventListener("click", function() {
         setOcrStatus(e && e.message ? e.message : "Text extraction failed.", "error");
     });
 });
+document.getElementById("analysisRetry").addEventListener("click", retryWritingStep);
 document.getElementById("analyzeBtn").addEventListener("click", requestWritingAnalysis);
 document.getElementById("stopAnalysisBtn").addEventListener("click", requestStopAnalysis);
 var printNotebookBtnTopEl = document.getElementById("printNotebookBtnTop");
@@ -7302,7 +7236,8 @@ window.addEventListener("resize", function() {
     writingResizeFrame = requestAnimationFrame(revealWritingCaret);
 });
 
-window.addEventListener("load", function() {
+window.addEventListener("load", async function() {
+    if (wftOpening && !(await wftOpening)) return;
     var ta = document.getElementById("studentWriting");
     initializeWritingDrafts();
     ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -7349,7 +7284,7 @@ window.addEventListener("load", function() {
     try { wftLocal.removeItem("wft_oauth_pending_action"); } catch (e) { }
 });
 
-syncUiState();
+if (!wftOpening) syncUiState();
 
 // When the browser restores this page from the back/forward cache (bfcache)
 // after an OAuth redirect, window.load does NOT fire again.  We must listen
@@ -7450,11 +7385,13 @@ document.addEventListener('visibilitychange', function() {
 })();
 
 // Initialize UI state
+if (!wftOpening) {
 updateAnalyzeBtnState();
 updateSyncPortfolioButtonState();
 
 /* Also update the status bar once on load */
 updateMeter();
+}
 
 // ── CROP FEATURES ──
 

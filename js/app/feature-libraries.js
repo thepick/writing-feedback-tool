@@ -2,7 +2,7 @@
 (function() {
     var libraries = {
         chart: { url: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js', global: 'Chart', label: 'Chart.js' },
-        zip: { url: 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', global: 'JSZip', label: 'JSZip' }
+        zip: { url: 'https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js', global: 'JSZip', label: 'JSZip', version: '3.10.2' }
     };
     var pending = {};
 
@@ -11,7 +11,13 @@
             return Promise.reject(new Error('Unknown feature library.'));
         }
         var library = libraries[name];
-        if (typeof window[library.global] === 'function') return Promise.resolve(window[library.global]);
+        function loaded() {
+            var api = window[library.global];
+            if (typeof api !== 'function' || (library.version && api.version !== library.version))
+                throw new Error(library.label + ' did not load the expected version. Reload and try again.');
+            return api;
+        }
+        if (typeof window[library.global] === 'function') return Promise.resolve().then(loaded);
         if (pending[name]) return pending[name];
 
         var request = new Promise(function(resolve, reject) {
@@ -35,7 +41,7 @@
             script.src = library.url;
             script.async = true;
             script.onload = function() {
-                finish(typeof window[library.global] === 'function' ? null : new Error(library.label + ' did not become available. Try the feature again.'));
+                try { loaded(); finish(); } catch (error) { finish(error); }
             };
             script.onerror = function() {
                 finish(new Error(library.label + ' could not load. Check your connection and try the feature again.'));

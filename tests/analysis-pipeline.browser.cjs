@@ -104,6 +104,8 @@ async function exercise(page, scenario) {
             if (scenario.mode === 'held' && scenario.boundary === kind) { enter(); await hold; }
             if (kind === 'ocr') return text;
             if (kind === 'neatness') return neatnessResponse();
+            // Each photo contributes a full page. Returning just the first page would be a truncated correction.
+            if (kind === 'correction' && scenario.mode === 'ocr-multiple') return '# Corrected Story\n' + text + '\n\n' + text;
             if (kind === 'correction') return '# Corrected Story\n' + (['corrections', 'strictness'].includes(scenario.mode) ? text.replace('walked', '**went**') : text);
             if (kind === 'rubric') return ['missing-quick', 'missing-both'].includes(scenario.mode) ? 'No assessment available.' : '**Quick Rubric:**\n' + core.map(key => '- ' + key + ': 8/10 - Add one clear detail.').join('\n');
             return detailedResponse();
@@ -216,7 +218,18 @@ async function exercise(page, scenario) {
     }, scenario);
 }
 
+const failedReplies = ['missing-detail', 'missing-quick', 'missing-both', 'malformed-detail', 'zero-detail',
+    'undefined-detail', 'absent-detail-score', 'native-timeout', 'native-retry'];
+
 function assertScoringResult(result, scenario) {
+    if (!result.data && failedReplies.includes(scenario.mode)) {
+        assert.equal(result.pendingRetained, true);
+        assert.deepEqual(result.effects, []);
+        assert.match(result.ui.debugRaw, /Retry this step/);
+        assert.equal(result.requests.length, scenario.mode.startsWith('native-') ? 1 :
+            ['missing-quick','missing-both'].includes(scenario.mode) ? 2 : 3);
+        return;
+    }
     if (['insufficient', 'limited', 'low-save-failure'].includes(scenario.mode)) { assert.equal(result.requests.length, 0); assert.equal(result.data.overall, null); assert.equal(Object.hasOwn(result.data, 'grammarAudit'), false); }
     if (scenario.mode === 'zero-detail') assert.equal(result.data.categoryScores.Flow, 0);
     if (scenario.mode === 'undefined-detail') { assert.equal(result.data.detailed.categories['Word Choice'].score, '[undefined]'); assert.equal(Object.hasOwn(result.data.detailed.categories['Word Choice'], 'score'), true); }
@@ -231,7 +244,7 @@ function assertScenarioResult(result, errors, scenario) {
     assert.equal(result.inputIdentity, true); assert.equal(result.policyIdentity, true); assert.equal(result.unsafeExecuted, false);
     assert.equal(result.busy, scenario.action === 'supersede');
     if (scenario.mode === 'held' || scenario.mode === 'publish-policy') assert.equal(result.pendingRetained, true);
-    assertScoringResult(result, scenario);
+    if (scenario.mode !== 'native-timeout' && scenario.mode !== 'native-retry') assertScoringResult(result, scenario);
     if (scenario.mode === 'reassessment') { assert.equal(result.pending.replaceSource.sourceSessionId, 'old'); assert.equal(result.data.inputContext.reassessmentSource, null); }
 }
 
@@ -249,9 +262,17 @@ async function runSide(browser, scenario, side) {
         await page.evaluate(() => { window.nativeParityTextRequest = callOpenRouter; window.nativeParityImageRequest = callOpenRouterImage; });
         if (side === 'original') await page.evaluate(source => {
             window.showTeacherReview = () => {}; // Old orchestration opened Debug for failures.
+            // Only the frozen harness still counts provider spans and reads live strictness.
+            window.countBoldedSegments = text => (text.match(/\*\*[^*\n]+\*\*/g) || []).length;
+            const density = grammarDensityBand;
+            window.grammarDensityBand = (value, profile) => density(value, profile, getGrammarStrictness());
             window.eval(source);
         }, reference);
         const result = await exercise(page, scenario);
+        if (side === 'refactored' && failedReplies.includes(scenario.mode)) {
+            assert.equal(result.data, null);
+            assertScoringResult(result, scenario);
+        }
         assertScenarioResult(result, errors, scenario);
         return result;
     } finally { await context.close(); }
@@ -267,7 +288,48 @@ async function runSide(browser, scenario, side) {
             }
             // Keep the frozen reference intact. Only the score explanation and error presentation changed.
             const [old, current] = structuredClone(observed);
+            // Compare all existing fields after verifying the new persisted audit record.
+            const audit = current.data?.assessment;
+            if (current.data) {
+                assert.equal(audit.version, 1);
+                // The original orchestration trimmed the source before parsing. Verify
+                // the real offsets, then compare its diagnostic text in trimmed coordinates.
+                const raw = current.data.inputContext.writingText;
+                const offset = raw.length - raw.trimStart().length;
+                for (const e of audit.edits) assert.equal(raw.slice(e.from,e.to),e.before);
+                if (offset) current.ui.debugRaw = current.ui.debugRaw.replace(/"(from|to)": (\d+)/g,
+                    (_,name,value)=>'"'+name+'": '+(Number(value)-offset));
+                assert.equal(audit.overall, current.data.overall);
+                assert.deepEqual(audit.categories, current.data.categoryScores);
+                delete current.data.assessment;
+                current.keyOrder.data = current.keyOrder.data.filter(k=>k!=='assessment');
+                for (const session of [current.saved,current.pending?.sessionData]) {
+                    if (!session?.assessment) continue;
+                    assert.deepEqual(session.assessment, audit);
+                    delete session.assessment;
+                }
+                for (const key of ['pendingBytes','portfolioBytes']) {
+                    if (!current[key]) continue;
+                    current[key] = JSON.stringify(JSON.parse(current[key],(key,v)=>key==='assessment'?undefined:v));
+                }
+                if (current.reconstructedNotebook && audit.status !== 'practice') {
+                    // Compare the new evidence grid with the actual saved feedback rather than legacy placeholders.
+                    const grid = /<div class="assessment-grid">[\s\S]*?(?=<\/div><div class="page auto-fit-page">)/;
+                    const section=current.reconstructedNotebook.match(grid)?.[0];
+                    assert(section && !section.includes('before printable notebook snapshots'));
+                    assert(section.includes('What I noticed:'));
+                    assert(old.reconstructedNotebook.includes('before printable notebook snapshots'));
+                    current.reconstructedNotebook=current.reconstructedNotebook.replace(grid,'');
+                    old.reconstructedNotebook=old.reconstructedNotebook.replace(grid,'');
+                }
+                if (current.reconstructedNotebook && current.saved.targetWords > 0 && audit.status !== 'practice') {
+                    const words = current.saved.actualWords;
+                    current.reconstructedNotebook = current.reconstructedNotebook.replace(
+                        '>' + words + ' / ' + current.saved.targetWords + '<', '>' + words + ' words<');
+                }
+            }
             if (current.data?.grammarAudit) {
+                current.ui.debugRaw = current.ui.debugRaw.replace(/Grammar correction groups: (\d+)/,'Errors found: $1 bolded correction segments');
                 const formula = current.data.grammarAudit.weightedCalculation?.replaceAll('&', '&amp;');
                 assert.ok(formula && current.ui.debugRaw.includes(formula));
                 assert.ok(current.ui.grammarCalc.includes(formula));
@@ -279,7 +341,18 @@ async function runSide(browser, scenario, side) {
                 assert.equal(current.ui.debugRaw, old.alerts[0]);
                 old.alerts.shift();
             }
-            assert.deepEqual(current, old, 'Original/refactored mismatch: ' + JSON.stringify(scenario));
+            if (failedReplies.includes(scenario.mode)) {
+                assert.equal(current.data, null);
+                assert.equal(current.writing, old.writing);
+                assert.deepEqual(current.buttons, old.buttons);
+                assert.equal(current.active, false);
+            } else if (scenario.mode === 'explicit-missing') {
+                assert.equal(current.data.overall, null);
+                assert.equal(current.saved.overall, null);
+                assert.equal(current.ui.overallScore, 'Partial feedback');
+                assert.deepEqual(current.data.categoryScores, old.data.categoryScores);
+                assert.deepEqual(current.requests, old.requests);
+            } else assert.deepEqual(current, old, 'Unexpected change outside the reviewed assessment cases: ' + JSON.stringify(scenario));
             outcomes.push({ scenario, passed: true, original: observed[0], refactored: observed[1] });
             console.log('PASS ' + JSON.stringify(scenario));
         }
@@ -288,5 +361,5 @@ async function runSide(browser, scenario, side) {
         if (process.env.WFT_ANALYSIS_REPORT) fs.writeFileSync(process.env.WFT_ANALYSIS_REPORT, JSON.stringify({ root, referenceSHA256: crypto.createHash('sha256').update(reference).digest('hex'), count: outcomes.length, expected: cases.length, cases: outcomes }, null, 2));
     }
     assert.equal(outcomes.length, cases.length);
-    console.log('Analysis pipeline native parity passed: ' + cases.length + ' scenarios; original and refactored outputs, ownership and cleanup identical. External services intercepted.');
+    console.log('Analysis pipeline native parity passed: ' + cases.length + ' scenarios; preservation and new incomplete-assessment expectations verified. External services intercepted.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

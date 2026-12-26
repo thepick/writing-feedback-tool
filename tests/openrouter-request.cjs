@@ -49,7 +49,9 @@ async function stalledBody() {
         const [id, timeout] = test.timers.entries().next().value;
         test.timers.delete(id);
         timeout();
-        assert.equal(await run, 'recovered');
+        await assert.rejects(run, /timed out/);
+        assert.equal(hits, 1, 'Do not resend a timed-out request automatically');
+        assert.equal(await test.request(), 'recovered', 'A deliberate retry uses a fresh controller');
         assert.equal(hits, 2);
         assert.equal(test.attempts[0].signal.aborted, true);
         assert.equal(test.attempts[1].signal.aborted, false, 'A timeout retry must get a fresh controller');
@@ -86,20 +88,20 @@ async function retrySchedules() {
         [-1, [], []],
         [NaN, [], []]
     ]) {
-        const test = setup(async () => response(content('busy'), 503), ['primary', 'backup']);
-        await assert.rejects(test.request(budget), /OpenRouter request failed after retries/);
+        const test = setup(async () => response(content('busy'), 429), ['primary', 'backup']);
+        await assert.rejects(test.request(budget), /OpenRouter request failed/);
         assert.deepEqual(test.attempts.map(attempt => JSON.parse(attempt.body).model), expectedModels);
         assert.deepEqual(test.sleeps, expectedSleeps);
         assert.equal(test.timers.size, 0);
     }
     for (const succeedsOn of [2, 3, 4]) {
-        const test = setup(async (options, attempt) => response(content(attempt === succeedsOn ? 'recovered' : 'busy'), attempt === succeedsOn ? 200 : 503), ['primary', 'backup']);
+        const test = setup(async (options, attempt) => response(content(attempt === succeedsOn ? 'recovered' : 'busy'), attempt === succeedsOn ? 200 : 429), ['primary', 'backup']);
         assert.equal(await test.request(1), 'recovered');
         assert.deepEqual(test.attempts.map(attempt => JSON.parse(attempt.body).model), ['primary', 'primary', 'backup', 'backup'].slice(0, succeedsOn));
         assert.deepEqual(test.sleeps, [1200, 2400, 1200].slice(0, succeedsOn - 1));
         assert.equal(test.timers.size, 0);
     }
-    const cancelledRetry = setup(async () => response(content('busy'), 503), ['primary', 'backup']);
+    const cancelledRetry = setup(async () => response(content('busy'), 429), ['primary', 'backup']);
     cancelledRetry.app.sleepMs = async ms => {
         assert.equal(ms, 1200);
         assert.equal(cancelledRetry.timers.size, 0);
@@ -141,10 +143,10 @@ async function retrySchedules() {
         await assert.rejects(test.request(), expected);
         assert.equal(test.timers.size, 0);
     }
-    const fallback = setup(async (options, attempt) => attempt === 1 ? response(content('busy'), 503) : response(content('fallback')), ['primary', 'backup']);
+    const fallback = setup(async (options, attempt) => attempt === 1 ? response(content('busy'), 429) : response(content('fallback')), ['primary', 'backup']);
     assert.equal(await fallback.request(), 'fallback');
     assert.deepEqual(fallback.attempts.map(attempt => JSON.parse(attempt.body).model), ['primary', 'backup']);
     assert.equal(fallback.timers.size, 0);
     await retrySchedules();
-    console.log('OpenRouter request tests passed: real stalled HTTP body times out and retries, cancellation does not retry, text/image wrappers and response validation remain intact.');
+    console.log('OpenRouter request tests passed: real stalled HTTP body requires a deliberate retry after timeout, cancellation does not retry, text/image wrappers and response validation remain intact.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

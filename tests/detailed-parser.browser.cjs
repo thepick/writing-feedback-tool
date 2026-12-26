@@ -126,10 +126,10 @@ function runDetailedParserCases() {
         const calls = [];
         for (const [name,detailed,expectedIdeas,expectedWord,quickResponse=quick] of [
             ['plain with goal',labels.map((k,i)=>k+': '+scores[i]+'/10').join('\n')+'\n'+sections[1],8,9],
-            ['missing category with sections',sections[1]+'\n'+sections[3],8,9],
+            ['missing category with sections','Grammar: 7/10\n'+sections[1]+'\n'+sections[3],8,9],
             ['omitted current score next present','Ideas & Details:\nGrammar: 7/10\nWord Choice: 9/10\n'+sections[1],8,9],
             ['explicit missing','**1. Clear Ideas & Details:** Missing\n**3. Word Choice:** Missing\n'+sections[1],null,null],
-            ['malformed allows quick fallback','**1. Clear Ideas & Details:** 18/10\n**3. Word Choice:** 7.5/10\n'+sections[1],8,9],
+            ['malformed detail blocked','**1. Clear Ideas & Details:** 18/10\n**3. Word Choice:** 7.5/10\n'+sections[1],8,9],
             ['plain missing','Ideas & Details: Missing\nWord Choice: Missing\n'+sections[1],null,null],
             ['score full stops','Ideas & Details: 8.\nWord Choice: 9.\n'+sections[1],8,9],
             ['ratio full stops','Ideas & Details: 8/10.\nWord Choice: 9/10.\n'+sections[1],8,9],
@@ -139,7 +139,13 @@ function runDetailedParserCases() {
         ]) {
             let n=0;
             callOpenRouter=async (model,prompt) => {calls.push({name,step:++n}); return n===1 ? '# Corrected Story\n'+original : n===2 ? quickResponse : detailed;};
+            const prior=latestAnalysisData;
             await analyzeWriting();
+            if (['malformed detail blocked','both responses missing','omitted current score next present'].includes(name) || name.startsWith('absent categories following section')) {
+                check('incomplete response preserved the earlier report '+name,latestAnalysisData===prior && !getPendingPortfolioSync() && !document.getElementById('analysisIssue').hidden);
+                check('stopped at failed step '+name,n===(name==='both responses missing'?2:3));
+                continue;
+            }
             function checkAnalysisPersistence() {
                 check('pipeline scores '+name,n===3 && latestAnalysisData?.categoryScores['Ideas & Details']===expectedIdeas && latestAnalysisData.categoryScores['Word Choice']===expectedWord,latestAnalysisData?.categoryScores);
                 const pending=getPendingPortfolioSync()?.sessionData;
@@ -161,7 +167,7 @@ function runDetailedParserCases() {
         check('explicit missing category policy',labels.filter(k=>k!=='Grammar').every(k=>latestAnalysisData.categoryScores[k]===null) && latestAnalysisData.categoryScores.Grammar===10,latestAnalysisData.categoryScores);
         document.getElementById('useWordCountTarget').checked=true; document.getElementById('targetWordCount').value='200';
         step=0;
-        callOpenRouter=async()=>++step===1?'# Corrected Story\n'+original:step===2?quick:sections[1];
+        callOpenRouter=async()=>++step===1?'# Corrected Story\n'+original:step===2?quick:'Grammar: 8/10\n'+sections[1];
         await analyzeWriting();
         const expectedAdjustment=calculateWordCountAdjustment(8,countWords(original),200,getGradeProfile()).adjustedScore;
         check('actual word count adjustment with inheritance',latestAnalysisData.categoryScores['Ideas & Details']===expectedAdjustment && latestAnalysisData.quickRubric['Ideas & Details'].score===expectedAdjustment && getPendingPortfolioSync().sessionData.categoryScores['Ideas & Details']===expectedAdjustment,latestAnalysisData.categoryScores);
@@ -190,7 +196,7 @@ function runDetailedParserCases() {
                     strictness.value=String(strict); strictness.dispatchEvent(new Event('input',{bubbles:true}));
                     writing.value=text; writing.dispatchEvent(new Event('input',{bubbles:true}));
                     let request=0;
-                    callOpenRouter=async()=>++request===1?'# Corrected Story\n'+corrected:request===2?quick:sections[1];
+                    callOpenRouter=async()=>++request===1?'# Corrected Story\n'+corrected:request===2?quick:'Grammar: 8/10\n'+sections[1];
                     await analyzeWriting();
                     const data=latestAnalysisData, measured=data.grammarAudit, actual=rows();
                     check('native density boundary grade '+level+' strictness '+strict,request===3 && measured.totalErrors===4 && measured.correctedWordCount===100 && measured.errorDensity===4 && measured.grammarScore===expected && data.categoryScores.Grammar===expected && data.assessmentPolicy.gradeProfile.grade===level && data.assessmentPolicy.grammarStrictness===strict,{audit:measured,grade:data.assessmentPolicy.gradeProfile.grade,strictness:data.assessmentPolicy.grammarStrictness});

@@ -438,7 +438,7 @@ function pendingRecoveryReason(pending, forDisplay, history) {
                     exists: !!record && (!record.studentId || !sourceStudentId || record.studentId === sourceStudentId)
                         && findPortfolioSessionIndex(record.sessions, id) >= 0 };
             }
-            if (!wftSourcePresence.exists) return 'source';
+            if (!wftSourcePresence.exists && !replacementAlreadySaved(pending, deletions, owner, id)) return 'source';
         }
         return '';
     } catch (e) { return 'unreadable'; }

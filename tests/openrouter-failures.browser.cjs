@@ -39,7 +39,7 @@ async function runFailureScenario({ kind, mode }) {
     }
 
     function checkTerminalFailure(error) {
-        const nonretryable = ['payload-400', 'http-401', 'plain-http-401'].includes(mode), expectedAttempts = nonretryable ? 1 : expectedModels.length * 2;
+        const nonretryable = mode !== 'http-429', expectedAttempts = nonretryable ? 1 : expectedModels.length * 2;
         check('terminal failure consumes only configured attempt budget', models.length === expectedAttempts);
         check('model order remains bounded', JSON.stringify(models) === JSON.stringify(nonretryable ? [expectedModels[0]] : expectedModels.flatMap(model => [model, model])));
         check('nonretryable failure never backs off', nonretryable ? waits.length === 0 : waits.length === expectedAttempts - 1);

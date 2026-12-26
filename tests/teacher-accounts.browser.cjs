@@ -29,7 +29,7 @@ function pass(name) {
     async function newDevice() {
         const context = await browser.newContext({viewport:{width:320,height:840},reducedMotion:'reduce'});
         await context.route('**/*', r => localApp(r,root));
-        await context.route('**/jszip@3.10.1/dist/jszip.min.js', r=>r.fulfill({
+        await context.route('**/jszip@3.10.2/dist/jszip.min.js', r=>r.fulfill({
             path:require.resolve('jszip/dist/jszip.min.js'),contentType:'application/javascript'
         }));
         context.on('page', p=>{
@@ -67,7 +67,25 @@ function pass(name) {
     const ok = ()=>p.locator('.wft-confirm-ok').click();
     const ready = ()=>p.waitForFunction(()=>window.wftWritingDraft);
     const login = id=>p.evaluate(id=>finishWftGoogleSignInWithAccessToken(id,3600,'','test'),id);
-    const connected = id=>p.waitForFunction(id=>window.googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
+    const connected = async id=>{
+        try {
+            await p.waitForFunction(id=>window.googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
+        } catch(error) {
+            // Deliberately omit account IDs, request objects, tokens, DOM text and student work.
+            const state=await p.evaluate(id=>({
+                accountMatches:window.googleUser?.id===id,
+                signedIn:!!window.wftSyncState?.signedIn,
+                pollingStarted:!!window.wftSyncState?.lastPollAt,
+                syncing:!!window.wftSyncState?.isSyncing,
+                awaitingIdentity:!!window.wftSyncState?.awaitingDriveIdentity,
+                locked:!!window.wftWorkspaceLocked,
+                pending:!!window.pendingPortfolioSync,
+                confirmationOpen:!!document.querySelector('.wft-confirm-ok:not([hidden])')?.getClientRects().length
+            }),id).catch(()=>({pageUnavailable:true}));
+            console.error('Connection state',JSON.stringify(state));
+            throw error;
+        }
+    };
     const logout = async ()=>{
         await p.evaluate(()=>handleGoogleSignOut());
         await p.waitForFunction(()=>!driveAccessToken);

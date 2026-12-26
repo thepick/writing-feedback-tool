@@ -91,7 +91,7 @@ function checkArchiveConnectionOutcome(stage, result, errors) {
         const context = await browser.newContext();
         await context.route('**/*', route => {
             const url = new URL(route.request().url());
-            if (url.href === 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js') return route.fulfill({ body: fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')), contentType: 'application/javascript' });
+            if (url.href === 'https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js') return route.fulfill({ body: fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')), contentType: 'application/javascript' });
             if (url.origin !== 'http://127.0.0.1:8765') return route.abort();
             const file = path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
             return fs.existsSync(file) ? route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith('.js') ? 'application/javascript' : 'text/html' }) : route.fulfill({ status: 404, body: '' });

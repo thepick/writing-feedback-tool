@@ -60,7 +60,7 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             }
             const observe = (a, b, matrix) => ({
                 ...(matrix ? {matrix:buildLcsMatrix(tokenizeForDiff(a), tokenizeForDiff(b))} : {}),
-                changed:markChangedTokens(a, b), operations:getDiffOperations(a, b),
+                changed:correctionEdits(a, b), operations:getDiffOperations(a, b),
                 grammar:analyzeGrammarChanges(a, b), minimal:buildMinimalCorrectionMarkup(a, b),
                 parsed:parseStep1('# Corrected Story\n' + b, a, 100), html:renderCorrected(a, b),
                 reasons:[null, 5, 7, 9].map(score => [buildGrammarReasonFromData(score, a, b), buildGrammarEvidenceFromData(score, a, b), buildGrammarPatternNotes(score, a, b)])
@@ -71,9 +71,9 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             }
             for (const n of [500, 1000, 2000, 4000]) {
                 const a = Array(n).fill('word').join(' '), b = a + ' added';
-                buildLcsMatrix = originalMatrix; const expected = {changed:markChangedTokens(a,b), operations:getDiffOperations(a,b), grammar:analyzeGrammarChanges(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)};
+                buildLcsMatrix = originalMatrix; const expected = {changed:correctionEdits(a,b), operations:getDiffOperations(a,b), grammar:analyzeGrammarChanges(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)};
                 buildLcsMatrix = candidate;
-                check('long exact callers parity ' + n, JSON.stringify({changed:markChangedTokens(a,b), operations:getDiffOperations(a,b), grammar:analyzeGrammarChanges(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)}) === JSON.stringify(expected));
+                check('long exact callers parity ' + n, JSON.stringify({changed:correctionEdits(a,b), operations:getDiffOperations(a,b), grammar:analyzeGrammarChanges(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)}) === JSON.stringify(expected));
             }
             let count = 0;
             normalizeDiffToken = token => { count++; return normalizer(token); };

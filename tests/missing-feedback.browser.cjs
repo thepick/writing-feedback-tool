@@ -112,6 +112,13 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
             let calls = 0;
             callOpenRouter = async () => ++calls === 1 ? '# Corrected Story\n' + document.getElementById('studentWriting').value : 'No assessment available.';
             await analyzeWriting();
+            check('unusable rubric stops before detail', calls === 2 && !latestAnalysisData && !getPendingPortfolioSync() && !document.getElementById('analysisIssue').hidden);
+            calls = 0;
+            callOpenRouter = async () => ++calls === 1 ? document.getElementById('studentWriting').value :
+                calls === 2 ? '**Quick Rubric:**\n- Ideas & Details: 8/10 - The story has a clear beginning.' :
+                'Ideas & Details: 8/10\nFlow: Missing\nWord Choice: Missing';
+            await analyzeWriting();
+            check('partial stays ungraded', latestAnalysisData?.overall === null && latestAnalysisData.sampleStatus.label === 'Partial feedback');
             check('actual analysis publication', calls === 3 && latestAnalysisData.categoryScores.Flow === null && latestAnalysisData.quickRubric.Flow.score === null, latestAnalysisData.categoryScores);
             check('actual convention rendering', !lowClaim(document.getElementById('detailedAssessment').textContent.split('Spelling & Punctuation')[1]?.split('Growth Tip:')[0] || ''), document.getElementById('detailedAssessment').textContent);
             check('actual pending record', getPendingPortfolioSync().sessionData.categoryScores.Flow === null);

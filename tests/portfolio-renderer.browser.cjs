@@ -114,12 +114,20 @@ async function exercise(page, scenario) {
         }
         // Safe-mode storage is part of this scenario's initial state, not a render write.
         const renderBefore = { ...localStorage };
+        async function untilRendered(done) {
+            const deadline=performance.now()+10000;
+            while (!done()) {
+                if (performance.now()>deadline) throw Error('Render did not finish for '+scenario);
+                await new Promise(resolve=>originalTimeout(resolve,10));
+            }
+        }
         let error = null, immediate = null;
         try {
             if (scenario.startsWith('adapter-')) { select.value = 'Bob'; await renderStudentPortfolioAsync(name); }
             else renderStudentPortfolio();
             immediate = originalPortfolioHtml();
-            await new Promise(resolve => originalTimeout(resolve, 20));
+            await untilRendered(()=>!content.textContent.includes('Loading student portfolio') &&
+                !content.querySelector('.portfolio-chart-loading'));
         } catch (e) { error = e.message; }
         if (scenario === 'missing-one-canvas') content.querySelector('canvas').remove();
         if (scenario === 'rerender-before-charts') { select.value = 'Bob'; renderStudentPortfolio(); }
@@ -132,7 +140,10 @@ async function exercise(page, scenario) {
             content.querySelector('[data-category="Grammar"]').click(); dialogs.push(document.getElementById('portfolioFeedbackModalBackdrop').textContent);
             closePortfolioFeedbackModal(); content.querySelector('.btn-view-detailed-feedback').click(); dialogs.push(document.getElementById('portfolioFeedbackModalBackdrop').textContent); closePortfolioFeedbackModal();
         }
-        await new Promise(resolve => originalTimeout(resolve, 20));
+        if (scenario.startsWith('drive-')) {
+            const message=scenario==='drive-success' ? 'Loaded from Drive' : 'preview could not load';
+            await untilRendered(()=>content.textContent.includes(message));
+        }
         const html = originalPortfolioHtml();
         return { fallback: content.querySelector('.chart-fallback')?.innerText, html, immediate, created, destroyed, queued, error, loads, requests, logs, dialogs,
             selected: select.value, flags: { async: WFT_ASYNC_PORTFOLIO_ACCESS_V1, safe: isWftStorageSafeMode() },

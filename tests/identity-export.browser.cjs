@@ -14,7 +14,7 @@ const cases = [];
         const page = await browser.newPage(), errors = [];
         page.on('pageerror', e => errors.push(e.message));
         await page.route('**/*', route => routeApp(route, root));
-        await page.route('**/jszip@3.10.1/dist/jszip.min.js', route => route.fulfill({
+        await page.route('**/jszip@3.10.2/dist/jszip.min.js', route => route.fulfill({
             path: require.resolve('jszip/dist/jszip.min.js'), contentType: 'application/javascript'
         }));
         await page.addInitScript(({names, ids}) => {

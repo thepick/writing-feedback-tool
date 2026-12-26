@@ -28,7 +28,7 @@ async function runPolicyScenario({ boundary, change }) {
                 const prompt = typeof content === 'string' ? content : content.find(item => item.type === 'text').text;
                 if (['retry', 'retry-success'].includes(boundary) && !retryFailed) {
                     retryFailed = true;
-                    return { ok: false, status: 503, text: async () => {
+                    return { ok: false, status: 429, text: async () => {
                         if (holding) { enter(); await hold; }
                         return JSON.stringify({ error: { message: 'Synthetic provider busy' } });
                     } };
@@ -72,7 +72,7 @@ async function runPolicyScenario({ boundary, change }) {
     el('targetWordCount').value = '330'; el('useWordCountTarget').checked = true;
     el('grammarStrictness').value = '3';
     const text = Array(15).fill('Yesterday we walked to the park and enjoyed the sunshine.').join(' ');
-    el('studentWriting').value = text;
+    el('studentWriting').value = boundary === 'grammar-corrections' ? text.replaceAll('walked','walk') : text;
     const image = { name: 'synthetic.png', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' };
     const hasPhoto = change !== 'none' || ['photo', 'ocr', 'reassessment', 'no-neatness', 'missing-neatness', 'fallback-neatness', 'grade4-photo', 'later-report'].includes(boundary);
     selectedImages = hasPhoto ? [image] : []; syncSelectedImageState();
@@ -84,7 +84,7 @@ async function runPolicyScenario({ boundary, change }) {
     const core = ['Ideas & Details', 'Grammar', 'Word Choice', 'Organization', 'Flow', 'Spelling & Punctuation'];
     const labels = ['1. Clear Ideas & Details', '2. Grammar', '3. Word Choice', '4. Organization', '5. Flow', '6. Spelling & Punctuation'];
     const criteria = ['Letter Formation', 'Spacing', 'Staying on the Line', 'Size Consistency', 'Pen Control and Marks', 'Page Layout and Paragraphs'];
-    const response = (index, writing) => index === 1 ? '# Corrected Story\n' + (boundary === 'grammar-corrections' ? writing.replace(/\bwalked\b/g, '**walked**') : writing)
+    const response = (index, writing) => index === 1 ? '# Corrected Story\n' + (boundary === 'grammar-corrections' ? writing.replace(/\bwalk\b/g, '**walked**') : writing)
         : index === 2 ? '**Quick Rubric:**\n' + core.map(key => '- ' + key + ': 8/10 - Add one clear detail.').join('\n')
         : labels.map(label => '**' + label + ':** 8/10\n- Evidence: Your ideas are clear.\n- Growth Tip: Add one clear detail.').join('\n');
     let calls = 0, imageCalls = 0, holding = false;

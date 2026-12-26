@@ -67,7 +67,7 @@ async function exportPhotos(year) {
     try {
         const context = await browser.newContext({ locale: 'en-US', timezoneId: 'Asia/Bangkok' });
         await context.route('**/*', route => localAppRoute(route, root));
-        await context.route('**/jszip@3.10.1/dist/jszip.min.js', route => route.fulfill({
+        await context.route('**/jszip@3.10.2/dist/jszip.min.js', route => route.fulfill({
             path: require.resolve('jszip/dist/jszip.min.js'), contentType: 'application/javascript'
         }));
         const page = await context.newPage(), archive = await context.newPage(), errors = [];

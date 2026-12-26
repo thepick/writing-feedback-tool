@@ -1,5 +1,48 @@
 # Current browser script locations
 
+## Fresh release startup
+
+The browser loads these classic scripts in document order. The Google sign-in client is deferred and independent. Chart.js 4.4.4 and JSZip 3.10.2 load on demand. The ZIP loader checks the runtime version, including when another script has already defined the global.
+
+1. `js/app/feature-libraries.js`
+2. `google-drive-migration.js`
+3. `js/app/dialogs.js`
+4. `js/app/storage-recovery.js`
+5. `js/app/portfolio-store.js`
+6. `js/app/10-neatness.js`
+7. `js/app/00-storage-sync-patches.js`
+8. `js/app/portfolio-export.js`
+9. `js/app/20-text-metrics.js`
+10. `js/app/21-diff-engine.js`
+11. `js/app/22-openrouter-client.js`
+12. `js/app/23-feedback-wording.js`
+13. `js/app/24-feedback-parsing.js`
+14. `js/app/25-writing-titles.js`
+15. `js/app/student-identity.js`
+16. `js/app/writing-drafts.js`
+17. `js/app/assessment.js`
+18. `js/app/portfolio-workspace.js`
+19. `js/app/portfolio-peer.js`
+20. `js/app/portfolio-conversion.js`
+21. `js/app/10-main-app.js`
+22. `js/app/photo-crop.js`
+23. `js/app/99-lightbox.js`
+
+The early storage script selects the account and sign-out generation. The sync script defines storage defaults once, then runs initialization after defining its helpers. The student identity and draft helpers load before assessment and the portfolio workspace. Main starts an ordinary class immediately. A receipt or expected generation makes main wait for a verified database reopen. Failure pauses editing. Crop binds after main and the lightbox follows its markup.
+
+| Setting in `00-storage-sync-patches.js` | Default |
+|---|---|
+| Schema | 1 |
+| Proactive stripping, image compression, portfolio index, storage health | On |
+| Split student file helpers | On. Ordinary Drive sync still uses `wft-portfolio.json`. |
+| Lazy portfolio loading, async portfolio adapter, optional IndexedDB cache, optional student ID map | Off |
+
+Permanent student IDs are handled separately in `student-identity.js`. The optional cache flag does not control the authoritative report database. Its editor lock, transactions, recovery journal and receipts belong to the portfolio scripts. Publishing alone does not convert a class. A fresh profile starts on the ordinary path until activation is approved. Converted classes keep their local save control and block live Drive publishing. The verified peer is exercised with simulated files only.
+
+Each local script URL has a revision derived from its exact LF bytes and a matching SHA-256 integrity attribute. Refresh both when editing a script. A failed integrity check stops normal startup. The release test exercises a real HTTP cache and an intentionally mismatched script. `node scripts/publish-pages.cjs --preview` builds the local site tree from the committed files without publishing.
+
+## Historical source moves
+
 Stage 3 follows accepted source `4fc43d8e4df08feb6d63de579adc1ea6ba5085dc` (13 October 2026, Asia/Bangkok). These are classic scripts sharing the existing globals. This table maps source moves; it does not replace historical audit outcomes or claim moved complexity warnings are resolved.
 
 | Original source block | Current owner | Contracts retained |

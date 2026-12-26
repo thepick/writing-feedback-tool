@@ -138,6 +138,7 @@ Example for handwritten work:
         var response = await callOpenRouterImage(model, prompt, assessmentImageUrl);
         return parseNeatnessAssessmentResponse(response);
     } catch (e) {
+        if (typeof activeAnalysisContext !== 'undefined' && activeAnalysisContext?.steps) throw e;
         wftDebugError('Neatness assessment failed:', e);
     }
     return null;

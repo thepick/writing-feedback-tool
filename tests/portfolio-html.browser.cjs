@@ -32,6 +32,7 @@ const generateArchiveFixtures = async () => {
             // Capture the real generators' file contents without CDN ZIP compression or network.
             window.syntheticArchives = [];
             window.JSZip = class {
+                static version = '3.10.2'; // In-memory HTML inspection only. Real ZIP bytes are checked by feature-loading.
                 constructor(files = {}, prefix = '') { this.files = files; this.prefix = prefix; if (!prefix) syntheticArchives.push(files); }
                 file(name, body) { this.files[this.prefix + name] = body; return this; }
                 folder(name) { return new JSZip(this.files, this.prefix + name + '/'); }

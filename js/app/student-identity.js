@@ -2,6 +2,29 @@
 // transaction may change which immutable ID a name addresses.
 var wftIdentityFailure = null;
 
+// The storage reader also runs before the identity module has initialized.
+// Use its exact, case-sensitive list for every roster and recovery decision.
+function reservedStudentName(name) {
+    return !isWftPortfolioStudentKey(String(name).trim());
+}
+
+function reservedStudentConflict(name) {
+    var error = studentIdentityConflict(name);
+    error.message = 'The name "' + name + '" is reserved for portfolio information. ' +
+        'Download Emergency Backup before repair. Keep the original data and verify the student before using a different name.';
+    return error;
+}
+
+function requireStudentName(name) {
+    if (reservedStudentName(name)) throw reservedStudentConflict(name);
+}
+
+function rejectReservedStudentName(name) {
+    if (!reservedStudentName(name)) return false;
+    alert('The name "' + name + '" is reserved. Choose a different student name. The class list has not changed.');
+    return true;
+}
+
 // Render-only snapshot. Mutations must re-read storage at confirmation.
 function rosterRenderDirectory() {
     if (wftIdentityFailure || wftSignInOnly) return null;
@@ -105,6 +128,7 @@ function portfolioStudentId(name, record) {
 }
 
 function studentDirectory(settings) {
+    if (Array.isArray(settings.students)) settings.students.forEach(function(student) { requireStudentName(getWftStudentName(student)); });
     var map = settings.studentIdMap || {};
     var records = settings.studentRecords || [];
     if (settings.studentIdentityVersion != null && settings.studentIdentityVersion !== 2 ||
@@ -112,6 +136,7 @@ function studentDirectory(settings) {
     var names = new Map(), ids = new Map();
     records.forEach(function(record) {
         var name = record && record.displayName;
+        requireStudentName(name);
         if (!name || typeof name !== 'string' || names.has(name)) throw studentIdentityConflict(name);
         var id = checkedStudentId(name, [record.studentId, Object.hasOwn(map,name) && map[name] || '']);
         if (id && ids.has(id)) throw studentIdentityConflict(name);
@@ -120,6 +145,7 @@ function studentDirectory(settings) {
         names.set(name, {id: id, record: record});
     });
     Object.keys(map).forEach(function(name) {
+        requireStudentName(name);
         if (names.has(name)) return;
         var id = checkedStudentId(name, [map[name]]);
         if (!id || settings.studentIdentityVersion === 2) throw studentIdentityConflict(name);
@@ -143,6 +169,7 @@ function studentDirectory(settings) {
 function writeStudentDirectory(settings, entries) {
     var map = Object.create(null), seen = new Set(), folded = new Set(), records = [];
     entries.forEach(function(entry, name) {
+        requireStudentName(name);
         var id = entry.id, key = name.trim().toLowerCase();
         if (!key || !id || seen.has(id) || folded.has(key)) throw studentIdentityConflict(name);
         seen.add(id);
@@ -717,6 +744,7 @@ function initializeStudentIdentity() {
         var before = keys.map(function(key) { return wftLocal.getItem(key); });
         var settings = readWftRequiredStorage('wft_settings');
         var roster = before[1] === null ? (settings.students || []).map(getWftStudentName) : readWftRequiredStorage('wft_students');
+        roster.forEach(requireStudentName);
         var portfolio = before[2] === null ? {} : JSON.parse(before[2]);
         validateWftPortfolioShape(portfolio);
         var history = getDeletionsData();

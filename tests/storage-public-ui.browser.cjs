@@ -12,7 +12,7 @@ async function runStorageScenario(browser,scenario,cases){
  await context.route('**/*',routeStorageRequest);
  async function routeStorageRequest(route){
   const req=route.request(),u=new URL(req.url()),q=u.searchParams.get('q')||'',reply=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:typeof data==='string'?data:JSON.stringify(data)});
-  if(u.href==='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js')return route.fulfill({body:fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')),contentType:'application/javascript'});
+  if(u.href==='https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js')return route.fulfill({body:fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')),contentType:'application/javascript'});
   if(u.origin==='http://127.0.0.1:8765'){const file=path.join(root,u.pathname==='/'?'index.html':decodeURIComponent(u.pathname));return fs.existsSync(file)?route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':'text/html'}):reply('',404);}
   if(u.origin!=='https://www.googleapis.com'){blockedExternalRequests.push(u.origin+u.pathname);return route.abort();}
   if(req.method()==='OPTIONS')return reply('',204);

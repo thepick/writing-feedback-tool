@@ -22,7 +22,7 @@ function setup(flags = {}) {
         stripPortfolioHeavyFields: data => ({ ...data, retryStripped: true }),
         // Required-read failures are exercised with the full native storage-integrity fixture.
         preflightWftRequiredStorage() {}, readWftRequiredStorage: () => ({}),
-        wftLocal: { setItem(key, value) { assert.equal(key, 'wft_portfolio'); stored = value; events.push('write'); } },
+        wftLocal: { getItem(key) { assert.equal(key, 'wft_portfolio'); return stored; }, setItem(key, value) { assert.equal(key, 'wft_portfolio'); stored = value; events.push('write'); } },
         markWftPortfolioDirty: () => events.push('portfolio-dirty'),
         markWftPortfolioIndexDirty: () => events.push('index-dirty'),
         scheduleWftCloudSync: () => events.push('schedule'),

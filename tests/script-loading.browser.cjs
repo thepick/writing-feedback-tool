@@ -28,7 +28,7 @@ const cases = [];
             }, seeded);
             await context.route('**/*', route => {
                 const url = new URL(route.request().url());
-                if (url.href === 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js') return route.fulfill({ body: fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')), contentType: 'application/javascript' });
+                if (url.href === 'https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js') return route.fulfill({ body: fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')), contentType: 'application/javascript' });
                 if (url.origin !== 'http://127.0.0.1:8765') { external.push(url.origin + url.pathname); return route.abort(); }
                 if (url.pathname.endsWith('.js')) scripts.push(url.pathname);
                 const file = path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));

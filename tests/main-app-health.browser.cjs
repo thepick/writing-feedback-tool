@@ -64,7 +64,7 @@ function exerciseMainAppHealth() {
             const inherited = Object.create({ Flow: 10 }); inherited.Grammar = 6;
             check('inherited category skipped', computeOverallScore(inherited, {}) === 60);
             shouldAssessNeatness = () => false;
-            check('inactive neatness has no weight', computeOverallScore({ Neatness: 10 }, {}) === null);
+            check('inactive neatness has no weight', computeOverallScore({ Neatness: 10 }, {}, [], false) === null);
         } finally { shouldAssessNeatness = assess; getCategoryWeight = weight; getNeatnessWeight = neatWeight; }
         const diff = getDiffOperations;
         try {

@@ -42,7 +42,7 @@ async function runAdmissionScenario({kind,mode}) {
     window.setTimeout=(fn,ms,...args)=>{if(ms!==90000)return nativeTimeout(fn,ms,...args); timerStarts++; timers.set(++timerId,fn); return timerId;};
     window.clearTimeout=id=>timers.delete(id)||nativeClear(id);
     const body=(content,status=200)=>new Response(JSON.stringify({choices:[{message:{content}}]}),{status});
-    const transient=()=>body('Synthetic provider busy',503);
+    const transient=()=>body('Synthetic provider busy',429);
     let enter, release; const started=new Promise(resolve=>enter=resolve), hold=new Promise(resolve=>release=resolve);
     sleepMs=async ms=>{waits.push(ms);if(mode.endsWith('-delay')&&waits.length===1){enter();await hold;}};
     window.fetch=fetchSyntheticProvider;
@@ -116,8 +116,8 @@ async function runAdmissionScenario({kind,mode}) {
 
     function checkTransportOutcome() {
         if(['success','session','remembered','legacy'].includes(mode)){check('successful single transport',fetches===1&&waits.length===0);check('successful result',kind==='ocr'?value==='Synthetic photo transcription.':kind==='neatness'?value?.quickRubric.score===8:value==='Synthetic request success');}
-        if(mode==='fallback'){check('exhausted retries never switch models',fetches===2&&models.every(model=>model==='~google/gemini-flash-latest'));check('one meaningful retry wait',JSON.stringify(waits)==='[1200]');check('terminal failure is reported',/OpenRouter request failed after retries/.test(error));}
-        if(mode==='timeout'){check('body timeout abort propagated into retry',rawAbort&&fetches===2&&waits.length===1&&timerStarts===2);check('timeout recovered',value==='Synthetic request success');}
+        if(mode==='fallback'){check('exhausted retries never switch models',fetches===2&&models.every(model=>model==='~google/gemini-flash-latest'));check('one meaningful retry wait',JSON.stringify(waits)==='[1200]');check('terminal failure is reported',/OpenRouter request failed/.test(error));}
+        if(mode==='timeout'){check('uncertain timeout never resubmits',rawAbort&&fetches===1&&waits.length===0&&timerStarts===1);check('timeout reported',/timed out/.test(error));}
         if(mode==='cancel-before')check('cancel before admission',reads===0&&fetches===0&&waits.length===0&&/cancelled/.test(error));
         if(mode==='cancel-body')check('body cancellation no retry',rawAbort&&fetches===1&&waits.length===0&&/cancelled/.test(error));
     }

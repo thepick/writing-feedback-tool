@@ -3450,6 +3450,10 @@
     #setupReadiness .control-actions:has(> button:only-child[hidden]) { display:none; }
 </style></head>
 <body>
+<aside id="portfolioStorageStatus" hidden style="padding:12px;background:white;color:#193c46;overflow-wrap:anywhere">
+    <span role="status"></span>
+    <button type="button" class="secondary-btn" onclick="downloadPortfolioRecovery()">Download recovery copy</button>
+</aside>
 
 <section id="workspaceGate" hidden aria-labelledby="workspaceTitle">
     <h1 id="workspaceTitle">Open your writing class</h1>
@@ -3701,6 +3705,7 @@
                         <div role="status" id="analysisAnnouncement" class="visually-hidden"></div>
                         <div id="analysisIssue" hidden>
                             <p role="alert" id="analysisError" class="field-error"></p>
+                            <button type="button" class="secondary-btn" id="analysisRetry" hidden>Retry this step</button>
                             <button type="button" class="secondary-btn" id="analysisSettings" onclick="openAiSetup()">Open settings</button>
                         </div>
                         <p id="analysisShortcutHint" class="small-note">Shortcut: Ctrl+Enter (Windows) or Cmd+Enter (Mac) to analyze.</p>
@@ -3782,6 +3787,7 @@
                             <button type="button" class="diff-toggle-btn active" id="diffBtnCorrected" aria-pressed="true" onclick="showDiffView('corrected')">Corrected</button>
                             <button type="button" class="diff-toggle-btn" id="diffBtnOriginal" aria-pressed="false" onclick="showDiffView('original')">Original</button>
                         </div>
+                        <div id="changeNotes" role="status" style="overflow-wrap:anywhere"></div>
                         <div id="correctedStory" class="story-box">No corrected story yet.</div>
 
                         <!-- DETAILED ASSESSMENT -->
@@ -3798,6 +3804,7 @@
                             <p id="resultAssessmentContext" class="assessment-context"></p>
                             <div class="result-actions">
                                 <button id="printNotebookBtnBottom" type="button" class="print-action-btn">🖨️ Print Notebook Summary</button>
+                                <button type="button" id="portfolioLocalCommit" hidden class="secondary-btn" onclick="commitLocalReport()">Save on this device</button>
                                 <button id="syncPortfolioBtnBottom" type="button" class="sync-action-btn"><span class="sync-spinner"></span><span class="sync-label">Sync to Portfolio</span></button>
                                 <button id="nextStudentBtn" type="button" class="secondary-btn" onclick="selectNextWritingStudent()" hidden>Next student</button>
                             </div>
@@ -4028,23 +4035,39 @@
 </div>
 
 <!-- Modular app scripts extracted from the v9 single-file build. -->
-<script src="js/app/feature-libraries.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="google-drive-migration.js?v=record-identity-20261012"></script>
-<script src="js/app/dialogs.js?v=student-identity-v2-1"></script>
-<script src="js/app/storage-recovery.js?v=student-identity-v2-1"></script>
-<script src="js/app/10-neatness.js?v=decompose-20261016"></script>
-<script src="js/app/00-storage-sync-patches.js?v=student-identity-v2-8"></script>
-<script src="js/app/portfolio-export.js?v=student-identity-v2-5"></script>
-<script src="js/app/20-text-metrics.js?v=workflow-20261220-1"></script>
-<script src="js/app/21-diff-engine.js?v=ui-ux-20261101-53d09d7"></script>
-<script src="js/app/22-openrouter-client.js?v=audit2-20261221-1"></script>
-<script src="js/app/23-feedback-wording.js?v=decompose-20261016"></script>
-<script src="js/app/24-feedback-parsing.js?v=decompose-20261016"></script>
-<script src="js/app/25-writing-titles.js?v=workflow-20261220-1"></script>
-<script src="js/app/student-identity.js?v=student-identity-v2-6"></script>
-<script src="js/app/writing-drafts.js?v=student-identity-v2-7"></script>
-<script src="js/app/10-main-app.js?v=student-identity-v2-6"></script>
-<script src="js/app/photo-crop.js?v=ui-ux-20261101-53d09d7"></script>
+<script>
+window.addEventListener('error', function(event) {
+    var script = event.target;
+    if (script.tagName !== 'SCRIPT' || !script.integrity || document.querySelector('[data-release-error]')) return;
+    var warning = document.createElement('p');
+    warning.dataset.releaseError = '';
+    warning.setAttribute('role', 'alert');
+    warning.textContent = 'Writing Feedback Tool could not load a complete version. Reload this page before editing.';
+    document.body.replaceChildren(warning);
+}, true);
+</script>
+<script src="js/app/feature-libraries.js?v=3eeeba105586" integrity="sha256-Pu66EFWGPcU4rR8HPkiBdvJhq0AvH/UHWjAESgQRoPI="></script>
+<script src="google-drive-migration.js?v=5a5e6aba9b5e" integrity="sha256-Wl5qupted4UPMUUXVHCnGZU/hH+qlpqW6ALU6micO8k="></script>
+<script src="js/app/dialogs.js?v=9d6c2da64a02" integrity="sha256-nWwtpkoCH8GnR/MEvt27tgUGvecb74WVOMhgZgi2MUc="></script>
+<script src="js/app/storage-recovery.js?v=94ba9858f809" integrity="sha256-lLqYWPgJn4amn+esomQTGToCRSdf5TT8TruvC4uANXU="></script>
+<script src="js/app/portfolio-store.js?v=543d631b4fc0" integrity="sha256-VD1jG0/AbVoix2OoAT129SRMBofxypMaz9IBw9CO6Dk="></script>
+<script src="js/app/10-neatness.js?v=9d66a5377527" integrity="sha256-nWalN3UnVwaGX2l1/YnLknQc0knFqpubgW2EJq995hw="></script>
+<script src="js/app/00-storage-sync-patches.js?v=2c580ee2a8e9" integrity="sha256-LFgO4qjptRWndPWoutPJ3nZ4zLHeArGZtI8y+VepTEY="></script>
+<script src="js/app/portfolio-export.js?v=24856f6cf5b4" integrity="sha256-JIVvbPW0KJ3do1CFfkamrDlCUMzYGvHBkgfAV0wPwNw="></script>
+<script src="js/app/20-text-metrics.js?v=97ca3cdac0ae" integrity="sha256-l8o82sCuFuGHGFW5xM3j8N5wEjGzuZ7Ey8p41rLix4A="></script>
+<script src="js/app/21-diff-engine.js?v=42c385ab00e1" integrity="sha256-QsOFqwDhBkojoAlSXc4sOPZTEEpo5nNoAY1TVUfW86k="></script>
+<script src="js/app/22-openrouter-client.js?v=89d5d094b6ae" integrity="sha256-idXQlLau1d49wbk2I3RS96IhuBO1oIOmL8TNhnLryII="></script>
+<script src="js/app/23-feedback-wording.js?v=b10181226bfa" integrity="sha256-sQGBImv6TPSjaphXLpwgFCjY3jlY0vGWzYx4+uIKP4I="></script>
+<script src="js/app/24-feedback-parsing.js?v=25e9da5989e0" integrity="sha256-JenaWYngVGRRneshFeTbc3AJUgjaYDPzAX9MQ9XrbcM="></script>
+<script src="js/app/25-writing-titles.js?v=566e74258dc0" integrity="sha256-Vm50JY3AMTGJsikMa8qVMsgllXZnWc3C90Z26O9Oy70="></script>
+<script src="js/app/student-identity.js?v=e328e68777f9" integrity="sha256-4yjmh3f5Aoj/rsjAECxw1AX+QqFJJtUQfdT3V2vtyq0="></script>
+<script src="js/app/writing-drafts.js?v=61aef547eca0" integrity="sha256-Ya71R+ygtc4XbsfxsUwZaFVAL/Hy5L/IyHis+8gCrrI="></script>
+<script src="js/app/assessment.js?v=67fc5400fc29" integrity="sha256-Z/xUAPwp0Q4H4mF9cYjwUMvIXQyTNbt8PitmgOR4Jdo="></script>
+<script src="js/app/portfolio-workspace.js?v=fa28f84c69b8" integrity="sha256-+ij4TGm4/Hnp0IhoqfAmoTqYJJ5rLyxbrj8ItQoHfOc="></script>
+<script src="js/app/portfolio-peer.js?v=6fc34fb01f90" integrity="sha256-b8NPsB+QI2219Dgs4fnp5i07Ns13s/JK+fKT0x966V8="></script>
+<script src="js/app/portfolio-conversion.js?v=586e3a8f0e8a" integrity="sha256-WG46jw6KE1ylQ1Mw1urAoUF14yKVzU27/vu0gOcaZMY="></script>
+<script src="js/app/10-main-app.js?v=96f302442fca" integrity="sha256-lvMCRC/KT2OhX6bwIodg0UPHMaTLwfMVXrIiSg2sBGw="></script>
+<script src="js/app/photo-crop.js?v=51d69d144a11" integrity="sha256-UdadFEoRCmNmJvjGta1DJNdUX5SVkW6TXQagT7IjUFA="></script>
 
 
 
@@ -4079,6 +4102,6 @@
     <div id="imgLightboxCaption"></div>
 </div>
 
-<script src="js/app/99-lightbox.js?v=ui-ux-20261101-53d09d7"></script>
+<script src="js/app/99-lightbox.js?v=72091dec1065" integrity="sha256-cgkd7BBlCQ9nWZrgEnrBhpPO6evr6yH2FEvF5Iklc60="></script>
 
 </body></html>

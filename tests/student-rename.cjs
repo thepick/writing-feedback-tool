@@ -9,6 +9,9 @@ const recoveryEnd = recovery.indexOf('function parseWftBackupValue(', recoverySt
 assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart);
 const commitSource = recovery.slice(recoveryStart, recoveryEnd)
     + patches.slice(patches.indexOf('function saveWftStudentChange('), patches.indexOf('function applyDeletionsToStudents('));
+const identity = fs.readFileSync(path.join(__dirname, '../js/app/student-identity.js'), 'utf8');
+const names = patches.slice(patches.indexOf('function isWftPortfolioStudentKey('), patches.indexOf('function ensureStudentIdIfMappingEnabled('))
+    + identity.slice(identity.indexOf('function reservedStudentName('), identity.indexOf('function rosterRenderDirectory('));
 const source = fs.readFileSync(path.join(__dirname, '../js/app/10-main-app.js'), 'utf8');
 const start = source.indexOf('async function renameStudent(');
 const end = source.indexOf('async function clearAllStudents(', start);
@@ -17,7 +20,7 @@ function setup(options = {}) {
     const original = options.portfolio || { Alice: { sessions: [{ id: 'saved', originalText: 'Keep this writing' }] }, Bob: { sessions: [{ id: 'other' }] } };
     let stored = JSON.stringify(original);
     const events = [], alerts = [], writes = [];
-    const app = vm.runInNewContext(commitSource + source.slice(start, end) + '\n;globalThis', {
+    const app = vm.runInNewContext(names + commitSource + source.slice(start, end) + '\n;globalThis', {
         wftWorkspaceLocked: false, students: ['Alice', 'Bob'], selectedStudent: 'Alice',
         wftTextInput: async () => Object.hasOwn(options, 'name') ? options.name : 'Alicia', wftConfirm: async () => options.confirm !== false,
         getLocalPortfolioSnapshot: () => JSON.parse(stored),

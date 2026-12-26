@@ -2,7 +2,9 @@
 
 A browser-only writing analysis tool for teachers. It provides rubric scoring, corrected writing, structured feedback, student tracking, and optional Google Drive syncing.
 
-The page loads classic browser scripts in this order: `google-drive-migration.js`, `js/app/dialogs.js`, `js/app/storage-recovery.js`, `js/app/00-storage-sync-patches.js`, `js/app/portfolio-export.js`, `js/app/10-main-app.js`, `js/app/photo-crop.js`, then `js/app/99-lightbox.js` after its markup. Keep that order: main initializes the page immediately and retains the crop-state assignments; crop functions bind the modal on DOMContentLoaded.
+The page loads classic scripts in [document order](docs/script-locations.md). Feature loading and account recovery run first. The storage and export helpers precede text analysis, student identity, drafts and assessment. The portfolio database and recovery helpers load before main starts the class. Crop and lightbox controls follow main. Charts and ZIP exports load their libraries on demand. ZIP exports require JSZip 3.10.2.
+
+The default class uses browser local storage. Compression, heavy-field stripping, the portfolio index, split-file helpers and storage health are enabled. The optional cache, lazy loading, async adapter and optional ID map are disabled. The regular Drive portfolio remains `wft-portfolio.json`. Publication does not activate the IndexedDB report store on new or returning profiles. A converted class opens only after its database and receipt agree. Live Drive publishing remains paused there.
 
 Dialogs, storage recovery/backup, portfolio exports/archives, and photo cropping each have one source file. The storage script retains settings, configuration, authentication, sync, portfolio persistence and display. Main retains roster, analysis, feedback, notebook printing, image input and page initialization. Public functions and state remain browser globals used by existing handlers. Tests under `tests/` exercise shipped code. See [current script locations](docs/script-locations.md) when following historical audit references, which retain their original source locations.
 

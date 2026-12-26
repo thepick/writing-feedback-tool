@@ -153,6 +153,10 @@ async function seed(page) {
                 assert.deepEqual(requests, ['chart']);
             });
         }
+        await check('a stale ZIP runtime cannot create an archive', async ({page}) => {
+            await page.evaluate(()=>{ window.JSZip = function stale() {}; window.JSZip.version='3.10.1'; });
+            assert.match(await page.evaluate(()=>loadWftFeatureLibrary('zip').then(()=>'',e=>e.message)),/expected version/);
+        });
         await check('both archive builders wait for one ZIP library and retain actual archive contents', async ({ page, requests, release }) => {
             await page.evaluate(() => {
                 window.zipResults = Promise.all([createSingleStudentArchiveZip('Alice', {}), createSchoolYearArchiveZip('Synthetic year', {})]);
@@ -160,6 +164,8 @@ async function seed(page) {
             });
             assert.match(await page.locator('#archiveStatus').innerText(), /loading.*(zip|export)/i);
             await release('zip');
+            assert.equal(await page.evaluate(async()=>{await zipResults;return JSZip.version}),require('../package-lock.json').packages['node_modules/jszip'].version);
+            assert.match(await page.evaluate(()=>[...document.scripts].find(s=>s.src.includes('jszip@')).src),/jszip@3\.10\.2\//);
             const result = await page.evaluate(async () => {
                 const archives = await zipResults;
                 const single = await JSZip.loadAsync(await archives[0].blob.arrayBuffer());
@@ -208,7 +214,7 @@ async function seed(page) {
             assert.deepEqual(requests, ['zip']);
         });
     } finally { await browser.close(); }
-    const report = { root, scope: 'Native Edge/real app DOM and public feature callers; controlled CDN boundary; locked installed JSZip actual bytes (test dependency version, not production CDN version). Chart renderer is a bounded constructor/control double. No live CDN or Drive access.', cases };
+    const report = { root, scope: 'Native Edge/real app DOM and public feature callers; controlled CDN boundary; locked JSZip browser bytes, requested URL and runtime version. Chart renderer is a bounded constructor/control double. No live CDN or Drive access.', cases };
     if (process.env.WFT_TEST_REPORT) fs.writeFileSync(process.env.WFT_TEST_REPORT, JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report, null, 2)); assert(cases.every(test => test.passed), 'Feature loading checks failed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

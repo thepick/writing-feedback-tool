@@ -268,7 +268,7 @@ const story = 'Last week we visited the old forest. I saw three owls and a littl
         for (const [mode,expected,action,attempts] of [
             [401,/rejected/,true,1],['payload401',/rejected/,true,1],
             [402,/credits? balance/,false,1],[429,/busy/,false,2],
-            ['network',/connection/,false,2],[503,/connection/,false,2],
+            ['network',/connection/,false,1],[503,/connection/,false,1],
             ['cancel',/stopped/,false,1]
         ]) {
             await page.evaluate(mode=>{
@@ -289,6 +289,10 @@ const story = 'Last week we visited the old forest. I saw three owls and a littl
             assert.match(await el('analysisError').innerText(),expected);
             assert.equal(await el('analysisSettings').isVisible(),action);
             assert.equal(await page.evaluate(()=>seen),attempts);
+            if (mode === 'network' || mode === 503) {
+                assert.match(await el('analysisError').innerText(), /may have processed this request/);
+                assert.equal(await el('analysisRetry').isVisible(), true);
+            }
             assert.equal((await el('studentWriting').inputValue()).trim(),story.trim());
             assert.doesNotMatch(await page.locator('body').textContent(),/PRIVATE_BODY/);
         }

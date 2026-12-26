@@ -1,0 +1,254 @@
+// Synthetic replies only. Exercise the real UI, response parser, guarded retry and local commit.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const local = require('./support/local-app-route');
+const root = path.resolve(__dirname, '..');
+const cases = [];
+async function check(name, run) {
+    try { await run(); cases.push({name, passed:true}); }
+    catch (e) { cases.push({name, passed:false, error:e.message.slice(0,255)}); console.error(name, e.message.slice(0,230)); }
+}
+
+(async () => {
+    const browser = await chromium.launch({channel:'msedge'});
+    const context = await browser.newContext();
+    const errors = [];
+    await context.route('**/*', r => local(r,root));
+    const page = await context.newPage();
+    page.on('pageerror', e=>errors.push(e.message));
+    page.on('dialog', d=>d.dismiss());
+    await page.goto('http://127.0.0.1:8765/');
+    async function fresh() {
+        await page.evaluate(()=>{localStorage.clear();sessionStorage.clear()});
+        await page.reload();
+        await page.evaluate(()=>{
+            addStudent('Robin'); addStudent('Pip');
+            window.el = id=>document.getElementById(id);
+            window.typePaper = text=>{el('studentWriting').value=text;el('studentWriting').dispatchEvent(new Event('input',{bubbles:true}))};
+            window.paper = 'Yesterday I went to the park with my family and we played near the big trees. My sister brought a red ball and we took turns throwing it to each other. We ate lunch in the shade and watched the birds on the grass.';
+            typePaper(paper);
+            el('apiKeyInput').value='synthetic-only';
+            window.quick='**Quick Rubric:**\n'+CATEGORY_KEYS.map(k=>'- '+k+': 8/10 - Details support your main idea.').join('\n');
+            window.detail=CATEGORY_KEYS.map((k,i)=>'**'+(i+1)+'. '+k+':** 8/10\n- Evidence: You describe the red ball.\n- Growth Tip: Add a detail about the park.').join('\n');
+            window.calls=0; window.answers=[];
+            window.fetch=async ()=>{
+                const value=answers[calls++];
+                const choice=typeof value === 'object' ? value : {message:{content:value || ''},finish_reason:'stop'};
+                return new Response(JSON.stringify({choices:[choice]}));
+            };
+            window.practice=async()=>{typePaper('A fish swam by.');await requestWritingAnalysis()};
+        });
+    }
+    try {
+        for(const [mode,expected] of [['refused',1],['length',1],['empty',1],['no rubric',2],['no detail',3],['truncated detail',3]]) {
+            await check(mode,async()=>{
+                await fresh();
+                const result=await page.evaluate(async mode=>{
+                    const truncated={message:{content:paper.split('.')[0]+'.'},finish_reason:'length'};
+                    answers=[paper,quick,detail];
+                    if(mode==='refused') answers.fill('Sorry, I cannot grade this.');
+                    if(mode==='length') answers[0]=truncated;
+                    if(mode==='empty') answers.unshift('');
+                    if(mode==='no rubric') answers[1]=answers[2]='No rubric available.';
+                    if(mode==='no detail') answers[2]='I cannot provide a score.';
+                    if(mode==='truncated detail') answers[2]={...truncated,message:{content:detail}};
+                    await requestWritingAnalysis();
+                    return [calls,!!latestAnalysisData,!!getPendingPortfolioSync(),el('studentWriting').value===paper,
+                        !el('analysisIssue').hidden,el('analysisRetry')?.hidden===false];
+                },mode);
+                assert.deepEqual(result,[expected,false,false,true,true,true]);
+            });
+        }
+        await check('only retry the failed detail step',async()=>{
+            await fresh();
+            const result=await page.evaluate(async()=>{
+                answers=[paper,quick,'',detail];
+                await requestWritingAnalysis();
+                el('analysisRetry').click();
+            });
+            await page.waitForFunction(()=>!isAnalyzing && !!latestAnalysisData,null,{timeout:5000});
+            assert.deepEqual(await page.evaluate(()=>[calls,latestAnalysisData.overall,!!getPendingPortfolioSync()]),[4,71,true]);
+        });
+        await check('new analysis cannot inherit a previous retry',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(async()=>{
+                answers=[paper,quick,'', '',paper,quick,detail];
+                await requestWritingAnalysis();
+                await requestWritingAnalysis();
+                const newPhase=writingRetry.phase;
+                await retryWritingStep();
+                return [newPhase,calls,latestAnalysisData.overall];
+            }),['correction',7,71]);
+        });
+        await check('editing and reverting the paper invalidates a retry',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(async()=>{
+                answers=[paper,quick,'',detail];
+                await requestWritingAnalysis();
+                typePaper(paper+' Changed.');typePaper(paper);
+                await retryWritingStep();
+                return [calls,!!latestAnalysisData,!!getPendingPortfolioSync()];
+            }),[3,false,false]);
+        });
+        await check('changed student cannot reuse retry',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(async()=>{
+                answers=[paper,quick,'No rubric available.'];
+                await requestWritingAnalysis();
+                el('studentSelect').value='Robin';el('studentSelect').dispatchEvent(new Event('change'));
+                el('analysisRetry').click();
+                return [selectedStudent,calls,!!latestAnalysisData,!!getPendingPortfolioSync()];
+            }),['Robin',3,false,false]);
+        });
+        await check('explicit missing survives print, save, export and reload ungraded',async()=>{
+            await fresh();
+            const result=await page.evaluate(async()=>{
+                answers=[paper,quick,detail.replace('Word Choice:** 8/10','Word Choice:** Missing')];
+                await requestWritingAnalysis();
+                fillNotebookSummary();
+                const pending=getPendingPortfolioSync().sessionData;
+                const ok=commitPendingPortfolioSync();
+                const entry=getPortfolioData().Pip;
+                return [latestAnalysisData.overall,latestAnalysisData.categoryScores['Word Choice'],
+                    el('overallScore').textContent,el('notebookOverallScore').textContent,pending.overall,ok,
+                    entry.sessions[0].overall,portfolioScoreHistory(entry.sessions).overalls,
+                    buildStudentPortfolioHtml('Pip',entry,'2026').includes('Partial feedback')];
+            });
+            assert.deepEqual(result,[null,null,'Partial feedback','Partial feedback',null,true,null,[null],true]);
+            await page.reload();
+            assert.equal(await page.evaluate(()=>getPortfolioData().Pip.sessions[0].overall),null);
+        });
+        await check('reserved names rejected, similar spelling allowed',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(()=>{
+                ['updatedAt','syncMeta','__syncMeta','lastSyncedAt','lastSyncStatus','_meta','UpdatedAt','Chris'].forEach(n=>addStudent(n));
+                return students.slice().sort();
+            }),['Chris','Pip','Robin','UpdatedAt']);
+        });
+        await check('reserved names block rename and the entire imported list',async()=>{
+            await fresh();
+            await page.evaluate(async()=>{
+                window.nameWarnings=[];
+                window.alert=msg=>nameWarnings.push(msg);
+                renderStudentList();
+                wftTextInput=async()=>'syncMeta';
+                await renameStudent('Pip');
+            });
+            await page.locator('#importFile').setInputFiles({
+                name:'students.csv',mimeType:'text/csv',buffer:Buffer.from('Jess, lastSyncStatus, Lea')
+            });
+            await page.waitForFunction(()=>nameWarnings.length>=2,null,{timeout:5000});
+            const result=await page.evaluate(()=>[students.slice().sort(),nameWarnings]);
+            assert.deepEqual(result[0],['Pip','Robin']);
+            assert.match(result[1][0],/syncMeta.*reserved/);
+            assert.match(result[1][1],/lastSyncStatus.*reserved/);
+        });
+        await check('old collision stays untouched and recoverable',async()=>{
+            await fresh();
+            const raw=await page.evaluate(()=>{
+                const raw=JSON.stringify({updatedAt:{sessions:[{id:'old',originalText:paper}]}});
+                wftLocal.setItem('wft_portfolio',raw);
+                return raw;
+            });
+            await page.reload();
+            assert.deepEqual(await page.evaluate(()=>[wftLocal.getItem('wft_portfolio'),!!wftIdentityFailure,
+                buildWftEmergencyBackupObject().contents.wft_portfolio.updatedAt.sessions[0].id]),[raw,true,'old']);
+        });
+        for(const mode of ['lost','wrong content','wrong owner','lost clear']) {
+            await check('commit rejects '+mode,async()=>{
+                await fresh();
+                const result=await page.evaluate(async mode=>{
+                    await practice();
+                    const write=wftLocal.setItem, remove=wftLocal.removeItem;
+                    let once=true;
+                    wftLocal.setItem=function(k,v){
+                        if(k==='wft_portfolio' && once) {
+                            once=false;
+                            if(mode==='lost')return;
+                            const obj=JSON.parse(v),s=obj.Pip.sessions[0];
+                            if(mode==='wrong content')s.originalText='different';
+                            if(mode==='wrong owner')s.studentId='other';
+                            v=JSON.stringify(obj);
+                        }
+                        return write.call(this,k,v);
+                    };
+                    if(mode==='lost clear')wftLocal.removeItem=function(k){if(k!==PENDING_PORTFOLIO_SYNC_KEY)return remove.call(this,k)};
+                    const ok=commitPendingPortfolioSync(), kept=!!getPendingPortfolioSync();
+                    wftLocal.setItem=write;wftLocal.removeItem=remove;
+                    const retry=commitPendingPortfolioSync();
+                    return [ok,kept,retry,getPortfolioData().Pip?.sessions.length];
+                },mode);
+                assert.deepEqual(result,[false,true,true,1]);
+            });
+        }
+        for (const replacement of [false,true]) {
+            await check('resume interrupted cleanup, replacement '+replacement,async()=>{
+                await fresh();
+                await page.evaluate(async replacement=>{
+                    await practice();
+                    if (replacement) {
+                        const old=getPendingPortfolioSync().sessionData.id;
+                        if(!commitPendingPortfolioSync()) throw Error('Initial commit failed');
+                        activePortfolioReassessmentSource={sourceStudentName:'Pip',sourceSessionId:old};
+                        typePaper('Another fish swam by.');
+                        await requestWritingAnalysis();
+                    }
+                    const raw=wftLocal.getItem(PENDING_PORTFOLIO_SYNC_KEY);
+                    if (!commitPendingPortfolioSync()) throw Error('Commit failed');
+                    wftLocal.setItem(PENDING_PORTFOLIO_SYNC_KEY,raw);
+                },replacement);
+                await page.reload();
+                assert.deepEqual(await page.evaluate(()=>[commitPendingPortfolioSync(),!!getPendingPortfolioSync(),
+                    getPortfolioData().Pip.sessions.map(s=>s.originalText)]),[true,false,[replacement?'Another fish swam by.':'A fish swam by.']]);
+            });
+        }
+        await check('silent loss of pending record never claims durable save',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(async()=>{
+                const set=wftLocal.setItem;
+                wftLocal.setItem=(k,v)=>{if(k!==PENDING_PORTFOLIO_SYNC_KEY)set(k,v)};
+                await practice();
+                return [pendingPortfolioSyncPersistence,!!getPendingPortfolioSync()];
+            }),['memory',true]);
+        });
+        await check('do not overwrite a peer edit with unchanged ID',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(async()=>{
+                await practice();
+                const other=JSON.parse(wftLocal.getItem(PENDING_PORTFOLIO_SYNC_KEY));
+                other.sessionData.feedbackSummary={strength:'Other tab'};
+                wftLocal.setItem(PENDING_PORTFOLIO_SYNC_KEY,JSON.stringify(other));
+                return [commitPendingPortfolioSync(),JSON.stringify(other)===wftLocal.getItem(PENDING_PORTFOLIO_SYNC_KEY)];
+            }),[false,true]);
+        });
+        await check('long off-topic reply and long prefix are not corrections',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(()=>[
+                'The computer cannot process a long request because the incoming service is unavailable. Please try later or choose a different model for analysis.',
+                paper.slice(0,paper.lastIndexOf(' We ate'))
+            ].map(value=>{try{requireCorrection(value,paper);return false}catch{return true}})),[true,true]);
+        });
+        await check('manual extraction checks the original revision',async()=>{
+            await fresh();
+            assert.equal(await page.evaluate(async()=>{
+                selectedImages=[{name:'page.png',dataUrl:'data:image/png;base64,AAAA'}];
+                syncSelectedImageState();
+                typePaper('');
+                let release;
+                callOpenRouterImage=()=>new Promise(r=>{release=r});
+                const run=extractTextFromSelectedImage(false);
+                await Promise.resolve();
+                typePaper('Another revision');typePaper('');
+                release('Old page');
+                try{await run}catch{}
+                return el('studentWriting').value;
+            }),'');
+        });
+        await check('no page errors',async()=>assert.deepEqual(errors,[]));
+    } finally {await browser.close()}
+    if(process.env.WFT_TEST_REPORT)fs.writeFileSync(process.env.WFT_TEST_REPORT,JSON.stringify({cases},null,2));
+    console.log(cases.filter(x=>x.passed).length+'/'+cases.length+' passed');
+    if(cases.some(x=>!x.passed))process.exitCode=1;
+})().catch(e=>{console.error(e);process.exitCode=1});

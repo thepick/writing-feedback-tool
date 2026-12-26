@@ -8,7 +8,7 @@ const scenarios = [...['single', 'year'].flatMap(kind => ['library', 'generation
 
 function archiveRoute(route) {
     const u = new URL(route.request().url());
-    if (u.href === 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js') return route.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')) });
+    if (u.href === 'https://cdn.jsdelivr.net/npm/jszip@3.10.2/dist/jszip.min.js') return route.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(require.resolve('jszip/dist/jszip.min.js')) });
     if (u.origin !== 'http://127.0.0.1:8765') return route.abort();
     const file = path.join(root, u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname));
     return fs.existsSync(file) ? route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith('.js') ? 'application/javascript' : 'text/html' }) : route.fulfill({ status: 404, body: '' });

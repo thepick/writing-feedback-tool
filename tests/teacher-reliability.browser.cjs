@@ -146,7 +146,7 @@ function pass(name) {
         await reload();
         await portfolio();
     }
-    await context.route('**/jszip@3.10.1/dist/jszip.min.js', r=>r.fulfill({
+    await context.route('**/jszip@3.10.2/dist/jszip.min.js', r=>r.fulfill({
         path:require.resolve('jszip/dist/jszip.min.js'),contentType:'application/javascript'
     }));
     try {
