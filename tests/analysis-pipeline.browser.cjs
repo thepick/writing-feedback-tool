@@ -311,8 +311,29 @@ async function runSide(browser, scenario, side) {
             for (const side of ['original', 'refactored']) {
                 observed.push(await runSide(browser, scenario, side));
             }
-            // Keep the frozen reference intact. Only the score explanation and error presentation changed.
+            // Keep the frozen reference intact. Verify intentional presentation changes separately.
             const [old, current] = structuredClone(observed);
+            const priorNote = old.data?.detailed?.keepWriting;
+            const note = current.data?.detailed?.keepWriting;
+            if (priorNote === 'Keep sharing your ideas.' && note !== priorNote) {
+                assert.match(note, /^Read your .+ once more with .+ in mind\. Which change helps your reader most\?$|^After you check the corrections with your teacher, focus on .+\.$/);
+                assert.ok(current.ui.step3Raw.includes(priorNote), 'Preserve the original model response');
+                assert.ok(current.ui.growGoalBox.includes(note));
+                if (current.saved) {
+                    assert.equal(current.saved.feedbackSummary.closing,note);
+                    assert.equal(current.saved.detailedFeedback.growGoal.closing,note);
+                    assert.ok(current.saved.notebookPrintHtml.includes(note));
+                    assert.ok(current.reconstructedNotebook.includes(note));
+                }
+                // The same selected note occurs in HTML, serialized exports and nested session fields.
+                function compareNote(obj) {
+                    for (const [key,value] of Object.entries(obj)) {
+                        if (typeof value === 'string') obj[key] = value.replaceAll(note, priorNote);
+                        else if (value && typeof value === 'object') compareNote(value);
+                    }
+                }
+                compareNote(current);
+            }
             // Compare all existing fields after verifying the new persisted audit record.
             const audit = current.data?.assessment;
             if (current.data) {
