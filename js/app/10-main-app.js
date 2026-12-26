@@ -2368,10 +2368,10 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "12a. Only point out errors that truly exist in the original student writing. Do not use a correct word or capital as your correction example.",
         "12b. If a category score is below 10, avoid overclaiming with words like perfect, perfectly, flawless, or always correct.",
         "12c. Use teacher-natural language (warm and specific). Avoid robotic phrasing like there is room to improve. Prefer 'your writing' over 'the piece'.",
-        "12d. Teacher Comment rules: write exactly one student-friendly sentence, use the score and the What I Noticed evidence, and do not introduce new evidence that is not supported by the row comments.",
+        "12d. Write one specific, student-friendly Teacher Comment supported by the score and evidence. Describe the effect on the reader. Use the evidence rows for examples. Do not repeat the same sentence or join praise to praise with but.",
         "12e. Teacher Comment rules: do not mention percentages, issue counts, word counts, sentence counts, weights, calculations, score basis, or internal scoring rules.",
-        "12f. Teacher Comment score bands: 10 = excellent with a small refinement if needed; 8-9 = strong or good with one improvement area; 6-7 = developing and encouraging; 4-5 = needs support with one clear priority.",
-        "12g. If the score is below 10, the Teacher Comment should mention a strength first and then one improvement area when evidence supports it.",
+        "12f. Match the tone to the evidence and score. A score below 10 alone does not mean the comment needs a criticism.",
+        "12g. Give the student one clear observation. Use but only for a real contrast. Put the revision action in the Growth Tip and avoid repeating the comment in the evidence rows.",
         "12h. Growth Tips must be specific actions the student can do during revision. Avoid generic tips like improve your writing, add more details, or check your work unless the action says exactly what to check or add.",
         "12i. Use category-specific evidence: Ideas = topic/detail/development; Grammar = sentence correctness/verb tense/agreement; Word Choice = vocabulary precision/variety; Organization = beginning/middle/end/sequence/paragraphing; Flow = rhythm/starters/transitions/sentence variety; Spelling & Punctuation = spelling/capitalization/punctuation.",
         "12j. For Try This Next Time, write strategy names as natural sentence text, not title-style labels. For example, write 'Mix up your sentences by...' instead of 'Mix Up My Sentences by...'.",
@@ -2517,13 +2517,30 @@ function countWordsInComment(text) {
     return parts.length;
 }
 
-function cleanTeacherCommentText(text, key, score) {
-    var value = toOneSentence(teacherizeWording(String(text || "").trim(), key, score));
-    value = value.replace(/\s+/g, " ").trim();
-    value = value.replace(/\bthe piece\b/gi, "your writing");
-    value = value.replace(/\bthere is room to improve\b/gi, "you can keep improving");
-    value = value.replace(/\s+([,.!?])/g, "$1");
-    return value;
+// Quoted student examples are evidence, not instructions or judgments.
+const feedbackQuotes = /"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']+'(?!\w)/g;
+const feedbackSegmenter = new Intl.Segmenter('en', {granularity:'sentence'});
+
+function commentaryOnly(text) {
+    return String(text || '').replace(feedbackQuotes, ' ');
+}
+
+function feedbackSentences(text) {
+    const source = cleanNotebookSentence(text);
+    // Mask punctuation inside quotations without changing offsets in the original.
+    const masked = source.replace(feedbackQuotes, quote => quote.replace(/[.!?](?!["”’']$)/g, ' '));
+    const sentences = [];
+    for (const {segment, index} of feedbackSegmenter.segment(masked)) {
+        const sentence = source.slice(index, index + segment.length).trim();
+        if (sentences.length && /^[a-z]/.test(sentence) && /["”’']$/.test(sentences.at(-1))) {
+            sentences[sentences.length - 1] += ' ' + sentence;
+        } else if (sentence) sentences.push(sentence);
+    }
+    return sentences;
+}
+
+function cleanTeacherCommentText(text, rows) {
+    return distinctTeacherSentences(text, rows)[0] || '';
 }
 
 function commentHasRawScoringData(text) {
@@ -2592,10 +2609,11 @@ function isValidTeacherComment(candidate, key, item, rows) {
     var text = String(candidate || "").trim();
     if (!text) return false;
     if (countWordsInComment(text) > 38) return false;
-    if (commentHasRawScoringData(text)) return false;
-    if (!scoreBandLanguageOk(text, item.score)) return false;
+    var judgment = commentaryOnly(text);
+    if (commentHasRawScoringData(judgment)) return false;
+    if (!scoreBandLanguageOk(judgment, item.score)) return false;
     if (/\bthere is room to improve\b/i.test(text)) return false;
-    if (categoryMismatchInTeacherComment(key, text)) return false;
+    if (categoryMismatchInTeacherComment(key, judgment)) return false;
     if (!commentOverlapsEvidence(text, rows)) return false;
     return true;
 }
@@ -2617,36 +2635,17 @@ function capitalizeFirst(text) {
     return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function isNeutralNoticeComment(text) {
-    var value = String(text || "");
-    if (/\b(not the main issue|not a major issue|not the main reason|do not appear to be the main|does not appear to be the main)\b/i.test(value)) return true;
-    if (/\b(mostly manageable|mostly clear|mostly consistent|mostly organized|mostly stays|only a few small|only a few)\b/i.test(value)) return true;
-    return false;
-}
-
-function isNeedNoticeComment(text) {
-    var value = String(text || "");
-    if (!value || isNeutralNoticeComment(value)) return false;
-    return /\b(need|needs|could|try|add|adding|check|checking|proofread|repetitive|crowded|uneven|harder|difficult|drifts|improve|stronger|clearer|smoother|polish|developing|support|several|many|interrupts|hard|messy|rushed|incomplete|combine|combining|repeat|repeated)\b/i.test(value);
-}
-
-function pickNoticeComment(rows, wantNeed) {
-    rows = rows || [];
-    for (var i = 0; i < rows.length; i++) {
-        var row = rows[i] || {};
-        var comment = String(row.comment || "").trim();
-        if (!comment) continue;
-        if (wantNeed && isNeedNoticeComment(comment)) return comment;
-        if (!wantNeed && !isNeedNoticeComment(comment)) return comment;
+// Only explicit revision directions can steer a suggested tip. Never infer a
+// weakness from a single adjective or from the number of examples in a row.
+function revisionDirection(rows) {
+    for (const row of rows || []) {
+        for (const sentence of feedbackSentences(row?.comment)) {
+            const instruction = commentaryOnly(sentence).trim();
+            if (/^(?:next(?: time)?,?\s+|you (?:can|could|should|need to) )?(?:check|try|add|revise|reread|combine|rewrite|replace|use|leave|keep|proofread|choose|change)\b/i.test(instruction))
+                return instruction;
+        }
     }
-    return "";
-}
-
-function lowerFirstForJoin(text) {
-    var value = String(text || "").trim();
-    if (!value) return value;
-    value = value.replace(/[.?!]+$/g, "");
-    return value.charAt(0).toLowerCase() + value.slice(1);
+    return '';
 }
 
 function makeSentence(text) {
@@ -2657,32 +2656,26 @@ function makeSentence(text) {
 }
 
 function buildEvidenceBasedTeacherComment(key, item, rows) {
-    item = item || {};
-    rows = rows || [];
-    var score = getNumericAssessmentScore(item.score);
-    var hasScore = score != null;
-    var meta = getCategorySkillMeta(key);
-    var subject = meta.subject;
-    var verb = meta.verb;
-    var subjectStart = capitalizeFirst(subject);
-    var need = pickNoticeComment(rows, true);
-    var strength = pickNoticeComment(rows, false);
-    var detail = need || strength || item.evidence || "this area shows developing skill";
-
-    if (hasScore && score >= 9) {
-        if (strength) return makeSentence(subjectStart + " " + verb + " strong, and " + lowerFirstForJoin(strength));
-        return makeSentence(subjectStart + " " + verb + " strong, with one small area to polish next time");
+    const score = getNumericAssessmentScore(item?.score);
+    const {subject, verb} = getCategorySkillMeta(key);
+    const evidence = [...(rows || []), {comment:item?.evidence}];
+    let detail = '';
+    for (const row of evidence) {
+        detail = distinctTeacherSentences(row?.comment).find(sentence => {
+            const judgment = commentaryOnly(sentence);
+            return !/^No (?:detailed|assessment) note available/i.test(sentence) &&
+                !commentHasRawScoringData(judgment) && !categoryMismatchInTeacherComment(key, judgment) &&
+                scoreBandLanguageOk(judgment, score);
+        });
+        if (detail) break;
     }
-    if (hasScore && score >= 7) {
-        if (need) return makeSentence(subjectStart + " " + verb + " mostly clear, but " + lowerFirstForJoin(need));
-        return makeSentence(subjectStart + " " + verb + " mostly clear, and " + lowerFirstForJoin(detail));
+    if (score == null) {
+        const reason = 'There is not enough evidence to score ' + subject + ' accurately yet.';
+        return detail && detail !== reason ? reason + ' ' + detail : reason;
     }
-    if (hasScore) {
-        if (need) return makeSentence(subjectStart + " " + verb + " developing, and " + lowerFirstForJoin(need));
-        return makeSentence(subjectStart + " " + verb + " developing, and this area needs more attention during revision");
-    }
-    var unknownNote = makeSentence("There is not enough evidence to score " + subject + " accurately yet");
-    return unknownNote + (need || strength || item.evidence ? " " + makeSentence(need || strength || item.evidence) : "");
+    if (detail) return capitalizeFirst(detail);
+    const band = score >= 9 ? 'strong' : score >= 7 ? 'mostly clear' : 'developing';
+    return capitalizeFirst(subject) + ' ' + verb + ' ' + band + '.';
 }
 
 function getScoreBandKey(score) {
@@ -2710,10 +2703,10 @@ function buildTeacherComment(key, item, rows) {
     rows = rows || buildNoticeRowsForCategory(key, item);
     if (getNumericAssessmentScore(item.score) == null) return buildEvidenceBasedTeacherComment(key, item, rows);
     if (item.teacherComment) {
-        var candidate = cleanTeacherCommentText(item.teacherComment, key, item.score);
+        var candidate = cleanTeacherCommentText(item.teacherComment, rows);
         if (isValidTeacherComment(candidate, key, item, rows)) return candidate;
     }
-    return cleanTeacherCommentText(buildEvidenceBasedTeacherComment(key, item, rows), key, item.score);
+    return buildEvidenceBasedTeacherComment(key, item, rows);
 }
 
 function isGenericGrowthTip(text) {
@@ -2757,7 +2750,7 @@ function buildActionGrowthTip(key, item, rows) {
     rows = rows || [];
     var score = getNumericAssessmentScore(item.score);
     var band = getScoreBandKey(score);
-    var need = pickNoticeComment(rows, true);
+    var need = revisionDirection(rows);
 
     if (band === "missing" && !need) return "Read your writing with your teacher before choosing a revision focus.";
 
@@ -2816,7 +2809,7 @@ function getGrowthTipSource(key, item, rows) {
 
 function getMainEvidenceSummary(rows) {
     rows = rows || [];
-    var need = pickNoticeComment(rows, true);
+    var need = revisionDirection(rows);
     if (need) return need;
     if (rows.length) return (rows[0].area ? rows[0].area + ": " : "") + (rows[0].comment || "Evidence row selected.");
     return "No main evidence row was available.";
@@ -3203,7 +3196,7 @@ function getAuditTeacherCommentSource(key, item, rows) {
     rows = rows || [];
     if (getNumericAssessmentScore(item.score) == null) return "Neutral unscored comment with available evidence retained.";
     if (item.teacherComment) {
-        var candidate = cleanTeacherCommentText(item.teacherComment, key, item.score);
+        var candidate = cleanTeacherCommentText(item.teacherComment, rows);
         if (isValidTeacherComment(candidate, key, item, rows)) return "AI teacher comment passed validation.";
         return "Fallback evidence-based comment used because the AI teacher comment did not pass validation.";
     }
@@ -4018,8 +4011,7 @@ function pickTeacherComment(data) {
         var lowestGrowthTip = cleanNotebookSentence(categories[lowest] && categories[lowest].growthTip ? categories[lowest].growthTip : "");
         var coaching = "Keep revising carefully to make your writing even stronger.";
         if (lowestGrowthTip) {
-            var firstSentenceMatch = lowestGrowthTip.match(/^[^.!?]+[.!?]?/);
-            coaching = firstSentenceMatch && firstSentenceMatch[0] ? cleanNotebookSentence(firstSentenceMatch[0]) : lowestGrowthTip;
+            coaching = feedbackSentences(lowestGrowthTip)[0] || lowestGrowthTip;
         } else if (goalPlan.nextTime) {
             coaching = cleanNotebookSentence(goalPlan.nextTime);
         }
@@ -4027,7 +4019,7 @@ function pickTeacherComment(data) {
     }
     var coaching = buildTeacherCoaching();
 
-    return sanitizeGenreReferenceInFeedback((opening + " " + praise + " " + coaching).replace(/\s+/g, " ").trim(), genreInfo);
+    return distinctTeacherSentences(sanitizeGenreReferenceInFeedback([opening, praise, coaching].join(' '), genreInfo)).join(' ');
 }
 
 function isGenericNotebookGuidance(text) {
@@ -4244,23 +4236,60 @@ function getGoalPlan(data) {
 }
 
 
-// Keep the full evidence in the report. The notebook has room for one supporting detail.
+function commentKey(sentence) {
+    return sentence.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function distinctTeacherSentences(text, rows = []) {
+    const sentences = feedbackSentences(text);
+    if (!Array.isArray(rows)) rows = [];
+    const result = [];
+    const keys = [];
+    // Unwrap a historical score template only if the same observation
+    // appears separately. A genuine contrast should stay intact.
+    const lead = /^Your (?:ideas and details|grammar|word choice|organization|sentence flow|spelling and punctuation|handwriting|writing) (?:is|are) (?:mostly clear, (?:but|and)|strong, and|(?:developing|getting stronger), and) /i;
+    for (let sentence of sentences) {
+        if (lead.test(sentence)) {
+            const tail = sentence.replace(lead, '');
+            const repeated = other => commentKey(other) === commentKey(tail);
+            if (sentences.some(repeated) || rows.some(row => feedbackSentences(row?.comment).some(repeated)))
+                sentence = capitalizeFirst(tail);
+        }
+        const key = commentKey(sentence);
+        if (!key || keys.some(old => old === key || old.startsWith(key + ' '))) continue;
+        const shorter = keys.findIndex(old => key.startsWith(old + ' '));
+        const index = shorter < 0 ? result.length : shorter;
+        result[index] = sentence;
+        keys[index] = key;
+    }
+    return result;
+}
+
+// Compare individual sentences, not whole provider rows. One row may repeat
+// the summary verbatim and then supply a useful additional observation.
 function combineNotebookComment(comment, rows) {
-    var summary = cleanNotebookSentence(comment);
-    var stem = summary.toLowerCase().replace(/[.!?]+$/, '');
-    var known = new Set(getNotebookGuideContentWords(summary));
-    for (var row of Array.isArray(rows) ? rows : []) {
-        var note = cleanNotebookSentence(row?.comment);
-        if (!note || /^No (?:detailed|assessment) note available/i.test(note)) continue;
-        if (commentHasRawScoringData(note.replace(/\bno (?:grammar )?score was assigned\b/i, ''))) continue;
-        if (!summary) return note;
-        // The observation may be the same sentence with a concrete example added.
-        var detail = note.toLowerCase().replace(/[.!?]+$/, '');
-        if (!detail || stem.includes(detail)) continue;
-        if (detail.startsWith(stem) && /^[ .,!?]/.test(detail.slice(stem.length))) return note;
-        var words = getNotebookGuideContentWords(note);
-        if (!words.length || words.filter(word => known.has(word)).length >= words.length * 0.7) continue;
-        return makeSentence(summary) + ' ' + capitalizeFirstLetter(note);
+    const sentences = distinctTeacherSentences(comment, rows);
+    if (sentences.length >= 2) return sentences.slice(0, 2).join(' ');
+    const summary = sentences[0] || '';
+    const stem = commentKey(summary);
+    const known = new Set(getNotebookGuideContentWords(summary));
+    for (const row of Array.isArray(rows) ? rows : []) {
+        const notes = distinctTeacherSentences(row?.comment);
+        if (/^Check the correction with your teacher before grading\./i.test(summary) && notes.includes('No grammar score was assigned.'))
+            return summary + ' No grammar score was assigned.';
+        for (const note of notes) {
+            if (/^No (?:detailed|assessment) note available/i.test(note)) continue;
+            const judgment = commentaryOnly(note).replace(/\bno (?:grammar )?score was assigned\b/i, '');
+            if (commentHasRawScoringData(judgment)) continue;
+            if (!summary) return note;
+            const detail = commentKey(note);
+            if ((' ' + stem + ' ').includes(' ' + detail + ' ')) continue;
+            if (detail.startsWith(stem + ' ')) return note;
+            const words = getNotebookGuideContentWords(note);
+            if (!words.length || words.filter(word => known.has(word)).length >= words.length * 0.7) continue;
+            const end = /[.!?]["”’']?$/.test(summary) ? '' : '.';
+            return summary + end + ' ' + capitalizeFirstLetter(note);
+        }
     }
     return summary || 'No assessment note available yet.';
 }
@@ -6221,13 +6250,16 @@ function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
     // Reprint older snapshots without rewriting the saved report or losing the original observations.
     pages[0]?.querySelectorAll('.assessment-grid .category').forEach(function(category) {
         var [comment, observation] = category.querySelectorAll('.evidence-block');
-        if (!observation || !/^What I noticed:/i.test(observation.textContent.trim())) return;
+        if (!comment || !/^Teacher Comment:/i.test(comment.textContent.trim())) return;
+        const hasNote = observation && /^What I noticed:/i.test(observation.textContent.trim());
         var summary = comment.textContent.replace(/^\s*Teacher Comment:\s*/i, '');
-        var note = observation.textContent.replace(/^\s*What I noticed:\s*(?:[^:]+:\s*)?/i, '');
+        var note = hasNote ? observation.textContent.replace(/^\s*What I noticed:\s*(?:[^:]+:\s*)?/i, '') : '';
+        var merged = hasNote ? combineNotebookComment(summary, [{comment:note}]) : distinctTeacherSentences(summary).join(' ');
+        if (!hasNote && merged === summary) return;
         var label = document.createElement('strong');
         label.textContent = 'Teacher Comment:';
-        comment.replaceChildren(label, ' ' + combineNotebookComment(summary, [{comment:note}]));
-        observation.remove();
+        comment.replaceChildren(label, ' ' + merged);
+        if (hasNote) observation.remove();
     });
     var page2 = pages[1];
     var content = page2 && page2.querySelector(".next-time-guide, .corrected-writing");

@@ -167,7 +167,7 @@ function exerciseMainAppHealth() {
         const html = containers.map(el => el.innerHTML), state = JSON.stringify([latestAnalysisData, pendingPortfolioSync]);
         try {
             for (const [name, rows, comment, supported, expected] of [
-                ['unsupported', unrelated, candidate, false, 'Your grammar is mostly clear, and birds gather nearby.'],
+                ['unsupported', unrelated, candidate, false, 'Birds gather nearby.'],
                 ['literal', literal, candidate, true, candidate],
                 ['ordinary', unrelated, 'The birds gather nearby in this passage.', true, 'The birds gather nearby in this passage.']
             ]) {

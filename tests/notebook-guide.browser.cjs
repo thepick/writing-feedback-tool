@@ -140,6 +140,59 @@ async function checkSavedNotebookPrint(page, result) {
  const page = await browser.newPage({viewport:{width:1000,height:1100}});
  const errors=[];
  await openNotebookGuideTestPage(page, errors);
+ const checks = await page.evaluate(() => {
+    const praise = 'You used great descriptive words such as "crowded," "peaceful," "calm," and "delicious" that fit your topic really well.';
+    const point = 'You also wrote "in the same," which makes your meaning clear, though the natural English phrase is "in common."';
+    const longRow = praise+' '+point+' In addition, you used "very" several times.';
+    const legacy = 'Your word choice is mostly clear, but '+praise.charAt(0).toLowerCase()+praise.slice(1)+' '+longRow;
+    const original = '<div class="page"><div class="assessment-grid"><div class="category"><div class="evidence-block"><strong>Teacher Comment:</strong> '+legacy+'</div></div></div></div><div class="page"><div class="next-time-guide">Keep guide</div></div>';
+    const reprint = document.createElement('template');
+    reprint.innerHTML = refreshNotebookPage2Guide(original,'Test Student',{});
+    const categories = {
+        'Word Choice':praise,
+        'Ideas & Details':'You described the “crowded” bus using specific details.',
+        'Grammar':'You used the verb “could” correctly in your question.',
+        'Flow':'You varied the rhythm with “Check the map!” and a longer sentence.',
+        'Organization':'You organized several steps in a clear order.',
+        'Spelling & Punctuation':'You placed the comma correctly after “Try again,” in your dialogue.',
+        'Neatness':'You left clear spaces between the words “hard” and “messy.”'
+    };
+    const results=[];
+    for (const [key,example] of Object.entries(categories)) {
+        const text = key==='Word Choice' ? longRow : example+' '+example;
+        for (const score of [5,8,10]) {
+            const item = {score, noticeRows:[{comment:text}]};
+            const before = JSON.stringify(item);
+            const feedback = buildStudentFeedbackForCategory(key,item);
+            const fresh = getNotebookCategoryPrintData(key,item,false);
+            const saved = getNotebookCategoryPrintData(key,feedback,true);
+            results.push({key,score,example,teacher:feedback.teacherComment,notebook:fresh.teacherComment,
+                saved:saved.teacherComment,unchanged:before===JSON.stringify(item)});
+        }
+    }
+    return {old:combineNotebookComment('Your handwriting is mostly clear, but many letters are hard to read. Many letters are hard to read.',[]),
+        separate:combineNotebookComment('Your grammar is mostly clear, but some sentences need periods.',[{comment:'Some sentences need periods.'}]),
+        genuine:combineNotebookComment('Your grammar is mostly clear, but you need to check your past tense.',[]),
+        richer:combineNotebookComment('You use strong verbs. You use strong verbs when the rabbit jumps.',[]),
+        results,praise,point,legacy:reprint.content.querySelector('.evidence-block').textContent,
+        repetition:combineNotebookComment('You used clear verbs.',[{comment:'You used clear verbs. You used clear verbs. Your verb “sprinted” shows speed.'}]),
+        quote:buildTeacherComment('Word Choice',{score:8,teacherComment:'You used “perfect” to describe the sky.'},[{comment:'You used “perfect” to describe the sky.'}]),
+        spacing:buildActionGrowthTip('Neatness',{score:8},[{comment:'You wrote “crowded” neatly.'}])};
+ });
+ for(const item of checks.results){
+    assert.equal(item.teacher,item.example,item.key+' '+item.score);
+    assert.equal(item.notebook,item.key==='Word Choice'?checks.praise+' '+checks.point:item.example);
+    assert.equal(item.saved,item.notebook);
+    assert(item.unchanged);
+ }
+ assert.equal(checks.old,'Many letters are hard to read.');
+ assert.equal(checks.separate,'Some sentences need periods.');
+ assert.equal(checks.genuine,'Your grammar is mostly clear, but you need to check your past tense.');
+ assert.equal(checks.richer,'You use strong verbs when the rabbit jumps.');
+ assert.equal(checks.legacy,'Teacher Comment: '+checks.praise+' '+checks.point+' In addition, you used "very" several times.');
+ assert.equal(checks.repetition,'You used clear verbs. Your verb “sprinted” shows speed.');
+ assert.equal(checks.quote,'You used “perfect” to describe the sky.');
+ assert.doesNotMatch(checks.spacing,/finger-width/);
  const examples = await page.evaluate(() => {
     const summary = 'You put the events in a clear order.';
     const detail = 'You describe the bus ride before the picnic.';
