@@ -122,7 +122,7 @@ function portfolioScoreHistory(records) {
         return { session: session, range: sessionOrderRange(session) };
     }).sort(function(a, b) { return a.range.first - b.range.first; });
     var sessions = entries.map(function(entry) { return entry.session; });
-    var overalls = sessions.map(function(session) { return getNumericAssessmentScore(session.overall); });
+    var overalls = sessions.map(function(session) { return getNumericAssessmentScore(reportOverall(session)); });
     var scores = overalls.filter(function(score) { return score != null; });
     var last = entries.length - 1;
     var latestUnknown = false, previousUnknown = false, uncertain = false;
@@ -309,7 +309,7 @@ function formatStudentPortfolioScore(score) {
 function buildStudentPortfolioSessionHtml(sess, photos) {
     var html = '';
     html += '<div class="session-card" data-student-id="' + escapeHtmlAttr(sess.studentId) + '" data-session-id="' + escapeHtmlAttr(sess.id) + '">';
-    var overall = getNumericAssessmentScore(sess.overall);
+    var overall = getNumericAssessmentScore(reportOverall(sess));
     var scoreColor = scoreBadgeColor(overall);
 
     if (isPracticeNotebook(sess)) {
@@ -321,7 +321,7 @@ function buildStudentPortfolioSessionHtml(sess, photos) {
     var chipsHtml = '';
     var sessCategoryKeys = typeof getSessionCategoryKeys === 'function' ? getSessionCategoryKeys(sess) : Object.keys(sess.categoryScores || {});
     sessCategoryKeys.forEach(function(key) {
-        var value = getNumericAssessmentScore(sess.categoryScores && sess.categoryScores[key]);
+        var value = getNumericAssessmentScore(reportCategories(sess)?.[key]);
         if (value == null) value = '-';
         var chipClass = getRubricScoreColorClass(value);
         chipsHtml += '<span class="chip ' + chipClass + '"><strong>' + escapeHtml(key) + ':</strong> ' + escapeHtml(String(value)) + (value !== '-' ? '/10' : '') + '</span>';
@@ -347,7 +347,7 @@ function buildStudentPortfolioSessionHtml(sess, photos) {
         // Header row
         html += '<div class="session-card-header">';
         html += '<div class="session-card-title-wrap"><div class="session-date">' + escapeHtml(getSessionDate(sess) || 'Unknown date') + '</div><span class="session-title">' + escapeHtml(getSessionTitle(sess) || 'Untitled') + '</span></div>';
-        html += '<div class="session-score" style="color:' + scoreColor + ';border-color:' + scoreColor + '33;">' + (overall != null ? escapeHtml(overall + '%') : 'Not scored') + '</div>';
+        html += '<div class="session-score" style="color:' + scoreColor + ';border-color:' + scoreColor + '33;">' + (overall != null ? escapeHtml(overall + '%') : isPartialFeedback(sess) ? 'Partial feedback' : 'Not scored') + '</div>';
         html += '</div>';
         // Meta
         html += '<div class="session-meta">Grade level: ' + escapeHtml(sess.gradeLabel || ('Grade ' + (sess.gradeLevel || 5))) + ' - ' + escapeHtml((sess.sourceType || 'typed').replace('+', ' + ')) + ' submission' + (Number.isFinite(portfolioClockTime(sess)) ? ' &mdash; ' + escapeHtml(new Date(portfolioClockTime(sess)).toLocaleTimeString()) : '') + ' - Writing type: ' + escapeHtml(getWritingGenreInfoFromSession(sess).mainGenre) + '</div>';
@@ -358,6 +358,8 @@ function buildStudentPortfolioSessionHtml(sess, photos) {
     // Artifact grid: Original | Corrected | Notes
     html += '<div class="artifact-grid">';
     html += '<div class="artifact-box"><h5>Original Writing</h5><pre>' + escapeHtml(getSessionOriginalText(sess)) + '</pre></div>';
+    var note = correctionNote(sess.assessment);
+    if (note) html += '<p>' + escapeHtml(note) + '</p>';
     html += '<div class="artifact-box"><h5>Corrected Writing</h5><div class="rich-html corrected-writing-html">' + correctedDisplayHtml + '</div></div>';
     html += '<div class="artifact-box"><h5>Teacher Notes</h5><div class="rich-html">' + notesContent + '</div></div>';
     html += '</div>';
@@ -496,13 +498,13 @@ function buildStudentSessionsCsv(studentName, studentData) {
             studentName,
             getSessionDate(session),
             getSessionTitle(session),
-            countWords(getSessionOriginalText(session)),
-            isPracticeNotebook(session) ? '' : countWords(getSessionCorrectedText(session)),
+            reportedWords(session),
+            isPracticeNotebook(session) ? '' : session.assessment?.counts?.correctedWords ?? countWords(getSessionCorrectedText(session)),
             coaching.strength,
             coaching.nextTime,
             coaching.growGoal,
-            JSON.stringify(isPracticeNotebook(session) ? {} : session.categoryScores || session.scores || {}),
-            isPracticeNotebook(session) ? 'Practice only' : getNumericAssessmentScore(session.overall) != null ? 'Scored' : 'Not scored',
+            JSON.stringify(isPracticeNotebook(session) ? {} : reportCategories(session) || session.scores || {}),
+            isPracticeNotebook(session) ? 'Practice only' : getNumericAssessmentScore(reportOverall(session)) != null ? 'Scored' : isPartialFeedback(session) ? 'Partial feedback' : 'Not scored',
             studentData.studentId || session.studentId || '',
             session.id || ''
         ]);
@@ -1068,6 +1070,7 @@ function captureWftArchiveClassState() {
     }
     draftKeys.sort();
     return stableStringify({
+        revision: typeof wftReports !== 'undefined' && wftReports ? wftReports.revision : null,
         stored: ['wft_portfolio', 'wft_students', 'wft_settings', WFT_DELETIONS_STORAGE_KEY, 'wft_selectedStudent', PENDING_PORTFOLIO_SYNC_KEY].map(function(key) { return wftLocal.getItem(key); }),
         settings: getLocalSettingsSnapshot(),
         students: students,

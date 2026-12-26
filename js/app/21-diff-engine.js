@@ -11,20 +11,8 @@ function renderMarkdownBold(s) {
 }
 
 function normalizeDiffToken(token) {
-    return String(token || "").toLowerCase();
+    return String(token || "").normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').toLowerCase();
 }
-
-function tokenizeForDiff(text) {
-    var matches = String(text || "").match(/[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*|[^A-Za-z0-9\s]|\n+/g);
-    return matches || [];
-}
-
-var SAFE_INSERT_WORD_SET = {
-    "a": true, "an": true, "the": true,
-    "is": true, "are": true, "am": true, "was": true, "were": true,
-    "do": true, "does": true, "did": true,
-    "to": true
-};
 
 function buildLcsMatrix(a, b) {
     var normalizedA = a.map(normalizeDiffToken);
@@ -45,49 +33,116 @@ function buildLcsMatrix(a, b) {
     return dp;
 }
 
-function markChangedTokens(originalText, correctedText) {
-    var a = tokenizeForDiff(originalText);
-    var b = tokenizeForDiff(correctedText);
-    var dp = buildLcsMatrix(a, b);
-    var i = 0;
-    var j = 0;
-    var result = [];
-    while (i < a.length && j < b.length) {
-        if (normalizeDiffToken(a[i]) === normalizeDiffToken(b[j])) {
-            result.push({ token: b[j], changed: false });
-            i++;
-            j++;
-        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-            i++;
-        } else {
-            result.push({ token: b[j], changed: true });
-            j++;
+// All ranges are half-open UTF-16 offsets into the two untouched strings.
+function diffTokens(text) {
+    return Array.from(text.matchAll(/[\p{L}\p{M}\p{N}]+(?:['’‘‑‐-][\p{L}\p{M}\p{N}]+)*|[^\s]/gu));
+}
+
+function tokenizeForDiff(text) {
+    return diffTokens(String(text || "")).map(function(t) { return t[0]; });
+}
+
+function correctionEdits(source, target) {
+    source = String(source || ""); target = String(target || "");
+    var a = diffTokens(source), b = diffTokens(target);
+    var left = a.map(function(t) { return t[0]; }), right = b.map(function(t) { return t[0]; });
+    var i = 0, j = 0, m = a.length, n = b.length, edits = [];
+    function same(x, y) { return normalizeDiffToken(left[x]) === normalizeDiffToken(right[y]); }
+    function span(tokens, first, last, text) {
+        var start = first < tokens.length ? tokens[first].index : text.length;
+        return [start, first === last ? start : tokens[last - 1].index + tokens[last - 1][0].length];
+    }
+    function record(x, y, tooLarge) {
+        var [from, to] = span(a, x, i, source), [start, end] = span(b, y, j, target);
+        var before = source.slice(from, to), after = target.slice(start, end);
+        var removed = writingWords(before), added = writingWords(after);
+        var type = !removed.length && !added.length ? 'punctuation' : 'grammar';
+        if (removed.length && !added.length) {
+            var word = normalizeDiffToken(removed[0]);
+            var duplicate = removed.length === 1 && (normalizeDiffToken(left[x-1]) === word || normalizeDiffToken(left[i]) === word);
+            if (!duplicate) type = 'review';
         }
+        if (removed.length && added.length) {
+            var letters = function(value) { return normalizeDiffToken(value).replace(/[^\p{L}\p{M}\p{N}]/gu, ''); };
+            if (letters(before) === letters(after)) type = 'punctuation';
+            else if (Math.abs(removed.length-added.length) >= 2) type = 'review';
+        }
+        if (tooLarge || Math.max(removed.length, added.length) > 4) type = 'review';
+        edits.push({from, to, start, end, before, after, type});
     }
-    while (j < b.length) {
-        result.push({ token: b[j], changed: true });
-        j++;
+    function match(x,y) {
+        if (left[x] === right[y]) return;
+        var from=a[x].index, start=b[y].index;
+        var type=left[x].toLowerCase() === right[y].toLowerCase() ? 'capitalization' : 'punctuation';
+        edits.push({from,to:from+left[x].length,start,end:start+right[y].length,before:left[x],after:right[y],type});
     }
-    return result;
+    // Long essays often differ in a single short passage. Bound the matrix to that passage.
+    while (i < m && j < n && same(i,j)) { match(i,j); i++; j++; }
+    while (m > i && n > j && same(m-1,n-1)) { m--; n--; }
+    var offset = i;
+    if ((m-i)*(n-j) > 4000000) {
+        i=m; j=n; record(offset,offset,true);
+        return edits;
+    }
+    var matrix = buildLcsMatrix(left.slice(i,m), right.slice(j,n));
+    while (i < m || j < n) {
+        if (i < m && j < n && same(i,j)) { match(i,j); i++; j++; continue; }
+        var x=i, y=j;
+        while (i < m || j < n) {
+            if (i < m && j < n && same(i,j)) break;
+            if (j === n || (i < m && matrix[i-offset+1][j-offset] >= matrix[i-offset][j-offset+1])) i++;
+            else j++;
+        }
+        record(x,y,false);
+    }
+    while (m < a.length) match(m++,n++);
+    return edits;
 }
 
-function shouldHighlightCorrectionToken(token) {
-    if (!token) return false;
-    if (/^\n+$/.test(token)) return false;
-    if (/^["']$/.test(token)) return false;
-    if (/^[.,!?;:%]+$/.test(token)) return false;
-    return /[A-Za-z0-9]/.test(token);
+function compareCorrection(original, reply) {
+    var plain = stripCorrectionMarkdown(reply);
+    var edits = correctionEdits(original, plain);
+    var groups = [], review = [];
+    // A reporting verb and the direct quotation that follows form one teaching unit.
+    var quotes = Array.from(plain.matchAll(/(?:(?:said|asked|replied|told|answered|called|shouted|whispered|cried|yelled|says|wrote)\s*[,:]?\s*)?(?:"[^"]+"|“[^”]+”|‘[^’]+’|(?<!\p{L})'[^']+'(?!\p{L}))/giu));
+    for (var edit of edits) {
+        if (edit.type === 'review') {
+            review.push(edit.before ? 'Removed “' + edit.before + '”' + (edit.after ? ' and substituted “' + edit.after + '”' : '') + '.' : 'Check the added passage.');
+            continue;
+        }
+        if (edit.type !== 'grammar') continue;
+        var quote = quotes.find(function(q) {
+            return edit.start < q.index + q[0].length && edit.end >= q.index;
+        });
+        var start = quote ? Math.min(edit.start,quote.index) : edit.start;
+        var end = quote ? Math.max(edit.end,quote.index+quote[0].length) : edit.end;
+        var previous = groups[groups.length-1];
+        if (previous && (start < previous.end || !plain.slice(previous.end,start).trim())) {
+            previous.end = Math.max(previous.end,end);
+        } else groups.push({start,end});
+        edit.group = groups.length;
+    }
+    var cursor = 0, markup = '';
+    for (var group of groups) {
+        if (group.start === group.end) continue;
+        markup += plain.slice(cursor,group.start) + '**' + plain.slice(group.start,group.end) + '**';
+        cursor = group.end;
+    }
+    return {edits, groups, markup:markup + plain.slice(cursor),
+        review:review.length ? review.join(' ') + ' Check the original before grading. Grammar and the overall grade are withheld.' : ''};
 }
 
-function hasCorrectionMarkdown(text) {
-    return /\*\*[\s\S]+?\*\*/.test(String(text || ""));
+function getDiffOperations(originalText, correctedText) {
+    return correctionEdits(originalText, stripCorrectionMarkdown(correctedText)).filter(function(e) {
+        return e.type !== 'capitalization';
+    }).map(function(e) {
+        return {removed:tokenizeForDiff(e.before), added:tokenizeForDiff(e.after)};
+    });
 }
 
 function normalizeCorrectionMarkup(text) {
     return String(text || "")
         .replace(/\r\n?/g, "\n")
-        .replace(/[\u2018\u2019]/g, "'")
-        .replace(/[\u201C\u201D]/g, '"')
         .trim();
 }
 
@@ -143,79 +198,16 @@ function renderCorrectionMarkdown(text) {
 }
 
 function buildMinimalCorrectionMarkup(originalText, correctedText) {
-    var normalizedCorrected = normalizeCorrectionMarkup(correctedText || "");
-    var cleanOriginal = stripCorrectionMarkdown(originalText || "");
-    var cleanCorrected = stripCorrectionMarkdown(normalizedCorrected || "");
-    if (!cleanCorrected.trim()) return "";
-    if (hasCorrectionMarkdown(normalizedCorrected)) return normalizedCorrected;
-    var tokens = markChangedTokens(cleanOriginal, cleanCorrected);
-    var parts = [];
-    var prevToken = "";
-    for (var i = 0; i < tokens.length; i++) {
-        var token = tokens[i].token;
-        if (/^\n+$/.test(token)) {
-            parts.push(token);
-            prevToken = "";
-            continue;
-        }
-        if (tokenNeedsLeadingSpace(prevToken, token)) parts.push(" ");
-        if (tokens[i].changed && shouldHighlightCorrectionToken(token)) {
-            parts.push("**" + token + "**");
-        } else {
-            parts.push(token);
-        }
-        prevToken = token;
-    }
-    return parts.join("");
-}
-
-function tokenNeedsLeadingSpace(prevToken, token) {
-    if (!prevToken) return false;
-    if (/^\n+$/.test(token) || /^\n+$/.test(prevToken)) return false;
-    if (/^[.,!?;:%\)\]\}]/.test(token)) return false;
-    if (/^["']/.test(token) && /[.,!?;:)]$/.test(prevToken)) return false;
-    if (token === "'" && /[A-Za-z0-9]$/.test(prevToken)) return false;
-    if (/^[A-Za-z0-9]/.test(token) && prevToken === "'") return false;
-    if (/^["']/.test(token) && /[A-Za-z0-9]$/.test(prevToken)) return false;
-    if (/^[\(\[\{]/.test(token)) return true;
-    if (/^["']/.test(prevToken)) return false;
-    return true;
+    return compareCorrection(originalText, correctedText).markup;
 }
 
 function renderCorrected(originalText, correctedText) {
-    var normalizedCorrected = normalizeCorrectionMarkup(correctedText || "");
-    if (hasCorrectionMarkdown(normalizedCorrected)) {
-        return renderCorrectionMarkdown(normalizedCorrected);
-    }
+    return renderCorrectionMarkdown(buildMinimalCorrectionMarkup(originalText, correctedText));
+}
 
-    var cleanOriginal = stripCorrectionMarkdown(originalText || "");
-    var cleanCorrected = stripCorrectionMarkdown(normalizedCorrected || "");
-    var tokens = markChangedTokens(cleanOriginal, cleanCorrected);
-    var html = "";
-    var plain = "";
-    var prevToken = "";
-    for (var i = 0; i < tokens.length; i++) {
-        var token = tokens[i].token;
-        if (/^\n+$/.test(token)) {
-            html += token.length >= 2 ? '<br><br>' : '<br>';
-            plain += token.length >= 2 ? '\n\n' : '\n';
-            prevToken = "";
-            continue;
-        }
-        if (tokenNeedsLeadingSpace(prevToken, token)) {
-            html += ' ';
-            plain += ' ';
-        }
-        var safe = escapeHtml(token);
-        html += tokens[i].changed && shouldHighlightCorrectionToken(token)
-            ? '<span class="corrected-highlight" title="Grammar correction">' + safe + '</span>'
-            : safe;
-        plain += token;
-        prevToken = token;
-    }
-
-    var storyHtml = buildStoryHtmlWithTitle(plain);
-    if (!storyHtml) return html;
-    if (storyHtml.indexOf('<span class="story-title-line">') === -1) return html;
-    return storyHtml.replace(escapeHtml(stripCorrectionMarkdown(plain)).replace(/\n/g, '<br>'), html);
+function correctionNote(report) {
+    if (!report) return '';
+    if (report.review) return report.review;
+    return report.edits.filter(function(e) { return e.before && !e.after; })
+        .map(function(e) { return 'Removed “' + e.before + '”.'; }).join(' ');
 }

@@ -146,43 +146,6 @@ function buildConventionGrowthTip(issues) {
 }
 
 
-function getDiffOperations(originalText, correctedText) {
-    var a = tokenizeForDiff(stripCorrectionMarkdown(originalText || ""));
-    var b = tokenizeForDiff(stripCorrectionMarkdown(correctedText || ""));
-    var dp = buildLcsMatrix(a, b);
-    var i = 0;
-    var j = 0;
-    var ops = [];
-    while (i < a.length || j < b.length) {
-        if (i < a.length && j < b.length && normalizeDiffToken(a[i]) === normalizeDiffToken(b[j])) {
-            i++;
-            j++;
-            continue;
-        }
-        var removed = [];
-        var added = [];
-        while (i < a.length && j < b.length && normalizeDiffToken(a[i]) !== normalizeDiffToken(b[j])) {
-            if (dp[i + 1][j] >= dp[i][j + 1]) {
-                removed.push(a[i]);
-                i++;
-            } else {
-                added.push(b[j]);
-                j++;
-            }
-        }
-        while (i < a.length && j >= b.length) {
-            removed.push(a[i]);
-            i++;
-        }
-        while (j < b.length && i >= a.length) {
-            added.push(b[j]);
-            j++;
-        }
-        if (removed.length || added.length) ops.push({ removed: removed, added: added });
-    }
-    return ops;
-}
-
 function analyzeGrammarChanges(originalText, correctedText) {
     var ops = getDiffOperations(originalText, correctedText);
     var summary = {

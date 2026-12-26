@@ -104,6 +104,12 @@ window.addEventListener('storage', function(event) {
 });
 
 function wftScopedStorage(area) {
+    function writable(key) {
+        if (area==='localStorage' && typeof portfolioManaged==='function' && portfolioManaged(key) &&
+            (localStorage.getItem(portfolioKey('receipt')) || localStorage.getItem(portfolioKey('expected')))) {
+            throw Error('Class storage changed. Reopen before saving.');
+        }
+    }
     function keys() {
         return Object.keys(window[area]).filter(function(key) {
             return wftStoragePrefix ? key.startsWith(wftStoragePrefix) : !key.startsWith('wft:');
@@ -112,8 +118,8 @@ function wftScopedStorage(area) {
     return {
         keys: keys,
         getItem: function(key) { return window[area].getItem(wftStoragePrefix + key); },
-        setItem: function(key, value) { window[area].setItem(wftStoragePrefix + key, value); },
-        removeItem: function(key) { window[area].removeItem(wftStoragePrefix + key); }
+        setItem: function(key, value) { writable(key); window[area].setItem(wftStoragePrefix + key, value); },
+        removeItem: function(key) { writable(key); window[area].removeItem(wftStoragePrefix + key); }
     };
 }
 var wftLocal = wftScopedStorage('localStorage');
@@ -383,7 +389,7 @@ function buildWftEmergencyBackupObject() {
     };
 
     var keysToBackup = [
-        "wft_settings", "wft_students", "wft_portfolio",
+        "wft_settings", "wft_students", "wft_portfolio", "wft_portfolio_upload",
         "wft_deletions", "wft_storage_meta", "wft_selectedStudent",
         "wft_drive_folder_id", "wft_drive_settings_file_id",
         "wft_drive_portfolio_file_id", "wft_drive_deletions_file_id",
@@ -449,6 +455,7 @@ function buildWftEmergencyBackupObject() {
 }
 
 function downloadWftEmergencyBackup(backup) {
+    if (typeof wftReports !== 'undefined' && wftReports) return downloadPortfolioRecovery();
     var url, a;
     try {
         backup = backup || buildWftEmergencyBackupObject();

@@ -3,54 +3,48 @@
    score. Extracted from 10-main-app.js (decompose-20261016). Classic script;
    global function names unchanged, loaded before 10-main-app.js.
    ============================================================================= */
-function countWords(text) {
-    var cleaned = (text || "").trim();
-    if (!cleaned) return 0;
-    var parts = cleaned.match(/\b[\w'-]+\b/g);
-    return parts ? parts.length : 0;
+// Match contractions, hyphenated words, times, decimals and dotted initials as units.
+// Comparison never rewrites the text saved for the student.
+function writingWords(text) {
+    return String(text || "").match(/(?:\p{L}\.){2,}|\p{N}+(?:[.:]\p{N}+)+|_*[\p{L}\p{N}][\p{L}\p{M}\p{N}_]*(?:['’‘‑‐-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu) || [];
 }
 
-
-function countBoldedSegments(text) {
-    var matches = String(text || "").match(/\*\*[^*\n]+\*\*/g);
-    return matches ? matches.length : 0;
+function countWords(text) {
+    return writingWords(text).length;
 }
 
 function stripCorrectionMarkdown(text) {
-    if (!text) return "";
-    var cleaned = String(text).replace(/\*\*/g, "");
-    cleaned = cleaned.replace(/[`_~]/g, "");
-    cleaned = cleaned.replace(/[\u2018\u2019]/g, "'");
-    cleaned = cleaned.replace(/[\u201C\u201D]/g, '"');
-    return cleaned;
+    return String(text || "").replace(/\*\*/g, "");
 }
 
 function splitSentences(text) {
-    var cleaned = stripCorrectionMarkdown(text || "").replace(/\r\n?|\n/g, " ").trim();
+    var cleaned = stripCorrectionMarkdown(text).trim();
     if (!cleaned) return [];
-    return cleaned
-    .replace(/([.!?]["']?)\s+/g, "$1|")
-        .split("|")
-        .map(function(s) { return s.trim(); })
-        .filter(function(s) { return s.length > 0; });
+    var sentences = [], start = 0;
+    for (var stop of cleaned.matchAll(/[.!?]+["'”’)\]]*(?=\s|$)/gu)) {
+        var end = stop.index + stop[0].length;
+        var part = cleaned.slice(start, end).trim();
+        if (end < cleaned.length && stop[0] === "." &&
+            (/(?:^|\s)(?:Dr|Mr|Ms|Mrs|Prof|[A-Z])\.$/u.test(part) ||
+             (/\b(?:[A-Za-z]\.){2,}$/.test(part) && /^\s+[a-z]/.test(cleaned.slice(end))))) continue;
+        if (countWords(part)) sentences.push(part);
+        start = end;
+    }
+    var tail = cleaned.slice(start).trim();
+    if (countWords(tail)) sentences.push(tail);
+    return sentences;
 }
 
 function getSentenceLengths(text) {
-    var sentences = splitSentences(text);
-    var lengths = [];
-    for (var i = 0; i < sentences.length; i++) {
-        var words = sentences[i].match(/\b[\w'-]+\b/g);
-        if (words && words.length) lengths.push(words.length);
-    }
-    return lengths;
+    return splitSentences(text).map(countWords);
 }
 
 function analyzeSentenceStarters(sentences) {
     var counts = Object.create(null);
     for (var i = 0; i < sentences.length; i++) {
-        var words = sentences[i].match(/\b[\w'-]+\b/g);
+        var words = writingWords(sentences[i]);
         if (!words || !words.length) continue;
-        var starter = words[0].toLowerCase();
+        var starter = words[0].replace(/[’‘]/g, "'").toLowerCase();
         counts[starter] = (counts[starter] || 0) + 1;
     }
 
@@ -284,8 +278,8 @@ function calculateWordCountAdjustment(baseScore, actualWords, targetWords, optGr
     return { adjustedScore: adjustedScore2, shortfallRatio: shortfallRatio, multiplier: multiplier, bonusMultiplier: 1, goingBeyond: false, goingBeyondNote: "", penaltyRubricPoints: penaltyRubricPoints, note: note };
 }
 
-function grammarDensityBand(density, optGradeProfile) {
-    var s = parseInt(getGrammarStrictness(), 10) || 3;
+function grammarDensityBand(density, optGradeProfile, strictness) {
+    var s = parseInt(strictness, 10) || 3;
     var profile = optGradeProfile || getGradeProfile();
     var fallbackTables = GRADE_PROFILES[5].grammarDensityTables;
     var tables = profile.grammarDensityTables || fallbackTables;
@@ -297,25 +291,4 @@ function grammarDensityBand(density, optGradeProfile) {
     if (density <= t[4]) return 6;
     if (density <= t[5]) return 5;
     return 4;
-}
-
-function computeOverallScore(categoryScores, optGradeProfile, details) {
-    var weightedSum = 0;
-    var totalWeight = 0;
-    var gradeProfile = optGradeProfile || getGradeProfile();
-    var neatnessActive = categoryScores && categoryScores["Neatness"] != null && shouldAssessNeatness();
-    var neatnessWeight = neatnessActive ? getNeatnessWeight(gradeProfile) : 0;
-    var nonNeatScale = 1 - neatnessWeight;
-    for (var key in categoryScores) {
-        if (!Object.prototype.hasOwnProperty.call(categoryScores, key)) continue;
-        var rubric = String(categoryScores[key]);
-        if (!SCORE_MAP.hasOwnProperty(rubric)) continue;
-        var weight = key === "Neatness" ? neatnessWeight : getCategoryWeight(key, gradeProfile) * nonNeatScale;
-        if (details) details.push(key + ' ' + SCORE_MAP[rubric] + ' × ' + Number((weight * 100).toFixed(6)));
-        weightedSum += SCORE_MAP[rubric] * weight;
-        totalWeight += weight;
-    }
-    if (details) details.total = Number((totalWeight * 100).toFixed(6));
-    if (!totalWeight) return null;
-    return Math.round(weightedSum / totalWeight);
 }
