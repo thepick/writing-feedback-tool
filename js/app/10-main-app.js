@@ -2361,7 +2361,7 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "6. For Organization, focus only on content order: structure, beginning/middle/end, and logical sequencing of ideas.",
         "7. For Flow, focus only on sentence rhythm: transitions, sentence starters, sentence variety, and smoothness of reading. Make the What I noticed rows match the computed flow data. Do NOT say short sentences are a problem unless the sentence counts show many short sentences or a run of short sentences. Do NOT blend Organization and Flow into the same section.",
         "8. Mention the target word count only if the actual word count is below the target word count.",
-        "9. Choose ONE grow goal only.",
+        "9. Choose ONE grow goal only. Use the first notebook priority when available. Use the same focus in your note and first guide example.",
         "10. Keep the same rubric scores from the Quick Rubric Snapshot unless there is a very clear reason to change them. In most cases the scores should remain the same so the detailed assessment matches the quick rubric.",
         "11. If a category does not have enough clear evidence, leave it as Missing instead of guessing a score.",
         "12. Write the Keep Writing! note as a teacher speaking directly to this child. Use two short sentences on one line. Show one real strength through a fresh detail from the draft. Give one next step that fits the Grow Goal. Avoid lists, scores, category names and repeated sentences.",
@@ -4089,7 +4089,7 @@ function compressChecklistItem(text) {
     return trimToWholeWords(value, 160).replace(/[,:;]+$/g, "");
 }
 
-function pickTeacherComment(data, printedGrid) {
+function pickTeacherComment(data) {
     if (!data || !data.detailed || !data.detailed.categories) return "-";
     if (data.sampleStatus && data.sampleStatus.status !== "scorable") {
         return "Tell your reader one more detail. You could describe what happened, where it happened, or why it matters.";
@@ -4102,20 +4102,19 @@ function pickTeacherComment(data, printedGrid) {
     var lowest = getLowestNotebookCategory(data.categoryScores);
     var highest = getHighestNotebookCategory(data.categoryScores);
     if (!lowest && !highest) return "There is not enough assessment evidence to identify a strength or revision priority yet. Review this " + genre + " with your teacher.";
-    // Compare against the rendered notebook. Callers without a preview use the saved fields.
-    const printed = new Set();
-    const blocks = printedGrid ? [...printedGrid.querySelectorAll('.evidence-block, .tip-block')].map(el =>
-        el.textContent.replace(/^(Teacher Comment|Tip):\s*/, '')) :
-        Object.values(categories).flatMap(item => [item.teacherComment, item.evidence, item.growthTip]);
-    for (const block of blocks) for (const sentence of feedbackSentences(block)) printed.add(commentKey(sentence));
     const priority = categoryDisplayLabel(lowest);
     const note = cleanFeedbackDisplay(data.detailed.keepWriting).trim();
-    printed.add(commentKey(data.detailed.strength || ''));
     const sentences = feedbackSentences(note);
-    if (sentences.length && sentences.length <= 2 && !isGenericKeepWriting(note) &&
+    if (sentences.length && sentences.length <= 2 && countWordsInComment(note) >= 6 && !isGenericKeepWriting(note) &&
         !unsafeFeedback(note) && !unsupportedQuote(note, text) && !tooManyExamples(note) && !commentHasRawScoringData(note) &&
-        !sentences.some(s => printed.has(commentKey(s))) && distinctTeacherSentences(note).length === sentences.length) {
-        return note;
+        !categoryMismatchInTeacherComment(lowest, commentaryOnly(sentences.at(-1))) &&
+        distinctTeacherSentences(note).length === sentences.length) {
+        const printed = new Set(feedbackSentences(data.detailed.strength).map(commentKey));
+        for (const [key,item] of Object.entries(categories)) {
+            const {teacherComment,tip} = getNotebookCategoryPrintData(key,item);
+            for (const sentence of feedbackSentences(teacherComment + ' ' + tip)) printed.add(commentKey(sentence));
+        }
+        if (!sentences.some(s => printed.has(commentKey(s)))) return note;
     }
     if (categories.Grammar?.review) return 'After you check the corrections with your teacher, focus on ' + priority + '.';
     return 'Read your ' + genre + ' once more with ' + priority + ' in mind. Which change helps your reader most?';
@@ -5729,7 +5728,7 @@ function fillNotebookSummary() {
             feedbackSentences(block.textContent.replace(/^Teacher Comment:\s*/, '')).includes(notebookStrength)))
             strengthField.textContent = '';
     }
-    document.getElementById("notebookTeacherComment").textContent = pickTeacherComment(latestAnalysisData, nbDetailed);
+    document.getElementById("notebookTeacherComment").textContent = latestAnalysisData.detailed.keepWriting || pickTeacherComment(latestAnalysisData);
     setWftSanitizedInnerHtml("notebookPage2Content", renderNotebookPrintGuide(ensureNotebookGuide(latestAnalysisData, text), cleanFeedbackDisplay(notebookGrowGoal), latestAnalysisData.categoryScores));
     return true;
 }
@@ -6853,6 +6852,8 @@ function checkReportDestination(context) {
 
 function presentAnalysisResult(data, text) {
     document.getElementById('diagnosticOwner').textContent = data.inputContext.studentName || 'Unassigned writing';
+    // Choose the note once for results, portfolio and both print paths. Keep the raw response intact.
+    if (!isPracticeNotebook(data)) data.detailed.keepWriting = pickTeacherComment(data);
     ensureNotebookGuide(data, text);
     updateScoreDisplay(data);
     var record = data.assessment;

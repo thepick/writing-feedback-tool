@@ -269,13 +269,14 @@ async function checkSavedNotebookPrint(page, result) {
  const notes=await page.evaluate(()=>{
     const data={categoryScores:{Grammar:5,Flow:7},originalText:'The ice melted.',detailed:{categories:{Grammar:{score:5},Flow:{score:7,teacherComment:'You varied your sentences.'}}}};
     const note='The melting ice made me curious. Check if your verbs show when it melted.';
-    return [note,...[note,'You varied your sentences.', 'You wrote "the fire".', 'Fix "ran", "came", and "went".'].map(s=>{
+    return [note,...[note,'You varied your sentences.', 'You wrote "the fire".', 'Fix "ran", "came", and "went".',
+      'Great job!', 'Fix tense, agreement, spelling, and punctuation.', 'Your ice made me curious. Check your spelling.'].map(s=>{
       data.detailed.keepWriting=s;
       return pickTeacherComment(data);
     })];
  });
  assert.equal(notes[0],notes[1]);
- assert.doesNotMatch(notes.slice(2).join(' '),/varied|fire|went/);
+ assert.doesNotMatch(notes.slice(2).join(' '),/varied|fire|went|Great job|agreement|spelling/);
  assert.match(concise.quotes,/sky.*sea/);
  assert.equal(concise.neg.length,2);
  assert.equal(concise.contrast.length,3);

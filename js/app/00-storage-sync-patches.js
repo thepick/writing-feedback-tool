@@ -7708,8 +7708,8 @@ function buildSessionFeedbackSummary(analysisData) {
     return {
         strength: sanitizeGenreReferenceInFeedback(detailed.strength || '', genreInfo),
         nextTime: sanitizeGenreReferenceInFeedback(normalizeGrowGoalStrategyForSentence(detailed.nextTime || ''), genreInfo),
-        growGoal: analysisData?.categoryScores ? getGoalPlan(analysisData).growGoal : sanitizeGenreReferenceInFeedback(detailed.growGoal || '', genreInfo),
-        closing: detailed.keepWriting && detailed.categories ? pickTeacherComment(analysisData) : sanitizeGenreReferenceInFeedback(buildEncouragingClosing(analysisData || { detailed: detailed, categoryScores: {} }), genreInfo),
+        growGoal: sanitizeGenreReferenceInFeedback(detailed.growGoal || '', genreInfo),
+        closing: detailed.keepWriting || sanitizeGenreReferenceInFeedback(buildEncouragingClosing(analysisData || { detailed: detailed, categoryScores: {} }), genreInfo),
         writingGenre: genreInfo
     };
 }
