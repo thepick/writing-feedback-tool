@@ -16,6 +16,16 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
         const result = await page.evaluate(() => {
             stopWftSyncPolling(); scheduleWftCloudSync = () => {};
             const cases = [], check = (name, passed) => cases.push({name, passed:!!passed});
+            const before = 'That is how me and my partner knows it.';
+            const after = 'That is how my partner and I know it.';
+            const repair = compareCorrection(before, after);
+            check('Same people and verb with corrected subject order', !repair.review && repair.groups.length === 1 &&
+                repair.markup === 'That is how **my partner and I know** it.' &&
+                repair.edits[0].before === 'me and my partner knows');
+            for (const change of ['my partner knows', 'my partner and I hide', 'my cousin and I know', 'my partner and I do not know']) {
+                check('Still review ' + change, compareCorrection(before, 'That is how '+change+' it.').review);
+            }
+            check('An unrelated deletion still matters', compareCorrection(before+' We tested it.',after).review);
             // Exact matrix algorithm retained from 63cc721 as an independent parity oracle.
             function originalMatrix(a, b) {
                 var rows = a.length + 1;

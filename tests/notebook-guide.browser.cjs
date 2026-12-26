@@ -227,6 +227,12 @@ async function checkSavedNotebookPrint(page, result) {
     const data={detailed,categoryScores:scores,writingGenre:detailed.writingGenre};
     const pick=()=>chooseWritingStrength(detailed,scores);
     const positive=detailed.strength;
+    const lunch='Your real lunch schedule and fair math reply make your opinion piece persuasive and relatable to readers.';
+    const selected=chooseWritingStrength({...detailed,strength:'Clear Ideas & Details — '+lunch},scores);
+    if (positiveObservation(selected)!==lunch) throw Error('Dropped the provided strength');
+    const why='Changing turn, say, and is to past tense shows readers that the storm already happened.';
+    const guideText=renderNotebookGuideExamples({examples:[{area:'Grammar',whyThisWorks:why}]},{});
+    if (guideText.includes('turn, say') || !guideText.includes('past tense')) throw Error('Too many verbs in the explanation');
     const timeline='Your minute-by-minute timeline shows how little time is left.';
     if (chooseWritingStrength({...detailed,strength:timeline},scores)!==timeline) throw Error('Reinterpreted a hyphenated word as a category');
     const invented={categories:structuredClone(categories),strength:'Ideas & Details (8/10) — Your vivid “dolphins” detail helps the reader.'};

@@ -4262,11 +4262,13 @@ function categoryDisplayLabel(category) {
 }
 
 // Scores determine grades. A strength needs a positive observation, not the top score's error analysis.
-function positiveObservation(value) {
+function positiveObservation(value, fromCategory = false) {
     const sentence = feedbackSentences(value)[0] || '';
     const words = commentaryOnly(sentence);
-    if (tooManyExamples(sentence) || commentHasRawScoringData(words) ||
+    if (unsafeFeedback(sentence) || tooManyExamples(sentence) || commentHasRawScoringData(words) ||
         /\b(?:but|though|although|however|yet|missing|missed|wrong|weak|error\w*|mistake\w*|incorrect\w*|confus\w*|hard to|not|instead|need\w*|should|could|fix|check|review|improve|struggl\w*|slips?|trouble|lack\w*|unclear|corrected|problem\w*|don't|doesn't|didn't|can't)\b/i.test(words)) return '';
+    // The model already labeled its strength. Only ordinary category comments need a positive cue.
+    if (!fromCategory) return sentence;
     return /\b(?:clear\w*|strong\w*|help\w*|show\w*|explain\w*|support\w*|specific|vivid|creative|thoughtful|easy|interesting|consistent(?:ly)?|convincing|well|lively|effective\w*|engag\w*|accurate\w*|smooth\w*|careful\w*|bring\w*|powerful|precise|memorable|compare\w*|paint\w*)\b/i.test(words) ? sentence : '';
 }
 
@@ -4282,7 +4284,7 @@ function chooseWritingStrength(detailed, scores) {
         if (praise) return praise;
     }
     for (const key of eligible) {
-        const praise = positiveObservation(detailed.categories[key]?.teacherComment);
+        const praise = positiveObservation(detailed.categories[key]?.teacherComment, true);
         if (praise) return praise;
     }
     return '';
@@ -4427,6 +4429,8 @@ function notebookEvidence(key, feedback) {
     // Computed diagnostics belong in the teacher table. Print a second sentence only for a concrete example.
     return rows.flatMap(row => feedbackSentences(row.comment).filter(note => {
         if (listsErrors(note, key) || (key === 'Flow' && /\brhythm\b/i.test(feedback.teacherComment) && /\brhythm\b/i.test(note))) return false;
+        const lengths = note.match(/\b\w+,\s+\w+,?\s+and\s+\w+\s+sentences\b/i);
+        if (key === 'Flow' && lengths && feedback.teacherComment.includes(lengths[0]) && !/\b(?:not|never|but)\b/i.test(note)) return false;
         if (countWordsInComment(note) + countWordsInComment(feedback.teacherComment) > 48) return false;
         if (/^(?:Sentence length|Sentence starters|Connections|Grammar clarity)$/.test(row.area)) return false;
         if (note.match(feedbackQuotes)) return true;
@@ -5538,7 +5542,10 @@ function renderNotebookGuideExamples(guide, options) {
         html += '<div class="example-label">Next time, you could try:</div>';
         html += '<div class="example-after">"' + escapeHtml(truncateNotebookGuideText(ex.nextTimeExample || "", 220, true)).replace(/\n\n/g, "<br><br>") + '"</div>';
         html += '<div class="example-label">Why this works:</div>';
-        html += '<div class="example-why">' + escapeHtml(truncateNotebookGuideText(ex.whyThisWorks || "", 130)) + '</div>';
+        let why = ex.whyThisWorks || "";
+        if (/\bpast tense\b/i.test(why) && /\b\w+,\s+\w+,?\s+and\s+\w+\b/i.test(why))
+            why = "The past tense shows that these actions already happened.";
+        html += '<div class="example-why">' + escapeHtml(truncateNotebookGuideText(why, 130)) + '</div>';
         html += '</div>';
     }
     if (!html) {
