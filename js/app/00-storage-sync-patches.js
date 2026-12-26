@@ -895,6 +895,7 @@ var WFT_PORTFOLIO_INDEX_FILE_ID_CACHE_KEY = "wft_drive_portfolio_index_file_id";
 var WFT_SYNC_DEBOUNCE_MS = 2500;
 var WFT_POLL_INTERVAL_MS = 60000;
 var WFT_SAVE_FILE_TIMEOUT_MS = 30000;
+var WFT_MULTIPART_LIMIT = 5000000; // Larger JSON files use a Drive resumable session.
 
 var wftSuppressDirtyMarks = false;
 
@@ -4020,7 +4021,8 @@ function assertWftArchiveConnection(connection) {
 
 function wftDriveFetch(url, options, archiveConnection, isCurrentRequest) {
     options = options || {};
-    wftSyncLog("[WFT Sync] Drive fetch start", (options.method || "GET"), url);
+    var logUrl = url.includes('upload_id=') ? url.split('?')[0] : url;
+    wftSyncLog("[WFT Sync] Drive fetch start", (options.method || "GET"), logUrl);
 
     if (url.indexOf("https://www.googleapis.com/") !== 0 &&
         url.indexOf("https://www.googleapis.com/upload/") !== 0) {
@@ -4044,7 +4046,7 @@ function wftDriveFetch(url, options, archiveConnection, isCurrentRequest) {
     try { assertWftWorkspaceAccount(); assertWftArchiveConnection(archiveConnection); }
     catch (e) { return Promise.reject(e); }
     return fetch(url, options).then(function (response) {
-        wftSyncLog("[WFT Sync] Drive fetch response", response.status, (options.method || "GET"), url);
+        wftSyncLog("[WFT Sync] Drive fetch response", response.status, (options.method || "GET"), logUrl);
         if (response.ok) return response;
 
         return response.text().then(function (text) {
@@ -4316,7 +4318,7 @@ function ensureDriveFolder(callback, onError) {
         });
 }
 
-function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, expected) {
+function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, expected, signal) {
     if (!driveAccessToken) { if (callback) callback(new Error("Not signed in"), null, null); return; }
     var connection = captureWftArchiveConnection();
     try {
@@ -4362,15 +4364,30 @@ function saveFileToDrive(filename, content, mimeType, callback, isCurrentSave, e
             }
             var boundary = "----WFTBoundary" + Date.now();
             var meta = existing ? "{}" : JSON.stringify({ name: filename, parents: [folderId] });
-            body = "--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + meta + "\r\n--" + boundary + "\r\nContent-Type: " + mimeType + "\r\n\r\n" + content + "\r\n--" + boundary + "--";
-            var headers = { "Content-Type": "multipart/related; boundary=" + boundary };
+            const payload=new Blob([content],{type:mimeType});
+            const large=payload.size>WFT_MULTIPART_LIMIT;
+            var headers;
+            if (large) {
+                url=url.replace('uploadType=multipart','uploadType=resumable');
+                headers={'Content-Type':'application/json','X-Upload-Content-Type':mimeType,
+                    'X-Upload-Content-Length':String(payload.size)};
+                body=meta;
+            } else {
+                headers={'Content-Type':'multipart/related; boundary='+boundary};
+                body = "--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + meta + "\r\n--" + boundary + "\r\nContent-Type: " + mimeType + "\r\n\r\n" + content + "\r\n--" + boundary + "--";
+            }
             if (existing && expected?.etag) headers['If-Match'] = expected.etag;
             if (isCurrentSave && !isCurrentSave()) throw new Error('The save has expired.');
-            return wftDriveFetch(url, {
-                method: method,
-                headers: headers,
-                body: body
-            }, connection, isCurrentSave).then(function (r) {
+            return wftDriveFetch(url,{method,headers,body,signal},connection,isCurrentSave).then(async function (r) {
+                if (large) {
+                    const session=r.headers.get('Location');
+                    if (!session?.startsWith('https://www.googleapis.com/upload/drive/v3/files'))
+                        throw portfolioSyncProblem('Drive did not return an upload session. Retry sync.');
+                    if (isCurrentSave && !isCurrentSave()) throw new Error('The save has expired.');
+                    if (expected?.check) expected.check();
+                    r=await wftDriveFetch(session,{method:'PUT',body:payload,redirect:'error',signal,
+                        headers:{'Content-Type':mimeType}},connection,isCurrentSave);
+                }
                 return r.json();
             }).then(function (fileData) {
                 assertWftArchiveConnection(connection);
@@ -4496,14 +4513,16 @@ function ensureDriveFolderPromise(archiveConnection) {
 }
 
 function saveFileToDriveOncePromise(filename, content, mimeType, expected) {
+    const controller=new AbortController();
     return new Promise(function (resolve, reject) {
         var settled = false;
 
         var timer = setTimeout(function () {
             if (settled) return;
             settled = true;
+            controller.abort();
             reject(new Error("SAVE_FILE_TIMEOUT:" + filename));
-        }, WFT_SAVE_FILE_TIMEOUT_MS);
+        }, new Blob([content]).size>WFT_MULTIPART_LIMIT ? 4*WFT_SAVE_FILE_TIMEOUT_MS : WFT_SAVE_FILE_TIMEOUT_MS);
 
         try {
             saveFileToDrive(filename, content, mimeType, function (err, fileId, saved) {
@@ -4518,7 +4537,7 @@ function saveFileToDriveOncePromise(filename, content, mimeType, expected) {
                 clearTimeout(timer);
                 if (expected?.check) expected.saved=saved;
                 resolve(fileId || null);
-            }, function () { return !settled; }, expected); // The V2 caller owns status, including after timeout.
+            }, function () { return !settled; }, expected, controller.signal); // The V2 caller owns status, including after timeout.
         } catch (e) {
             if (settled) return;
             settled = true;
@@ -4543,6 +4562,9 @@ function saveFileToDrivePromise(filename, content, mimeType, expected) {
         try { assertWftArchiveConnection(connection); } catch (e) { return Promise.reject(e); }
         return saveFileToDriveOncePromise(filename, content, mimeType, expected).catch(function (err) {
             if (err.wftPortfolioRecovery || err.status === 412) throw err;
+            // An interrupted create may already have committed. Reconcile
+            // against the full file list before attempting another upload.
+            if (expected?.check && expected.id===null) throw err;
             var retryNotFound = false;
             if (err && err.status === 404) {
                 clearCachedWftDriveFileId(filename);

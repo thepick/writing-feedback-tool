@@ -4,6 +4,7 @@ const {chromium}=require('playwright');
 const {assert,app,seed,setup,finish,origin}=require('./support/portfolio-fixture');
 const local=require('./support/local-app-route');
 const cases=[],errors=[],files=new Map(),book='wft-portfolio.json',folder='WritingFeedbackTool-v2';
+let upload,uploadedBytes=0;
 let counter=0,duplicate=false,lose=false,patch=false;
 const pass=name=>{assert.deepEqual(errors,[]);cases.push({name,passed:true});console.log('PASS',name)};
 const stamp=()=>new Date(1790000000000+(++counter)*1000).toISOString();
@@ -35,6 +36,23 @@ async function drive(route){
             }
             return route.fulfill({json:u.searchParams.has('alt')?current.data:current.meta,headers:{'access-control-expose-headers':'ETag',etag:'"'+current.meta.modifiedTime+'"'}});
         }
+        if (method==='PUT'){
+            assert.equal(u.searchParams.get('upload_id'),'session');
+            uploadedBytes=req.postDataBuffer().length;
+            assert.equal(upload.size,uploadedBytes);
+            const meta={...upload.meta,modifiedTime:stamp()};
+            files.set(meta.name,{meta,data:JSON.parse(req.postData())});
+            return ok(meta);
+        }
+        if (u.searchParams.get('uploadType')==='resumable'){
+            const meta=current?.meta || {...req.postDataJSON(),id:'large'};
+            assert.equal(method,current?'PATCH':'POST');
+            assert.equal(meta.name,book);
+            if (current) assert.equal(req.headers()['if-match'],'"'+current.meta.modifiedTime+'"');
+            upload={meta,size:Number(req.headers()['x-upload-content-length'])};
+            return route.fulfill({status:200,headers:{'access-control-expose-headers':'Location',
+                location:'https://www.googleapis.com/upload/drive/v3/files?upload_id=session'}});
+        }
         const text=req.postData(),parts=text.split(text.split('\r\n')[0]);
         const body=i=>parts[i].split('\r\n\r\n').slice(1).join('\r\n\r\n').trim();
         const meta=method==='PATCH'?{...current.meta}:JSON.parse(body(1));
@@ -63,7 +81,7 @@ async function drive(route){
     p=await ctx.newPage();
     p.on('dialog',async d=>{console.log('Dialog',d.message().slice(0,200));await d.dismiss()});
     p.on('pageerror',e=>errors.push(e.message));
-    p.setDefaultTimeout(13000);
+    p.setDefaultTimeout(40000);
     await p.goto(origin);
     await p.waitForFunction(()=>window.wftWritingDraft);
     assert(await p.evaluate(()=>!!wftReports&&!wftWorkspaceLocked&&!students.length&&!driveAccessToken));
@@ -103,6 +121,7 @@ async function drive(route){
         record.sessions[0].originalText=text;
         await wftReports.commit({students:{[name]:record}},wftReports.revision);
         markWftPortfolioDirty('explicit-sync-to-portfolio');
+        return {name,id:record.sessions[0].id};
     },text);
     await revise('A revised essay.');lose=true;
     assert.equal(await run(),false);
@@ -186,7 +205,38 @@ async function drive(route){
     await p.reload();await p.waitForFunction(()=>!!window.wftWritingDraft && !wftWorkspaceLocked);
     assert(await p.evaluate(()=>getPendingPortfolioSync()?.detached && pendingNeedsRecovery(getPendingPortfolioSync())));
     pass('Removing a student leaves the pending paper detached and the class usable on reload');
-    finish(cases,{});
+    await p.context().close();
+    files.clear();
+    await device();
+    await p.evaluate(()=>{window.transport=fetch});
+    await setup(p,await seed(p));
+    await p.evaluate(async()=>{
+        window.fetch=transport;
+        clearPendingPortfolioSync();
+        await wftReports.flush();
+        markWftPortfolioDirty('explicit-sync-to-portfolio');
+    });
+    assert(await run());
+    await p.evaluate(async()=>{
+        const roster=bulk(20);
+        for(const record of Object.values(roster)) for(const row of record.sessions)
+            row.notebookPrintHtml='<p>'+('My writing. '.repeat(900))+'</p>';
+        await wftReports.commit({students:roster},await wftReports.flush());
+        markWftPortfolioDirty('explicit-sync-to-portfolio');
+    });
+    assert(await run());
+    assert(uploadedBytes>5000000);
+    const edited=await revise('Revised in a large class.');
+    assert(await run());
+    assert.equal(files.get(book).data[edited.name].sessions.find(s=>s.id===edited.id).originalText,'Revised in a large class.');
+    await p.context().close();
+    await device();
+    assert.equal((await stored()).length,500);
+    assert((await stored()).includes('Revised in a large class.'));
+    assert(await p.evaluate(async()=>Object.values((await wftReports.snapshot()).portfolio)
+        .every(s=>s.sessions.length===20 && s.sessions.every(row=>row.notebookPrintHtml.length>10000))));
+    pass('Large resumable upload round-trips 500 reports with notebook attachments to a new device');
+    finish(cases,{uploadedBytes});
  }catch(e){
     console.error(errors,e.message.slice(0,260),e.stack?.split('\n')[1]);
     console.error(await p.evaluate(()=>[window.messages,window.activeStudent,window.wftIdentityFailure?.message,wftSyncState.lastError?.message,wftSyncState.lastError?.stack?.slice(0,440),portfolioStorageStatus.innerText,!!wftReports,wftReports?.owner,!!pendingPortfolioSync,wftSyncState.lastPollAt,document.querySelector('.wft-confirm-ok')?.innerText,students.length,document.getElementById('driveSyncStatus')?.innerText]).catch(()=>null),[...files.keys()]);
