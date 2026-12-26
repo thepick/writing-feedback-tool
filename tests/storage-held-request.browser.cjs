@@ -17,6 +17,8 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
   try {
     const context = await browser.newContext(), page = await context.newPage();
     page.on('pageerror', e => errors.push(e.message));
+    const aborted=new Set();
+    page.on('requestfailed', r=>{if(r.url().includes('/upload/') && /aborted/i.test(r.failure()?.errorText)) aborted.add(r)});
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       const reply = data => route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
@@ -61,7 +63,10 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
       window.beforeLate = localStorage.getItem('wft_portfolio');
     });
     await held[0].fulfill({contentType:'application/json',body:JSON.stringify({id:'accepted-old-upload'})});
-    await page.waitForFunction(() => getCachedWftDriveFileId(WFT_PORTFOLIO_FILENAME) === 'accepted-old-upload');
+    for(let i=0;i<200 && aborted.size<3;i++) await page.waitForTimeout(10);
+    checks.push({name:'Each timed-out transfer was canceled',passed:held.every(route=>aborted.has(route.request()))});
+    checks.push({name:'Canceled transfer cannot update the file ID cache',
+      passed:await page.evaluate(()=>getCachedWftDriveFileId(WFT_PORTFOLIO_FILENAME)!=='accepted-old-upload')});
     const late = await page.evaluate(() => ({result:heldRunResult,dirty:wftSyncState.pendingPortfolioPush,active:wftSyncState.isSyncing,status:document.getElementById('driveSyncTextHeader').textContent,dot:document.getElementById('driveSyncDotHeader').className,pending:pendingPortfolioSync,bytesUnchanged:beforeLate===localStorage.getItem('wft_portfolio'),portfolio:JSON.parse(localStorage.getItem('wft_portfolio')),error:String(wftSyncState.lastError && wftSyncState.lastError.message),flags:{v2:WFT_SYNC_ENGINE_V2,split:WFT_SPLIT_STUDENT_FILES_V1,index:WFT_PORTFOLIO_INDEX_V1,lazy:WFT_LAZY_PORTFOLIO_LOAD_V1,idb:WFT_INDEXEDDB_CACHE_V1,debug:WFT_DEBUG,syncDebug:WFT_SYNC_DEBUG}}));
     checkHeldRequestInvariants(timedOut, late);
     observed={timedOut,late,requests,errors,checks,sourceRoot:root,browser:browser.version(),timeoutMs:30000,productionMethodsReplaced:[]};
