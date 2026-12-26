@@ -4095,7 +4095,7 @@ function pickTeacherComment(data) {
         return "Tell your reader one more detail. You could describe what happened, where it happened, or why it matters.";
     }
 
-    var text = data.originalText || data.inputContext?.text || document.getElementById("studentWriting").value || "";
+    var text = data.originalText || data.inputContext?.writingText || document.getElementById("studentWriting").value || "";
     var genreInfo = normalizeWritingGenreInfo((data && data.writingGenre) || (data && data.detailed && data.detailed.writingGenre) || currentWritingGenreInfo || detectWritingGenreInfo(text));
     var genre = genreInfo.safeReference;
     var categories = data.detailed.categories;

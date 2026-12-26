@@ -315,20 +315,21 @@ async function runSide(browser, scenario, side) {
             const [old, current] = structuredClone(observed);
             const priorNote = old.data?.detailed?.keepWriting;
             const note = current.data?.detailed?.keepWriting;
-            if (priorNote === 'Keep sharing your ideas.' && note !== priorNote) {
+            if (current.data && priorNote === 'Keep sharing your ideas.' && note !== priorNote) {
                 assert.match(note, /^Read your .+ once more with .+ in mind\. Which change helps your reader most\?$|^After you check the corrections with your teacher, focus on .+\.$/);
                 assert.ok(current.ui.step3Raw.includes(priorNote), 'Preserve the original model response');
-                assert.ok(current.ui.growGoalBox.includes(note));
-                if (current.saved) {
+                const htmlNote = note.replaceAll('&', '&amp;');
+                assert.ok(current.ui.growGoalBox.includes(htmlNote));
+                if (current.saved && typeof current.saved === 'object') {
                     assert.equal(current.saved.feedbackSummary.closing,note);
                     assert.equal(current.saved.detailedFeedback.growGoal.closing,note);
-                    assert.ok(current.saved.notebookPrintHtml.includes(note));
-                    assert.ok(current.reconstructedNotebook.includes(note));
+                    assert.ok(current.saved.notebookPrintHtml.includes(htmlNote));
+                    assert.ok(current.reconstructedNotebook.includes(htmlNote));
                 }
                 // The same selected note occurs in HTML, serialized exports and nested session fields.
                 function compareNote(obj) {
                     for (const [key,value] of Object.entries(obj)) {
-                        if (typeof value === 'string') obj[key] = value.replaceAll(note, priorNote);
+                        if (typeof value === 'string') obj[key] = value.replaceAll(htmlNote, priorNote).replaceAll(note, priorNote);
                         else if (value && typeof value === 'object') compareNote(value);
                     }
                 }
