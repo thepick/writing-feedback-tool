@@ -4446,8 +4446,8 @@ function getNotebookCategoryPrintData(key, item, saved) {
     if (saved && listsErrors(tip, key)) tip = focusRevision(tip,key);
     let printed = combineNotebookComment(comment, notebookEvidence(key, feedback));
     // A before/after pair in the tip already illustrates the rule.
-    if ((key === 'Grammar' || key === 'Spelling & Punctuation') && tooManyExamples(printed + ' ' + tip)) {
-        printed = comment.replace(/,\s+(?:like|such as|for example)\s+.*$/i, '.');
+    if (comment && (key === 'Grammar' || key === 'Spelling & Punctuation') && tooManyExamples(printed + ' ' + tip)) {
+        printed = comment.replace(/,\s+(?:like|such as|for example)\s+[^.!?]*[.!?]?$/i, '.');
     }
     return {
         teacherComment: printed,
