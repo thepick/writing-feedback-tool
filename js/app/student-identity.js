@@ -357,14 +357,15 @@ function separationIndex(copies) {
     return byId;
 }
 
-function separatedPiece(index, name, owner, piece) {
+function separatedPiece(index, name, owner, piece, exact) {
     var candidates = index.get(getSessionKey(piece));
     if (!candidates) return false;
     var id = piece.studentId || owner;
     return candidates.some(function(row) {
         if (row.id && id && row.id !== id) return false;
-        return row.name === name || (id && row.id === id) ||
+        var matches = row.name === name || (id && row.id === id) ||
             getSessionOriginalText(piece) === getSessionOriginalText(row.piece);
+        return matches && (!exact || sameRecoveryVersion(name, piece, row.piece));
     });
 }
 
@@ -377,9 +378,8 @@ function excludeSeparatedWriting(portfolio, index, exporting) {
         var kept = record.sessions.filter(function(piece) {
             if (!separatedPiece(index, name, record.studentId, piece)) return true;
             // A later revision must not silently vanish with its predecessor.
-            if (!exporting && !index.get(getSessionKey(piece)).some(function(row) {
-                return sameRecoveryVersion(name, piece, row.piece);
-            })) throw portfolioSyncProblem('A separated essay has a different revision for ' + name +
+            if (!exporting && !separatedPiece(index, name, record.studentId, piece, true))
+                throw portfolioSyncProblem('A separated essay has a different revision for ' + name +
                 '. Both copies were kept. Download a backup and review the writing before syncing.');
             return false;
         });
@@ -398,7 +398,7 @@ function assertPortfolioCoverage(sources, merged, history, copies) {
     for (var name of Object.keys(merged)) {
         var record = merged[name];
         for (var piece of record.sessions) {
-            active.set(getSessionKey(piece), { name: name, id: piece.studentId || record.studentId });
+            active.set(getSessionKey(piece), { name: name, id: piece.studentId || record.studentId, piece: piece });
         }
     }
     for (var source of sources) {
@@ -416,12 +416,27 @@ function assertPortfolioCoverage(sources, merged, history, copies) {
                 var moved = move && moveMatchesStudent(move, id, history.restoredStudents[key]);
                 var included = target && (id ? id === target.id : target.name === name ||
                     (moved && target.name === move.to));
-                var separate = separatedPiece(archived, name, id, piece) &&
-                    archived.get(session).some(function(row) { return sameRecoveryVersion(name, piece, row.piece); });
+                var separate = separatedPiece(archived, name, id, piece, true);
                 if (included && separate) throw portfolioOwnershipProblem('Separate writing for ' + name + ' cannot be published in a student portfolio.');
+                // Some older folders carry an ID while their individual
+                // essays do not. A move alone cannot prove photo ownership.
+                if (included && moved && !piece.studentId) {
+                    var photos = (target.piece.images || []).concat(target.piece.photos || []);
+                    var missingPhoto = piece.images.concat(piece.photos || []).some(function(photo) {
+                        if (!photo) return false;
+                        return ['driveFileId','dataUrl','originalDataUrl'].some(function(key) {
+                            return photo[key] && !photos.some(function(saved) { return saved?.[key] === photo[key]; });
+                        });
+                    });
+                    if (missingPhoto) throw portfolioOwnershipProblem('An older photo for ' + name +
+                        ' could not be verified after a rename. Drive was left unchanged. Check the original device and back up the photo before retrying.');
+                }
                 if (included || separate || (removed && (!id || !deletion.studentId || deletion.studentId === id))) continue;
                 if (isStudentSessionDeleted(session, id, history, piece.updatedAt || piece.createdAt, piece.lamportClock, name)) continue;
-                if (moved && (isStudentDeletedByTombstone(move.to, history, true) ||
+                // An intermediate spelling can be deleted while the student
+                // is still active under a later name.
+                if (moved && ((isStudentDeletedByTombstone(move.to, history, true) &&
+                    !renamedStudentTarget(name, id || move.studentId, history)) ||
                     isStudentSessionDeleted(session, id, history, piece.updatedAt || piece.createdAt, piece.lamportClock, move.to))) continue;
                 throw portfolioOwnershipProblem('Writing for ' + name + ' is missing from the proposed upload. Drive was left unchanged. Sync again after reviewing the class.');
             }
@@ -660,6 +675,12 @@ function initialStudentDirectory(settings, roster, portfolio, history, entries) 
         var restore = history.restoredStudents[getDeletedStudentKey(name)];
         var entry = entries.get(name) || {};
         var saved = Object.hasOwn(portfolio, name) && portfolio[name];
+        // History can arrive before the roster transaction that moves this
+        // portfolio. Leave the old directory intact and edits paused until then.
+        if (saved && retiredStudentId(restore, entry.id) && renamedStudentTarget(name, entry.id, history)) {
+            checkedStudentId(name, [entry.id, portfolioStudentId(name, saved)]);
+            return;
+        }
         if (priorLegacyOwner(name, restore, entry.id)) {
             var priorDraft = wftReadDraft(name).record;
             if (priorDraft && !priorDraft.deleted) throw studentIdentityConflict(name);

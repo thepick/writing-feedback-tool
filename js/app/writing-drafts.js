@@ -589,7 +589,8 @@ function unaccountedStudentSessions(name, record, history, renameTarget) {
         var id = entry.studentId || record.studentId;
         var moved = move && move.to !== name && moveMatchesStudent(move, id, restoration);
         // A move records the destination, not which revision is newest.
-        return (!moved || (move.to === renameTarget && entry.studentId)) && !isStudentSessionDeleted(entry.id, id, history,
+        // A second correction can make move.to an intermediate name.
+        return (!moved || (renameTarget && entry.studentId)) && !isStudentSessionDeleted(entry.id, id, history,
             entry.updatedAt || entry.createdAt, entry.lamportClock, name);
     });
 }
@@ -641,7 +642,8 @@ async function acceptRemoteRosterHistory(previous, incoming) {
             var record = portfolio[name];
             // Keep this portfolio in place until settings can atomically
             // move it. An unseen essay has no individual move marker yet.
-            var sessions = record && !renamedStudentTarget(name, record.studentId, incoming)
+            var followsRename = record && renamedStudentTarget(name, record.studentId, incoming);
+            var sessions = record && !followsRename
                 ? unaccountedStudentSessions(name, record, incoming) : [];
             var draft = wftReadDraft(name).record;
             var generation = draft ? draft.generation : '';
@@ -660,7 +662,7 @@ async function acceptRemoteRosterHistory(previous, incoming) {
                     editor: current, signInDraft: signInDraft, photos: photos });
             }
             var restoration = incoming.restoredStudents[getDeletedStudentKey(name)];
-            if (record && retiredStudentId(restoration, record.studentId)) {
+            if (record && !followsRename && retiredStudentId(restoration, record.studentId)) {
                 // All prior writing is now either staged for recovery or individually accounted for.
                 delete portfolio[name];
                 removed = true;
