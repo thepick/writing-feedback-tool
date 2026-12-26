@@ -8399,7 +8399,7 @@ function renderPortfolioFeedbackRows(rows) {
 function renderPortfolioFeedbackCategoryBlock(key, item, isOpen) {
     item = item || {};
     var scoreText = getNumericAssessmentScore(item.score) != null ? String(item.score) + '/10' : 'Not scored';
-    var teacherComment = item.teacherComment || item.evidence || 'No teacher comment was saved for this category.';
+    var teacherComment = distinctTeacherSentences(item.teacherComment || item.evidence, item.noticeRows || []).join(' ') || 'No teacher comment was saved for this category.';
     var growthTip = item.growthTip || 'No growth tip was saved for this category.';
     return ''
         + '<details class="portfolio-feedback-category"' + (isOpen ? ' open' : '') + '>'
