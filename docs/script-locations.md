@@ -24,11 +24,11 @@ The browser loads these classic scripts in document order. The Google sign-in cl
 18. `js/app/portfolio-workspace.js`
 19. `js/app/portfolio-peer.js`
 20. `js/app/portfolio-conversion.js`
-21. `js/app/10-main-app.js`
-22. `js/app/photo-crop.js`
-23. `js/app/99-lightbox.js`
+21. `js/app/photo-crop.js`
+22. `js/app/99-lightbox.js`
+23. `js/app/10-main-app.js`
 
-The early storage script selects the account and sign-out generation. The sync script defines storage defaults once, then runs initialization after defining its helpers. The student identity and draft helpers load before assessment and the portfolio workspace. Main starts an ordinary class immediately. A receipt or expected generation makes main wait for a verified database reopen. Failure pauses editing. Crop binds after main and the lightbox follows its markup.
+The early storage script selects the account and sign-out generation. The sync script defines storage defaults once, then runs initialization after defining its helpers. The student identity and draft helpers load before assessment and the portfolio workspace. Main starts an ordinary class immediately. A receipt or expected generation makes main wait for a verified database reopen. Failure pauses editing. Crop defers binding until DOMContentLoaded. Lightbox follows its markup. Main runs last so a failed script cannot start class initialization.
 
 | Setting in `00-storage-sync-patches.js` | Default |
 |---|---|

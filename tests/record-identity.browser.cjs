@@ -203,19 +203,26 @@ async function runStudentIdentityCases(run) {
             assert.match(r.health, /Cached students: 5, sessions: 5/);
             assert.deepEqual(r.rosterKeys, names); assert.deepEqual(r.rosterNames, names);
             assert.equal(new Set(r.ids).size, 5); assert.ok(r.ids.every(id => typeof id === 'string' && id.startsWith('stu_')));
-            assert.deepEqual(r.legacyKeys, ['_meta', ...names], 'The separate five-name normalization policy keeps _meta eligible');
+            assert.deepEqual(r.legacyKeys, names, 'Stage A reserves all six metadata names, including _meta');
         });
+        // Do not boot the next case with a deliberately conflicting _meta student.
+        await page.evaluate(()=>localStorage.removeItem('wft_portfolio'));
         await run('portfolio-root-policy/strict-validation-before-writes', () => {
             const reserved = ['_meta', 'updatedAt', '__syncMeta', 'syncMeta', 'lastSyncedAt', 'lastSyncStatus'];
             let accepted = 0, writes = 0;
+            const conflicts=[];
             const rejected = [], before = localStorage.getItem('wft_portfolio'), set = Storage.prototype.setItem;
-            for (const payload of [null, [], 0, 'invalid', { sessions: null }, { sessions: [null] }]) {
+            for (const payload of [null, 0, 'invalid', { version: 1 }]) {
                 const portfolio = Object.fromEntries(reserved.map(name => [name, payload]));
                 for (const name of ['__proto__', 'constructor', 'Alice']) Object.defineProperty(portfolio, name, { enumerable: true, value: { sessions: [{}] } });
                 validateWftPortfolioShape(portfolio); accepted++;
             }
             Storage.prototype.setItem = function(key, value) { writes++; return set.call(this, key, value); };
             try {
+                for (const name of reserved) for (const payload of [[], { sessions: null }, { sessions: [null] }, {sessions: []}, {studentId:'saved'}]) {
+                    try { savePortfolioLocalOnly({[name]:payload}, 'reserved-name'); }
+                    catch(e) { conflicts.push(e.message.includes('"'+name+'" is reserved')); }
+                }
                 for (const name of ['_Meta', 'UpdatedAt', 'lastSyncStatusExtra']) for (const payload of [null, { sessions: [null] }]) {
                     try { savePortfolioLocalOnly(Object.fromEntries([[name, payload]]), 'synthetic-invalid-policy'); }
                     catch (error) { rejected.push({ name, session: !!payload, type: error.name, message: error.message }); }
@@ -225,9 +232,9 @@ async function runStudentIdentityCases(run) {
                     catch (error) { rejected.push({ root: true, type: error.name, message: error.message }); }
                 }
             } finally { Storage.prototype.setItem = set; }
-            return { accepted, rejected, writes, unchanged: localStorage.getItem('wft_portfolio') === before };
+            return { accepted, conflicts, rejected, writes, unchanged: localStorage.getItem('wft_portfolio') === before };
         }, r => {
-            assert.equal(r.accepted, 6); assert.equal(r.writes, 0); assert.equal(r.unchanged, true); assert.equal(r.rejected.length, 11);
+            assert.equal(r.accepted, 4); assert.deepEqual(r.conflicts,Array(30).fill(true)); assert.equal(r.writes, 0); assert.equal(r.unchanged, true); assert.equal(r.rejected.length, 11);
             for (const item of r.rejected) {
                 assert.equal(item.type, 'TypeError');
                 assert.equal(item.message, item.root ? 'Portfolio data is unreadable. Download Emergency Backup before repairing browser storage.' : (item.session ? 'Invalid portfolio session for: ' : 'Invalid portfolio student: ') + item.name);
@@ -243,21 +250,23 @@ async function runStudentIdentityCases(run) {
             };
             normalizeWftPortfolioForSchemaV1(sample(true), true); traces.schema = reads.splice(0);
             buildPortfolioIndexFromPortfolio(sample(false)); traces.index = reads.splice(0);
-            validateWftPortfolioShape(sample(false)); traces.validator = reads.splice(0);
+            // Validation reads the reserved fields to detect student-shaped data.
+            try { validateWftPortfolioShape(sample(false)); } catch(e) { if(e!==sentinel)throw e; }
+            traces.validator = reads.splice(0);
             const get = getPortfolioData;
             try {
                 getPortfolioData = () => sample(false);
                 WFT_STORAGE_HEALTH_UI_V1 = true; refreshStorageHealthUI(); traces.health = reads.splice(0);
                 WFT_STUDENT_ID_MAP_V1 = true; ensureStudentRecordsForRoster(); traces.roster = reads.splice(0);
             } finally { getPortfolioData = get; }
-            const portfolio = sample(false);
+            const portfolio = {};
             Object.defineProperty(portfolio, 'Alice', { enumerable: true, get() { reads.push('Alice'); return { get sessions() { reads.push('sessions'); return []; } }; } });
             Object.defineProperty(portfolio, 'Bob', { enumerable: true, get() { reads.push('Bob'); throw sentinel; } });
             let thrown;
             try { validateWftPortfolioShape(portfolio); } catch (error) { thrown = error; }
             return { traces, errorOrder: reads, sameError: thrown === sentinel };
         }, r => {
-            assert.deepEqual(r.traces, { schema: ['Alice', '_meta', '_meta'], index: ['Alice'], validator: ['Alice'], health: ['Alice'], roster: [] });
+            assert.deepEqual(r.traces, { schema: ['Alice', '_meta', '_meta'], index: ['Alice'], validator: ['_meta'], health: ['Alice'], roster: [] });
             assert.deepEqual(r.errorOrder, ['Alice', 'sessions', 'sessions', 'Bob']); assert.equal(r.sameError, true);
         });
         await run('portfolio-root-policy/legacy-safe-mode-skip-identities', () => {

@@ -67,12 +67,12 @@ function pass(name) {
     const ok = ()=>p.locator('.wft-confirm-ok').click();
     const ready = ()=>p.waitForFunction(()=>window.wftWritingDraft);
     const login = id=>p.evaluate(id=>finishWftGoogleSignInWithAccessToken(id,3600,'','test'),id);
-    const connected = async id=>{
+    const connected = async (id,page=p)=>{
         try {
-            await p.waitForFunction(id=>window.googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
+            await page.waitForFunction(id=>window.googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
         } catch(error) {
             // Deliberately omit account IDs, request objects, tokens, DOM text and student work.
-            const state=await p.evaluate(id=>({
+            const state=await page.evaluate(id=>({
                 accountMatches:window.googleUser?.id===id,
                 signedIn:!!window.wftSyncState?.signedIn,
                 pollingStarted:!!window.wftSyncState?.lastPollAt,
@@ -275,7 +275,7 @@ function pass(name) {
         await admin();await add(mia);
         const q = await context.newPage();await q.goto(url);await q.waitForFunction(()=>window.wftWritingDraft);
         await Promise.all([q.waitForEvent('load'),q.evaluate(()=>finishWftGoogleSignInWithAccessToken('A',3600,'','test'))]);
-        await q.waitForFunction(()=>window.googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await connected('A',q);
         await q.locator('#toolTabBtn').click();await q.locator('#studentSelect').selectOption(mia);
         await remove(mia);
         await p.locator('.wft-confirm-body').waitFor();
@@ -384,7 +384,7 @@ function pass(name) {
         assert.match(await el('reportWriter').innerText(),/Saved/);
         const other = await context.newPage();await other.goto(url);await other.waitForFunction(()=>window.wftWritingDraft);
         await Promise.all([other.waitForEvent('load'),other.evaluate(()=>finishWftGoogleSignInWithAccessToken('A',3600,'','test'))]);
-        await other.waitForFunction(()=>window.googleUser?.id==='A' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await connected('A',other);
         await other.locator('#portfolioTabBtn').click();
         await other.locator('#portfolioStudentSelect').selectOption(mia);
         await other.locator('.session-card summary').first().click();
@@ -499,10 +499,10 @@ function pass(name) {
         await write(p,'We followed the heron.');
         const peer=await openTab(), separate=await openTab();
         await peer.evaluate(()=>finishWftGoogleSignInWithAccessToken('C',3600,'','test'));
-        await peer.waitForFunction(()=>window.googleUser?.id==='C' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await connected('C',peer);
         await separate.evaluate(()=>finishWftGoogleSignInWithAccessToken('D',3600,'','test'));
         await separate.locator('.wft-confirm-ok').click();
-        await separate.waitForFunction(()=>window.googleUser?.id==='D' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await connected('D',separate);
         await analyze(nora,'We followed the heron.');
         await el('studentWriting').fill('It flew past our boat.');
         await click('analyzeBtn');await p.locator('.wft-confirm-body').waitFor();
@@ -651,7 +651,7 @@ function pass(name) {
             await tab.waitForFunction(()=>window.wftWritingDraft);
             if (id) {
                 await tab.evaluate(id=>finishWftGoogleSignInWithAccessToken(id,3600,'','test'),id);
-                await tab.waitForFunction(id=>window.googleUser?.id===id && wftSyncState.lastPollAt && !wftSyncState.isSyncing,id);
+                await connected(id,tab);
             }
             return tab;
         }
@@ -745,7 +745,7 @@ function pass(name) {
         assert.ok(await p.evaluate(()=>!!localStorage.wft_portfolio_upload));
         pass('A new unsynced session blocks stale Clear Local Cache approval and keeps its upload receipt');
         await cacheTab.reload();
-        await cacheTab.waitForFunction(()=>window.googleUser?.id==='E' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await connected('E',cacheTab);
         assert.match(await cacheTab.evaluate(()=>localStorage.wft_portfolio),/blue shell/);
         await cacheTab.locator('.settings-gear-btn').first().click();
         await cacheTab.locator('#advancedStorageDiagnostics summary').click();
@@ -831,7 +831,7 @@ function pass(name) {
             const tab = await year.newPage();await tab.goto(url);
             await tab.waitForFunction(()=>window.wftWritingDraft);
             await tab.evaluate(()=>finishWftGoogleSignInWithAccessToken('F',3600,'','test'));
-            await tab.waitForFunction(()=>window.googleUser?.id==='F' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+            await connected('F',tab);
             return tab;
         };
         const second = await peerTab();
@@ -962,7 +962,7 @@ function pass(name) {
         const freshYear=await newDevice(), freshYearTab=await freshYear.newPage();
         await freshYearTab.goto(url);await freshYearTab.waitForFunction(()=>window.wftWritingDraft);
         await freshYearTab.evaluate(()=>finishWftGoogleSignInWithAccessToken('F',3600,'','test'));
-        await freshYearTab.waitForFunction(()=>window.googleUser?.id==='F' && wftSyncState.lastPollAt && !wftSyncState.isSyncing);
+        await connected('F',freshYearTab);
         assert.deepEqual(await freshYearTab.evaluate(()=>[students,Object.keys(getPortfolioData())]),[[],[]]);
         await freshYear.close();
         await admin();await add(nora);await sync();

@@ -51,11 +51,11 @@ const root = path.resolve(__dirname, '..');
         assert.deepEqual(result.options, [model]);
         assert.equal(result.policy.model, model);
         assert.equal(result.policy.ocrModel, model);
-        assert.deepEqual(result.requests.map(request => request.model), Array(6).fill(model));
+        assert.deepEqual(result.requests.map(request => request.model), Array(4).fill(model), 'A 503 must not replay paid text or photo requests');
         assert.equal(result.requests[0].messages[0].content, 'Synthetic writing');
         assert.equal(result.requests[1].messages[0].content[1].image_url.url, 'data:image/png;base64,AAAA');
         assert.equal(result.failures.length, 2);
-        for (const message of result.failures) assert.match(message, /OpenRouter request failed after retries/);
-        console.log('Gemini Flash only: local/cloud settings, policy, text/image payloads and terminal retries passed.');
+        for (const message of result.failures) assert.match(message, /OpenRouter request failed:/);
+        console.log('Gemini Flash only: local/cloud settings, policy, text/image payloads and terminal failures without replay passed.');
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

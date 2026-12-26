@@ -2,7 +2,7 @@
 
 A browser-only writing analysis tool for teachers. It provides rubric scoring, corrected writing, structured feedback, student tracking, and optional Google Drive syncing.
 
-The page loads classic scripts in [document order](docs/script-locations.md). Feature loading and account recovery run first. The storage and export helpers precede text analysis, student identity, drafts and assessment. The portfolio database and recovery helpers load before main starts the class. Crop and lightbox controls follow main. Charts and ZIP exports load their libraries on demand. ZIP exports require JSZip 3.10.2.
+The page loads classic scripts in [document order](docs/script-locations.md). Feature loading and account recovery run first. The storage and export helpers precede text analysis, student identity, drafts and assessment. The portfolio database and recovery helpers load before main starts the class. Crop and lightbox helpers load before main. Crop binds after the document loads. Charts and ZIP exports load their libraries on demand. ZIP exports require JSZip 3.10.2.
 
 The default class uses browser local storage. Compression, heavy-field stripping, the portfolio index, split-file helpers and storage health are enabled. The optional cache, lazy loading, async adapter and optional ID map are disabled. The regular Drive portfolio remains `wft-portfolio.json`. Publication does not activate the IndexedDB report store on new or returning profiles. A converted class opens only after its database and receipt agree. Live Drive publishing remains paused there.
 
