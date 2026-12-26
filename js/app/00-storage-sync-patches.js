@@ -389,13 +389,22 @@ function openSyncRecoveryOptions() {
     }
 }
 
+function reloadDriveIndex() {
+    var status = document.getElementById('indexReloadStatus');
+    status.textContent = 'Loading index…';
+    loadPortfolioIndexFromDrive(function(error, index) {
+        status.textContent = error ? 'Index could not be loaded. Keep saved writing and retry when connected.' :
+            index ? 'Index loaded. Students: ' + Object.keys(index.students).length : 'No index found on Drive.';
+    });
+}
+
 function openSettingsDrawer() {
     var drawer = document.getElementById('settingsDrawer');
     drawer.hidden = false;
     drawer.classList.add('open');
     document.getElementById('settingsDrawerOverlay').classList.add('open');
     refreshStorageHealthUI();
-    wftOpenDialog(drawer, drawer.querySelector('.settings-drawer-close'), closeSettingsDrawer);
+    wftOpenDialog(drawer, drawer.querySelector('.settings-drawer-close'), closeSettingsDrawer, document.getElementById('settingsDrawerOverlay'));
     document.getElementById('settingsDrawerOverlay').inert = false;
 }
 function closeSettingsDrawer() {
@@ -403,6 +412,7 @@ function closeSettingsDrawer() {
     var drawer = document.getElementById('settingsDrawer');
     if (wftCloseDialog(drawer) === false) return;
     drawer.classList.remove('open');
+    document.getElementById('advancedStorageDiagnostics').open = false;
     drawer.hidden = true;
     document.getElementById('settingsDrawerOverlay').classList.remove('open');
 }
@@ -1688,7 +1698,7 @@ async function clearWftLocalCache() {
             wftReports.guard();
             refreshStorageHealthUI();
             return true;
-        } catch(e) { portfolioNotice('Cache clear failed. '+e.message); return false; }
+        } catch(e) { portfolioNotice('Cache clear failed. '+e.message, 'recovery'); return false; }
     }
     var previous, localMutationStarted = false, clearingStarted = false;
     var auth = captureWftGoogleAuthOperation();
@@ -3972,6 +3982,7 @@ function setDriveSyncStatus(state, text) {
     var visibleStatus = document.getElementById('portfolioSaveStatus');
     if (visibleStatus) visibleStatus.textContent = (/^Drive /i.test(text || '') ? '' : 'Drive: ') + (text || 'Not connected. Connect Drive to save a portfolio.')
         + (state === 'synced' && /^(Portfolio synced|Manual sync complete|Synced)(\s|$)/.test(text || '') ? ' · Confirmed at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+    if (state === 'error' && typeof warnIfPortfolioUnsynced === 'function') warnIfPortfolioUnsynced();
     var recoveryAction = document.getElementById('syncRecoveryAction');
     if (recoveryAction) recoveryAction.hidden = state !== 'error';
     var reason = document.getElementById('storageRecoveryReason');
@@ -8434,9 +8445,6 @@ function showPortfolioFeedbackModal(html) {
     backdrop.id = 'portfolioFeedbackModalBackdrop';
     backdrop.className = 'portfolio-feedback-modal-backdrop';
     backdrop.innerHTML = html;
-    backdrop.onclick = function(e) {
-        if (e.target === backdrop) closePortfolioFeedbackModal();
-    };
     document.body.appendChild(backdrop);
     var dialog = backdrop.querySelector('[role="dialog"]');
     wftOpenDialog(dialog, backdrop.querySelector('.portfolio-feedback-close'), closePortfolioFeedbackModal);
@@ -9279,6 +9287,7 @@ function manualSaveToDrive(reviewed) {
             wftSyncLog("[WFT Sync] manualSaveToDrive committed pending portfolio", committedPending);
         } catch (e) {
             wftDebugError('Portfolio commit failed before Drive sync:', e);
+            if (hadPendingBeforeCommit) portfolioNotice('Report could not be saved. Keep this tab open and download a recovery copy. '+e.message, 'recovery');
             wftSyncLog("[WFT Sync] portfolio commit failed before Drive sync", {
                 name: e && e.name ? e.name : '',
                 message: e && e.message ? e.message : String(e),

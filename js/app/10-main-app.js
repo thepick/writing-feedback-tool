@@ -74,6 +74,7 @@ function restoreActiveTab() {
 
 function renderStudentList() {
     var list = document.getElementById('studentList');
+    document.getElementById('rosterStatus').textContent = '';
     var count = document.getElementById('studentCount');
     if (!list || !count) return;
     list.innerHTML = '';
@@ -431,9 +432,6 @@ function chooseStudentToManage(defaultName, assign) {
 
         cancelBtn.addEventListener('click', function() { close(""); });
         renameBtn.addEventListener('click', function() { close(studentSelect.value || ""); });
-        backdrop.addEventListener('click', function(event) {
-            if (event.target === backdrop) close("");
-        });
         document.addEventListener('keydown', onKeyDown);
 
         wftOpenDialog(dialog, studentSelect, function() { close(''); });
@@ -578,7 +576,7 @@ async function renameStudent(oldName) {
 
     try { renderStudentPortfolio(); } catch (e5) { }
     try { updateExportSelectedStudentButton(); } catch (e6) { }
-    alert("Student renamed to " + newName + ".");
+    document.getElementById("rosterStatus").textContent = "Student renamed to " + newName + ".";
 }
 
 async function clearAllStudents() {
@@ -664,7 +662,7 @@ function importStudents(event) {
         }
         renderStudentList();
         populateStudentDropdown();
-        alert(added > 0 ? ("Added " + added + " new student(s).") : "No new students found in the file. Existing imported names were still marked active for sync.");
+        document.getElementById("rosterStatus").textContent = added ? "Students added: " + added : "No new students found in the file.";
     };
     reader.readAsText(file);
     event.target.value = "";
@@ -1541,7 +1539,6 @@ async function moveDuplicateSyncFilesToBackup() {
     }).then(function(totalMoved) {
         setWftArchiveStatus("Duplicate cleanup complete. Moved " + totalMoved + " duplicate file(s) to Duplicate Backups.");
         checkDuplicateSyncFilesStatus();
-        alert("Duplicate cleanup complete. Moved " + totalMoved + " duplicate file(s) to Duplicate Backups.");
     }).catch(function(e) {
         wftDebugError("[WFT Duplicate Cleanup] Failed:", e);
         setWftArchiveStatus("Duplicate cleanup failed.");

@@ -145,8 +145,16 @@
       for (const button of [recover, fresh, cancel]) button.style.cssText = 'display:block;margin:12px 0;padding:12px;font:inherit;cursor:pointer';
       dialog.append(title, message, recover, fresh, cancel); document.body.append(dialog); dialog.showModal();
       function close() { dialog.close(); dialog.remove(); }
-      function abort() { close(); reject(new Error('Progress recovery cancelled. Your original work is unchanged.')); }
+      function abort() { if (cancel.disabled) return; close(); reject(new Error('Progress recovery cancelled. Your original work is unchanged.')); }
       cancel.onclick = abort; dialog.addEventListener('cancel', event => {event.preventDefault(); abort();});
+      function outside(event) {
+        const box = dialog.getBoundingClientRect();
+        return event.target === dialog && (event.clientX < box.left || event.clientX > box.right ||
+          event.clientY < box.top || event.clientY > box.bottom);
+      }
+      let startedOutside = false;
+      dialog.addEventListener('pointerdown', event => { startedOutside = outside(event); });
+      dialog.addEventListener('click', event => { if (startedOutside && outside(event)) abort(); });
       async function finish(copy) {
         for (const button of [recover, fresh, cancel]) button.disabled = true;
         try {

@@ -29,7 +29,7 @@ function openCropModal(imgIndex) {
     _cropLastFocusedEl = document.activeElement;
     modal.classList.add("open");
     if (typeof wftOpenDialog === "function") {
-        wftOpenDialog(modal, document.getElementById("cropLeft"), closeCropModal);
+        wftOpenDialog(modal, document.getElementById("cropLeft"), closeCropModal, modal);
     } else {
         modal.setAttribute("tabindex", "-1");
         modal.focus();
@@ -329,13 +329,9 @@ document.addEventListener("DOMContentLoaded", function() {
     var cropApplyBtn = document.getElementById("cropApplyBtn");
     var cropResetBtn = document.getElementById("cropResetBtn");
     var cropCancelBtn = document.getElementById("cropCancelBtn");
-    var cropModalEl = document.getElementById("cropModal");
     if (cropApplyBtn) cropApplyBtn.addEventListener("click", applyCrop);
     if (cropResetBtn) cropResetBtn.addEventListener("click", resetCrop);
     if (cropCancelBtn) cropCancelBtn.addEventListener("click", closeCropModal);
-    if (cropModalEl) cropModalEl.addEventListener("click", function(e) {
-        if (e.target === this) closeCropModal();
-    });
     document.addEventListener("keydown", function(e) {
         if (e.key === "Escape" && typeof wftOpenDialog !== "function") closeCropModal();
     });

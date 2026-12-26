@@ -13,11 +13,7 @@ function openImageLightbox(imgEl) {
     }
 
     lb.classList.add('open');
-    wftOpenDialog(lb, document.getElementById('imgLightboxClose'), closeImageLightbox);
-
-    lb.onclick = function(e) {
-        if (e.target === lb) closeImageLightbox();
-    };
+    wftOpenDialog(lb, document.getElementById('imgLightboxClose'), closeImageLightbox, lb);
 }
 function closeImageLightbox() {
     var lb = document.getElementById('imgLightbox');
