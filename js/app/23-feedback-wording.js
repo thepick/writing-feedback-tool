@@ -5,79 +5,39 @@
    10-main-app.js.
    ============================================================================= */
 
-function softenOverclaim(text, score) {
-    var str = String(text || "");
-    if (!str || getNumericAssessmentScore(score) == null || Number(score) >= 10) return str;
-    str = str.replace(/\bperfectly\b/gi, "clearly");
-    str = str.replace(/\bperfect\b/gi, "very clear");
-    str = str.replace(/\bflawless\b/gi, "strong");
-    return str;
+// Keep the student's language intact when simplifying the surrounding explanation.
+function editCommentary(text, edit) {
+    const quotes = [];
+    const masked = String(text || '').replace(feedbackQuotes, q => '\u0000' + (quotes.push(q) - 1) + '\u0000');
+    return edit(masked).replace(/\u0000(\d+)\u0000/g, (token, i) => quotes[i] ?? token);
 }
 
+function softenOverclaim(text, score) {
+    if (getNumericAssessmentScore(score) == null || Number(score) >= 10) return String(text || '');
+    return editCommentary(text, s => s.replace(/\bperfectly\b/gi, 'clearly')
+        .replace(/\bperfect\b/gi, 'very clear').replace(/\bflawless\b/gi, 'strong'));
+}
 
 function toOneSentence(input) {
-    var s = String(input || "").trim();
-    if (!s) return s;
-    // Keep the first sentence-ish chunk. This prevents multi-sentence rambles in the quick rubric.
-    var m = s.match(/^([\s\S]*?[.!?])(\s+|$)/);
-    if (m && m[1]) return m[1].trim();
-    return s;
+    return feedbackSentences(input)[0] || '';
 }
 
-var TEACHERIZE_CATEGORY_NUDGES = Object.create(null);
-TEACHERIZE_CATEGORY_NUDGES["Flow"] = "Your writing reads smoothly; next, add 1-2 transition words to connect ideas.";
-TEACHERIZE_CATEGORY_NUDGES["Organization"] = "Your ideas stay in a clear order; next, add a transition word like First, Next, or Finally.";
-TEACHERIZE_CATEGORY_NUDGES["Word Choice"] = "Your word choices fit your topic; next, swap 2 simple words for more specific ones.";
-TEACHERIZE_CATEGORY_NUDGES["Grammar"] = "Your sentences are mostly clear; next, proofread for complete sentences and verb tense.";
-TEACHERIZE_CATEGORY_NUDGES["Ideas & Details"] = "Your main idea is clear; next, add 2-3 specific details to help the reader picture it.";
-TEACHERIZE_CATEGORY_NUDGES["Spelling & Punctuation"] = "Your writing is easy to read; next, proofread for capitals and end punctuation.";
-
 function isShortGenericOpening(s) {
-    return s.length < 28 || /^good\b/i.test(s) || /^nice\b/i.test(s);
+    return /^(?:very )?(?:good|nice|great)(?: job| work| writing)?[!.]?$/i.test(s.trim());
 }
 
 function teacherizeWording(input, category, score) {
-    var s = String(input || "").trim();
-    if (!s) return s;
-
-    // Normalize common robotic patterns.
-    s = s.replace(/\b[Tt]his writing\b/g, "Your writing");
-    s = s.replace(/\b[Tt]he writing\b/g, "Your writing");
-    s = s.replace(/\b[Tt]he piece\b/g, "your writing");
-    s = s.replace(/\b[Tt]his piece\b/g, "your writing");
-    s = s.replace(/\b[Tt]he reader\b/g, "your reader");
-
-    s = s.replace(/\b[Tt]here is room to\b/g, "Next, you can");
-    s = s.replace(/\b[Tt]here\s+is\s+room\s+to\b/g, "Next, you can");
-    s = s.replace(/\b[Cc]ould\s+help\b/g, "will help");
-    s = s.replace(/\b[Ww]ould\s+help\b/g, "will help");
-    s = s.replace(/\b[Mm]ight\b/g, "can");
-
-    s = s.replace(/\b[Ii]s developing\b/g, "is getting stronger");
-    s = s.replace(/\b[Aa]re developing\b/g, "are getting stronger");
-
-    // Remove extra filler.
-    s = s.replace(/\b(even\s+more|overall|in\s+general)\b/gi, "");
-    s = s.replace(/\s{2,}/g, " ").trim();
-
-    // Category-specific nudges (keep it to one sentence for quick rubric).
-    if (category === "Word Choice") {
-        s = s.replace(/\bvocabulary\b/gi, "word choices");
-        if (/works for the topic/i.test(s)) s = s.replace(/works for the topic/i, "fit your topic");
+    const s = editCommentary(cleanFeedbackDisplay(input), text => text
+        .replace(/\b(?:This|The) (?:writing|piece)\b/g, 'Your writing')
+        .replace(/\b(?:this|the) (?:writing|piece)\b/g, 'your writing')
+        .replace(/\bThe reader\b/g, 'Your reader').replace(/\bthe reader\b/g, 'your reader')
+        .replace(/\b[Tt]here\s+is\s+room\s+to\b/g, 'Next, you can')
+        .replace(/\b(is|are) developing\b/gi, '$1 getting stronger')
+        .replace(/\s+/g, ' ').trim());
+    if (category && isShortGenericOpening(s) && getNumericAssessmentScore(score) != null) {
+        return buildEvidenceBasedTeacherComment(category, {score}, []);
     }
-    if (category === "Organization") {
-        s = s.replace(/\bchronological\b/gi, "time order");
-        s = s.replace(/\bsequence\b/gi, "order");
-    }
-
-    // If the sentence is very generic, gently make it more teacher-like.
-    if (getNumericAssessmentScore(score) != null && category && isShortGenericOpening(s)) {
-        var nudge = TEACHERIZE_CATEGORY_NUDGES[category];
-        if (nudge) s = nudge;
-    }
-
-    s = softenOverclaim(s, score);
-    return s;
+    return softenOverclaim(s, score);
 }
 
 function detectConventionIssues(text) {
@@ -137,14 +97,6 @@ function buildConventionEvidence(score, issues) {
     }
     return "One convention detail to fix is to " + issues[0].message + ".";
 }
-
-function buildConventionGrowthTip(issues) {
-    if (issues && issues.length) {
-        return "Read the piece one sentence at a time and check that each sentence begins and ends correctly.";
-    }
-    return "Read the piece aloud slowly and pause at the end of each sentence to check capitals, punctuation, and spelling.";
-}
-
 
 function analyzeGrammarChanges(originalText, correctedText) {
     var ops = getDiffOperations(originalText, correctedText);
@@ -365,8 +317,7 @@ function normalizeNoticeRows(rows) {
 
 
 function polishFeedback(quickRubric, detailed, originalText, correctedText, flowData) {
-    var conventionSource = (correctedText && correctedText.trim()) ? correctedText : originalText;
-    var issues = detectConventionIssues(conventionSource);
+    var issues = detectConventionIssues(originalText);
     polishCategoryWording();
 
     if (quickRubric["Spelling & Punctuation"] && (getNumericAssessmentScore(quickRubric["Spelling & Punctuation"].score) != null || issues.length || !quickRubric["Spelling & Punctuation"].reason)) {
@@ -376,7 +327,6 @@ function polishFeedback(quickRubric, detailed, originalText, correctedText, flow
         if (getNumericAssessmentScore(detailed.categories["Spelling & Punctuation"].score) != null || issues.length || !detailed.categories["Spelling & Punctuation"].evidence) {
             detailed.categories["Spelling & Punctuation"].evidence = buildConventionEvidence(detailed.categories["Spelling & Punctuation"].score, issues);
         }
-        detailed.categories["Spelling & Punctuation"].growthTip = buildConventionGrowthTip(issues);
     }
 
     var grammarQuick = quickRubric["Grammar"];
@@ -403,6 +353,25 @@ function polishFeedback(quickRubric, detailed, originalText, correctedText, flow
         if (flowEvidence) detailed.categories["Flow"].evidence = toOneSentence(teacherizeWording(flowEvidence, "Flow", detailed.categories["Flow"].score));
     }
 
+    // Resolve once against this draft, before goal selection and portfolio capture.
+    for (const key of CATEGORY_KEYS) {
+        const item = detailed.categories[key];
+        if (!item || item.review || item.tipSource) continue;
+        const supported = text => feedbackSentences(text).filter(s => !unsupportedQuote(s, originalText)).join(' ');
+        if (item.teacherComment) item.teacherComment = supported(item.teacherComment);
+        if (item.evidence) item.evidence = supported(item.evidence);
+        if (item.noticeRows) item.noticeRows = item.noticeRows.map(row => ({...row, comment:supported(row.comment)})).filter(row => row.comment);
+        const choice = selectGrowthTip(key, item, buildNoticeRowsForCategory(key, item), originalText, detailed.writingGenre, issues);
+        if (item.rawBody != null || choice.text !== item.growthTip) item.tipSource = choice.source;
+        item.growthTip = choice.text;
+    }
+
+    if (detailed.strength != null) {
+        if (unsupportedQuote(detailed.strength, originalText)) detailed.strength = '';
+        const scores = Object.fromEntries(Object.entries(detailed.categories).map(([key,item]) => [key,item?.score]));
+        detailed.strength = chooseWritingStrength(detailed, scores);
+    }
+
     function polishCategoryWording() {
         var i;
         for (i = 0; i < CATEGORY_KEYS.length; i++) {
@@ -413,7 +382,7 @@ function polishFeedback(quickRubric, detailed, originalText, correctedText, flow
             if (detailed.categories[key]) {
                 var item = detailed.categories[key];
                 if (item.evidence) item.evidence = toOneSentence(teacherizeWording(softenOverclaim(item.evidence, item.score), key, item.score));
-                if (item.growthTip) item.growthTip = teacherizeWording(softenOverclaim(item.growthTip, item.score), key, item.score);
+
                 if (item.contentOrganization) item.contentOrganization = toOneSentence(teacherizeWording(softenOverclaim(item.contentOrganization, item.score), key, item.score));
                 if (item.sentenceVariety) item.sentenceVariety = toOneSentence(teacherizeWording(softenOverclaim(item.sentenceVariety, item.score), key, item.score));
             }

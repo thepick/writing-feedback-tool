@@ -110,6 +110,7 @@ function applyComputedFlowToFlow(step1Parsed, detailedParsed, flowData) {
             score: quickItem.score,
             evidence: "The sentence patterns in this writing contribute to the overall rhythm.",
             growthTip: buildComputedFlowTip(flowData),
+            localTipReason: "missing Flow section",
             contentOrganization: "",
             sentenceVariety: "",
             flowPattern: flowData ? buildFlowPatternSummary(flowData) : "",
@@ -131,6 +132,7 @@ function applyComputedFlowToFlow(step1Parsed, detailedParsed, flowData) {
             detailedItem.evidence = buildFlowEvidenceFromData(detailedItem.score, flowData) || detailedItem.flowPattern;
         }
         if (!detailedItem.growthTip || detailedItem.growthTip === "No growth tip extracted.") {
+            detailedItem.localTipReason = detailedItem.rawBody?.includes("Growth Tip:") ? "unsupported sentence pattern" : "missing Flow tip";
             detailedItem.growthTip = buildComputedFlowTip(flowData);
         }
     }
@@ -144,7 +146,7 @@ function applyOrganizationFallback(step1Parsed, detailedParsed, eligibility) {
         detailedParsed.categories[key] = {
             score: score,
             evidence: score == null ? getEvidenceNote(key) : "The writing presents ideas in a sequence the reader can follow.",
-            growthTip: quickItem.reason || "Try adding transition words to connect your ideas in a clearer order.",
+            growthTip: "",
             contentOrganization: score == null ? "" : "The events stay in a clear, logical order.",
             sentenceVariety: "",
             rawBody: ""
@@ -167,7 +169,7 @@ function applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, ac
         detailed.categories["Grammar"] = {
             score: eligibility["Grammar"] ? grammarScore : null,
             evidence: "Grammar patterns in the piece still need support.",
-            growthTip: "Slow down and check verb tense and sentence correctness before you finish.",
+            growthTip: "",
             contentOrganization: "",
             sentenceVariety: ""
         };
@@ -213,7 +215,7 @@ function reconcileDetailedAnalysis(parsed1, detailed, text, flowData, eligibilit
             return {
                 score: qr.score,
                 evidence: "",
-                growthTip: qr.reason || "",
+                growthTip: "",
                 contentOrganization: "",
                 sentenceVariety: "",
                 rawBody: ""

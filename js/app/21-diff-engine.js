@@ -4,9 +4,13 @@
    names unchanged, loaded before 10-main-app.js.
    ============================================================================= */
 
+function cleanFeedbackDisplay(text) {
+    return String(text ?? '').replace(/\x60+([^\x60\n]+)\x60+/g, '$1');
+}
+
 function renderMarkdownBold(s) {
     // Convert **text** into <strong>text</strong> after escaping HTML
-    var escaped = escapeHtml(s);
+    var escaped = escapeHtml(cleanFeedbackDisplay(s));
     return escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
 
@@ -68,6 +72,18 @@ function correctionEdits(source, target) {
             else if (Math.abs(removed.length-added.length) >= 2) type = 'review';
         }
         if (tooLarge || Math.max(removed.length, added.length) > 4) type = 'review';
+        // A coordinated subject can move around an unchanged noun phrase.
+        // Join only the paired edits "me and my … VERBs" → "my … and I VERB".
+        const prior = edits.at(-1);
+        if (!tooLarge && prior?.type === 'review' && /^me and$/i.test(prior.before) && !prior.after &&
+            /^and I [a-z]+$/.test(after) && before === after.slice(6) + 's') {
+            const subject = target.slice(prior.start, start);
+            if (/^my \p{L}+ $/u.test(subject) && source.slice(prior.to, from) === ' ' + subject) {
+                edits[edits.length-1] = {from:prior.from, to, start:prior.start, end,
+                    before:source.slice(prior.from,to), after:target.slice(prior.start,end), type:'grammar'};
+                return;
+            }
+        }
         edits.push({from, to, start, end, before, after, type});
     }
     function match(x,y) {

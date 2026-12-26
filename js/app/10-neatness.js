@@ -19,6 +19,9 @@ Use exactly one source type:
 - MIXED = both typed/printed text and student handwriting are visible, and there is enough student handwriting to judge fairly.
 - NOT_SCORABLE = too blurry, cropped, dark, blocked, or there is not enough student handwriting to judge fairly.
 
+Compare several instances of the same letter or word. Identical shapes, spacing and alignment can indicate a handwriting font. Ruled lines, slanted letters or a paper background alone do not prove handwriting.
+Classify simulated handwriting and handwriting fonts as TYPED_OR_PRINTED. If you cannot tell whether there is enough genuine handwriting, use NOT_SCORABLE. Give one visible reason for your choice.
+
 If the source type is TYPED_OR_PRINTED, do not score neatness. Handwriting neatness is not assessed for typed or printed work.
 If the source type is NOT_SCORABLE, do not score neatness. Use Missing rather than guessing.
 If the source type is MIXED, score only the student's handwriting. Ignore typed instructions, typed prompts, printed worksheets, and computer-generated text.
@@ -84,7 +87,8 @@ Final 1-5 = (Letter Formation x 0.20) + (Spacing x 0.15) + (Staying on the Line 
 Round the weighted 1-5 score to the nearest whole number, then convert it to the app's 10-point scale by multiplying by 2.
 Examples: 5/5 = 10/10, 4/5 = 8/10, 3/5 = 6/10, 2/5 = 4/10, 1/5 = 2/10.
 
-IMPORTANT - Write in plain, friendly words that a 10-12 year old student will understand.
+Speak directly to the child in plain American English, as you would while looking at the page together. Be warm and honest. Point to one visible detail. Give one small action the child can try.
+Reread every comment, including the source reason, overall observation and tip. Cut stock praise, filler, technical terms and repeated points. Do not list mistakes. Keep the required score labels and format unchanged.
 Avoid technical handwriting terms. Use everyday words like: "your letters", "easy to read", "spaces between words", "staying on the line", "paragraphs", "margin", "using the space on each line", "cross-outs", "messy marks", "shaky lines", etc.
 If the photo is blurry, cropped, too dark, or does not show enough handwriting to score fairly, use "Missing" rather than guessing.
 
@@ -153,8 +157,12 @@ function parseNeatnessSubScore(label, responseText) {
 
 function parseNeatnessSourceType(responseText) {
     var text = String(responseText || '').replace(/\*\*/g, '');
-    var sourceMatch = text.match(/(?:\*\*)?Source\s*Type(?:\*\*)?\s*:\s*(HANDWRITTEN|TYPED_OR_PRINTED|MIXED|NOT_SCORABLE)/i);
-    if (sourceMatch) return sourceMatch[1].toUpperCase();
+    var sourceMatch = text.match(/Source\s*Type\s*:\s*(.*)/i);
+    if (sourceMatch) {
+        // An unknown label must not fall through to the legacy numeric-only handwriting format.
+        var type = sourceMatch[1].trim().replace(/\.$/, '').toUpperCase();
+        return ['HANDWRITTEN', 'TYPED_OR_PRINTED', 'MIXED', 'NOT_SCORABLE'].includes(type) ? type : 'NOT_SCORABLE';
+    }
     if (/\b(TYPED_OR_PRINTED|typed\s+or\s+printed|typed\s+work|printed\s+work|appears\s+to\s+be\s+typed|mostly\s+typed|computer\s+typed)\b/i.test(text)) return 'TYPED_OR_PRINTED';
     if (/\b(NOT_SCORABLE|not\s+scorable|cannot\s+score|not\s+enough\s+handwriting|does\s+not\s+show\s+enough\s+handwriting)\b/i.test(text)) return 'NOT_SCORABLE';
     return '';
