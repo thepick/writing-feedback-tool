@@ -108,14 +108,14 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
                 analyzerCalls = lcsCalls = 0;
                 const output = run();
                 grammarGuardObservations.push({name, output, analyzerCalls, lcsCalls});
-                check(name + ' literal original output', output === expected);
+                check(name + ' expected wording', output === expected);
                 check(name + ' delegated analyzer count', analyzerCalls === calls);
                 check(name + ' delegated LCS count', lcsCalls === calls);
             };
             try {
-                const helperReason = 'Your ideas are clear, though many sentences need verb form fixes. Try reading each sentence aloud and check that every verb matches its subject.';
-                const midVerbReason = 'Your grammar is mostly clear, and your ideas come through well. Before you finish, reread each sentence and make sure every verb stays in the right tense.';
-                const smallEditReason = 'Your ideas come through clearly. A few grammar fixes are still needed - check that each sentence has a clear subject and the right verb form.';
+                const helperReason = 'Read one sentence aloud and check whether the verb matches the person or thing doing the action.';
+                const midVerbReason = 'Read the sentence with the new verb and listen for the difference.';
+                const smallEditReason = 'When you reread a sentence, can you tell who did what?';
                 const scores = [
                     ['null', null, '', 0], ['undefined', undefined, '', 0], ['zero', 0, helperReason, 1], ['negative', -1, helperReason, 1],
                     ['string-zero', '0', helperReason, 1], ['string-six', '6', helperReason, 1], ['string-seven', '7', midVerbReason, 1], ['string-eight', '8', midVerbReason, 1],
@@ -129,29 +129,29 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
                 const manyCorrected = 'A kitten sleeps. The puppy sits. A parrot sings. The shark swims.';
                 const branches = [
                     ['helper', 6, 'We was happy.', 'We were happy.', helperReason],
-                    ['verb', 6, 'I go home.', 'I went home.', 'Your message makes sense, but verb tense shifts throughout. Pick one tense (past or present) and use it consistently all the way through.'],
-                    ['many-low', 6, manyOriginal, manyCorrected, 'Your writing is easy to follow, but several grammar issues need attention. Do a line-by-line proofread focusing on subject-verb agreement and complete sentences.'],
+                    ['verb', 6, 'I go home.', 'I went home.', 'Check the verb tense where you tell me what happened.'],
+                    ['many-low', 6, manyOriginal, manyCorrected, 'Read one sentence aloud and listen for any words you need to add or change.'],
                     ['small-low', 6, 'The cat sleeps.', 'The kitten sleeps.', smallEditReason],
                     ['verb-mid', 7, 'I go home.', 'I went home.', midVerbReason],
-                    ['many-mid', 7, manyOriginal, manyCorrected, 'Your grammar is mostly strong. Do one more careful reread and look for any missing words, small verb changes, or sentences that sound incomplete.'],
+                    ['many-mid', 7, manyOriginal, manyCorrected, 'Read your work aloud once to catch any words you may have left out.'],
                     ['small-mid', 7, 'The cat sleeps.', 'The kitten sleeps.', '']
                 ];
                 for (const [label, score, original, corrected, expected] of branches) checkGrammarGuard('grammar branch/' + label, expected, 1, () => buildGrammarReasonFromData(score, original, corrected));
                 const primitiveTexts = [['null', null, null], ['undefined', undefined, undefined], ['zero', 0, 0], ['number', 123, 456], ['boolean', true, false], ['empty', '', ''], ['unicode', 'ไทย café 😀', 'ไทย CAFÉ 😁']];
                 for (const [label, original, corrected] of primitiveTexts) for (const score of [6, 9]) checkGrammarGuard('grammar primitive/' + label + '/' + score, score === 6 ? smallEditReason : '', score === 6 ? 1 : 0, () => buildGrammarReasonFromData(score, original, corrected));
                 const polishedHighReason = 'Your sentences are mostly clear; next, proofread for complete sentences and verb tense.';
-                const callerScores = [[null, 'Existing grammar reason.', 0], [0, 'Your ideas are clear, though many sentences need verb form fixes.', 1], [6, 'Your ideas are clear, though many sentences need verb form fixes.', 1], [7, 'Your grammar is mostly clear, and your ideas come through well.', 1], [8, 'Your grammar is mostly clear, and your ideas come through well.', 1], [8.5, 'Existing grammar reason.', 0], [9, 'Existing grammar reason.', 0], [10, 'Existing grammar reason.', 0], ['9', 'Existing grammar reason.', 0], ['invalid', 'Existing grammar reason.', 0]];
+                const callerScores = [[null, 'Existing grammar reason.', 0], [0, 'Read one sentence aloud and check whether the verb matches the person or thing doing the action.', 1], [6, 'Read one sentence aloud and check whether the verb matches the person or thing doing the action.', 1], [7, 'Read the sentence with the new verb and listen for the difference.', 1], [8, 'Read the sentence with the new verb and listen for the difference.', 1], [8.5, 'Existing grammar reason.', 0], [9, 'Existing grammar reason.', 0], [10, 'Existing grammar reason.', 0], ['9', 'Existing grammar reason.', 0], ['invalid', 'Existing grammar reason.', 0]];
                 for (const [index, [score, expected, calls]] of callerScores.entries()) checkGrammarGuard('grammar actual caller/' + index, expected, calls, () => {
                     const quick = {Grammar:{score, reason:'Existing grammar reason.'}};
                     polishFeedback(quick, {categories:{}}, 'We was happy.', 'We were happy.', null);
                     return quick.Grammar.reason;
                 });
-                const helperEvidence = 'Several grammar edits were needed, especially with verb forms and helping words in some sentences.';
-                const lowEvidence = 'Several sentences needed grammar corrections before the meaning was fully clear.';
-                const midEvidence = 'Only a few grammar edits were needed, mostly small fixes that will make your sentences sound smoother and more correct.';
+                const helperEvidence = 'Look at the verb that changed and the words that go with it.';
+                const lowEvidence = 'Compare a corrected sentence with your original and see which is easier to follow.';
+                const midEvidence = 'Read one of the corrected sentences aloud and listen for what changed.';
                 for (const [label, score, , calls] of scores) checkGrammarGuard('evidence score/' + label, calls && Number(score) <= 6 ? helperEvidence : '', calls, () => buildGrammarEvidenceFromData(score, 'We was happy.', 'We were happy.'));
                 const evidenceBranches = [
-                    ['verb', 6, 'I go home.', 'I went home.', 'Several grammar edits were needed, especially to keep verb tense steady across the story.'],
+                    ['verb', 6, 'I go home.', 'I went home.', 'Look at how the verbs change to show when things happened.'],
                     ['small-low', 6, 'The cat sleeps.', 'The kitten sleeps.', lowEvidence],
                     ['many-seven', 7, manyOriginal, manyCorrected, midEvidence], ['many-eight', 8, manyOriginal, manyCorrected, midEvidence]
                 ];
@@ -162,7 +162,7 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
                     ['seven', 7, polishedHighReason, 1], ['eight', 8, polishedHighReason, 1], ['eight-half', 8.5, polishedHighReason, 0], ['nine', 9, polishedHighReason, 0], ['string-nine', '9', polishedHighReason, 0], ['invalid', 'invalid', polishedHighReason, 0],
                     ['many-mid', 7, midEvidence, 1, false, true],
                     ['high-density', 9, 'a number of grammar edits remain before this draft is ready.', 0, true],
-                    ['mid-density', 7, 'a number of grammar edits were needed, important fixes that will make your sentences sound smoother and more correct.', 1, true, true]
+                    ['mid-density', 7, 'Read one of the corrected sentences aloud and listen for what changed.', 1, true, true]
                 ];
                 for (const [label, score, expected, calls, dense, many] of evidenceCallers) {
                     const quick = {UnrelatedFixture:{value:'quick-other'}}, detailed = {categories:{Grammar:{score, evidence:dense ? 'Only a few grammar edits remain before this draft is ready.' : polishedHighReason, teacherComment:dense ? 'Only a few grammar edits need a final careful reread.' : 'Keep this teacher comment exactly.', totalErrors:dense ? 40 : 2, errorDensity:dense ? 10 : 1, growthTip:'Reread each sentence carefully and check every subject and verb.', contentOrganization:'Specific details stay in their original order.', sentenceVariety:'The sentence pattern stays unchanged in this fixture.', metadata:{token:'keep-exact'}}, UnrelatedFixture:{value:'detail-other'}}, metadata:{token:'detail-root'}};

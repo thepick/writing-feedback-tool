@@ -51,7 +51,7 @@ check('flow missing data',()=>{assert.equal(window.buildFlowReasonFromData(6,nul
 const flow={starterInfo:{ratio:.5,mostCommonStarter:'I'},shortRun:4,varietyScore:40,shortCount:4,mediumCount:1,longCount:1};
 check('flow low mixed evidence',()=>{assert.match(window.buildFlowReasonFromData(6,flow),/50%.*short sentences/);assert.match(window.buildFlowEvidenceFromData(6,flow),/50%.*short sentences/);});
 check('flow intermediate and high',()=>{assert.match(window.buildFlowReasonFromData(8,flow),/50%/);assert.equal(window.buildFlowReasonFromData(9,flow),'');assert.equal(window.buildFlowEvidenceFromData(9,flow),'');});
-check('flow balanced high variety',()=>{const balanced={...flow,starterInfo:{ratio:.2},shortRun:0,varietyScore:90};assert.match(window.buildFlowReasonFromData(8,balanced),/variety is strong/);assert.match(window.buildFlowEvidenceFromData(8,balanced),/short: 4, medium: 1, long: 1/);});
+check('flow balanced high variety',()=>{const balanced={...flow,starterInfo:{ratio:.2},shortRun:0,varietyScore:90};assert.match(window.buildFlowReasonFromData(8,balanced),/mix of long and short sentences/);assert.match(window.buildFlowEvidenceFromData(8,balanced),/short: 4, medium: 1, long: 1/);});
 check('grammar actual diff and bands',()=>{assert.match(window.buildGrammarReasonFromData(6,'I go home.','I went home.'),/verb tense/);assert.equal(window.buildGrammarReasonFromData(9,'I go home.','I went home.'),'');const low=window.buildGrammarPatternNotes(4,'I go home.','I went home.'),high=window.buildGrammarPatternNotes(8,'I go home.','I went home.');assert.equal(low.length,5);assert.equal(low[4].level,'Needs support');assert.equal(high[4].level,'Mostly clear');});
 check('grammar density wording',()=>{assert.equal(window.alignGrammarWordingWithErrorData('only a few grammar edits',{totalErrors:0}),'only a few grammar edits');assert.equal(window.alignGrammarWordingWithErrorData('a few grammar edits',{totalErrors:25}),'several grammar edits');assert.equal(window.alignGrammarWordingWithErrorData('a few grammar edits',{errorDensity:10}),'a number of grammar edits');assert.equal(window.alignGrammarWordingWithErrorData('',null),'');});
 check('only direct revision guidance steers tips',()=>{
@@ -68,6 +68,12 @@ check('convention focused heuristics',()=>{assert.deepEqual(plain(window.detectC
         const checks = await page.evaluate(() => {
             const issues = [];
             const check = (name, ok) => { if (!ok) issues.push(name); };
+            const category = 'Spelling & Punctuation';
+            const spelling = 'Check the spelling of "beutiful" in your first sentence.';
+            const quick = { [category]: {score:8, reason:spelling} };
+            const detail = {categories:{ [category]: {score:8, evidence:spelling} }};
+            polishFeedback(quick,detail,'I saw a beutiful bird.','I saw a beautiful bird.',null);
+            check('keep specific spelling feedback', quick[category].reason===spelling && detail.categories[category].evidence===spelling);
             for (const tip of ['Remove the unrelated paragraph.', 'Move the first step before the results.', 'Cut the extra reason.', 'Reorder the steps.', 'Break up the long paragraph.', 'Split after “basket.”']) {
                 check(tip, buildGrowthTip('Organization', {score:7,growthTip:tip}, []) === tip);
             }

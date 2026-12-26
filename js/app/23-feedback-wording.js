@@ -76,26 +76,22 @@ function detectConventionIssues(text) {
 function buildConventionReason(score, issues) {
     var scoreNum = getNumericAssessmentScore(score);
     if (scoreNum == null && (!issues || !issues.length)) return getEvidenceNote("Spelling & Punctuation");
-    if (scoreNum == null) return "One convention detail to check is to " + issues[0].message + ".";
     if (!issues || !issues.length) {
-        if (scoreNum >= 9) return "Spelling, capitals, and punctuation are strong overall, and a final proofread would help catch any small mistakes.";
-        if (scoreNum >= 7) return "Most spelling and punctuation choices work, and a quick proofread would help clean up small mistakes.";
-        return "Some spelling, capitalization, or punctuation details still need attention, and a careful proofread would help.";
+        if (scoreNum >= 9) return "Your spelling and punctuation make your writing easy to read.";
+        if (scoreNum >= 7) return "Check the punctuation at the end of each sentence.";
+        return "Read one sentence at a time and check where it starts and stops.";
     }
-    var first = issues[0].message;
-    if (scoreNum >= 9) return "Spelling and punctuation are strong overall, and it would help to " + first + ".";
-    if (scoreNum >= 7) return "Most conventions are working, but it would help to " + first + ".";
-    return "A few conventions need attention. Start by trying to " + first + ".";
+    return "Remember to " + issues[0].message + ".";
 }
 
 function buildConventionEvidence(score, issues) {
     var scoreNum = getNumericAssessmentScore(score);
     if (scoreNum == null && (!issues || !issues.length)) return getEvidenceNote("Spelling & Punctuation");
     if (!issues || !issues.length) {
-        if (scoreNum >= 9) return "Most words are easy to read, and capitals and punctuation are mostly used correctly throughout the piece.";
-        return "There are some correct capitals and punctuation marks, but a few places still need a closer proofread.";
+        if (scoreNum >= 9) return "Your capitals and punctuation help me follow your sentences.";
+        return "Check where each sentence starts and ends.";
     }
-    return "One convention detail to fix is to " + issues[0].message + ".";
+    return "Remember to " + issues[0].message + ".";
 }
 
 function analyzeGrammarChanges(originalText, correctedText) {
@@ -144,22 +140,22 @@ function buildGrammarReasonFromData(score, originalText, correctedText) {
     var summary = analyzeGrammarChanges(originalText, correctedText);
     if (n <= 6) {
         if (summary.verbIssues > 0 && summary.helperVerbIssues > 0) {
-            return "Your ideas are clear, though many sentences need verb form fixes. Try reading each sentence aloud and check that every verb matches its subject.";
+            return "Read one sentence aloud and check whether the verb matches the person or thing doing the action.";
         }
         if (summary.verbIssues > 0) {
-            return "Your message makes sense, but verb tense shifts throughout. Pick one tense (past or present) and use it consistently all the way through.";
+            return "Check the verb tense where you tell me what happened.";
         }
         if (summary.totalEdits >= 4) {
-            return "Your writing is easy to follow, but several grammar issues need attention. Do a line-by-line proofread focusing on subject-verb agreement and complete sentences.";
+            return "Read one sentence aloud and listen for any words you need to add or change.";
         }
-        return "Your ideas come through clearly. A few grammar fixes are still needed - check that each sentence has a clear subject and the right verb form.";
+        return "When you reread a sentence, can you tell who did what?";
     }
     if (n <= 8) {
         if (summary.verbIssues > 0) {
-            return "Your grammar is mostly clear, and your ideas come through well. Before you finish, reread each sentence and make sure every verb stays in the right tense.";
+            return "Read the sentence with the new verb and listen for the difference.";
         }
         if (summary.totalEdits >= 3) {
-            return "Your grammar is mostly strong. Do one more careful reread and look for any missing words, small verb changes, or sentences that sound incomplete.";
+            return "Read your work aloud once to catch any words you may have left out.";
         }
     }
     return "";
@@ -171,15 +167,15 @@ function buildGrammarEvidenceFromData(score, originalText, correctedText) {
     var summary = analyzeGrammarChanges(originalText, correctedText);
     if (n <= 6) {
         if (summary.verbIssues > 0 && summary.helperVerbIssues > 0) {
-            return "Several grammar edits were needed, especially with verb forms and helping words in some sentences.";
+            return "Look at the verb that changed and the words that go with it.";
         }
         if (summary.verbIssues > 0) {
-            return "Several grammar edits were needed, especially to keep verb tense steady across the story.";
+            return "Look at how the verbs change to show when things happened.";
         }
-        return "Several sentences needed grammar corrections before the meaning was fully clear.";
+        return "Compare a corrected sentence with your original and see which is easier to follow.";
     }
     if (n <= 8 && summary.totalEdits >= 3) {
-        return "Only a few grammar edits were needed, mostly small fixes that will make your sentences sound smoother and more correct.";
+        return "Read one of the corrected sentences aloud and listen for what changed.";
     }
     return "";
 }
@@ -203,13 +199,13 @@ function buildFlowReasonFromData(score, flowData) {
             return starterPct + '% of sentences start with "' + starterWord + '", which makes the rhythm sound repetitive - try opening some sentences differently.';
         }
         if (shortRunBad) {
-            return "Your ideas are easy to understand, but many short sentences in a row make parts of the writing sound choppy.";
+            return "I have to stop and start a lot when I read these short sentences together.";
         }
         if (starterBad) {
             return 'Your story stays clear, but about ' + starterPct + '% of sentences begin with "' + starterWord + '", so varying the sentence starters would help the flow.';
         }
         if (flowData.varietyScore < 55) {
-            return "Your writing makes sense, but the sentence rhythm feels uneven, so mixing short and longer sentences will help it flow better.";
+            return "Read two sentences aloud and see if they sound better joined together.";
         }
     }
     if (n <= 8) {
@@ -220,10 +216,10 @@ function buildFlowReasonFromData(score, flowData) {
             return 'Your ideas connect well, but starting ' + starterPct + '% of sentences with "' + starterWord + '" makes the rhythm feel a little repetitive - try varying some sentence openers.';
         }
         if (shortRunMild) {
-            return "Your story moves along clearly, and adding a few longer sentences will help the rhythm feel smoother.";
+            return "Try joining two short sentences that go together.";
         }
         if (flowData.varietyScore >= 80) {
-            return "Your sentence variety is strong - keep mixing lengths and openings to maintain that smooth flow.";
+            return "Your mix of long and short sentences changes the pace as I read.";
         }
     }
     return "";
@@ -246,16 +242,16 @@ function buildFlowEvidenceFromData(score, flowData) {
             return '"' + starterWord + '" is used to open ' + starterPct + '% of sentences, which makes the rhythm feel repetitive in places.';
         }
         if (shortRunBad) {
-            return "There are several very short sentences in a row, which makes the rhythm feel jumpy in places.";
+            return "Several short sentences come one after another.";
         }
-        return "The writing stays understandable, but the sentence rhythm is not very varied yet.";
+        return "Some sentences sound alike when I read them aloud.";
     }
     if (n <= 8) {
         if (starterBad) {
             return '"' + starterWord + '" opens ' + starterPct + '% of sentences, which creates a slightly repetitive rhythm even though the sentence lengths are varied.';
         }
         if (flowData.varietyScore < 65) {
-            return "Some sentence variety is present, but the rhythm would be smoother with a wider mix of sentence lengths.";
+            return "Try reading a longer sentence after a short one and listen to how the pace changes.";
         }
         if (flowData.varietyScore >= 80) {
             return "Sentence lengths are well varied (short: " + flowData.shortCount + ", medium: " + flowData.mediumCount + ", long: " + flowData.longCount + "), which gives the writing a natural rhythm.";
@@ -320,13 +316,17 @@ function polishFeedback(quickRubric, detailed, originalText, correctedText, flow
     var issues = detectConventionIssues(originalText);
     polishCategoryWording();
 
-    if (quickRubric["Spelling & Punctuation"] && (getNumericAssessmentScore(quickRubric["Spelling & Punctuation"].score) != null || issues.length || !quickRubric["Spelling & Punctuation"].reason)) {
-        quickRubric["Spelling & Punctuation"].reason = toOneSentence(teacherizeWording(buildConventionReason(quickRubric["Spelling & Punctuation"].score, issues), "Spelling & Punctuation", quickRubric["Spelling & Punctuation"].score));
+    const spelling = "Spelling & Punctuation";
+    const quickSpelling = quickRubric[spelling];
+    const details = detailed.categories[spelling];
+    // The local checks cover punctuation and capitals, not every misspelling.
+    const needsFallback = text => issues.length || !text || unsafeFeedback(text) ||
+        unsupportedQuote(text, originalText) || listsErrors(text, spelling) || commentHasRawScoringData(text);
+    if (quickSpelling && needsFallback(quickSpelling.reason)) {
+        quickSpelling.reason = buildConventionReason(quickSpelling.score, issues);
     }
-    if (detailed.categories["Spelling & Punctuation"]) {
-        if (getNumericAssessmentScore(detailed.categories["Spelling & Punctuation"].score) != null || issues.length || !detailed.categories["Spelling & Punctuation"].evidence) {
-            detailed.categories["Spelling & Punctuation"].evidence = buildConventionEvidence(detailed.categories["Spelling & Punctuation"].score, issues);
-        }
+    if (details && needsFallback(details.evidence)) {
+        details.evidence = buildConventionEvidence(details.score, issues);
     }
 
     var grammarQuick = quickRubric["Grammar"];
