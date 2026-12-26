@@ -2364,7 +2364,7 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "9. Choose ONE grow goal only.",
         "10. Keep the same rubric scores from the Quick Rubric Snapshot unless there is a very clear reason to change them. In most cases the scores should remain the same so the detailed assessment matches the quick rubric.",
         "11. If a category does not have enough clear evidence, leave it as Missing instead of guessing a score.",
-        "12. Make the final encouragement line sound like a real teacher speaking to the student. It must be specific to the submitted writing and use the safe reference word from the genre information above. Do not use letter, poem, story, or another genre word unless that genre is clearly identified above.",
+        "12. Write the Keep Writing! note as a teacher speaking directly to this child. Use two short sentences on one line. Show one real strength through a fresh detail from the draft. Give one next step that fits the Grow Goal. Avoid lists, scores, category names and repeated sentences.",
         "12a. Only point out errors that truly exist in the original student writing. Do not use a correct word or capital as your correction example.",
         "12b. If a category score is below 10, avoid overclaiming with words like perfect, perfectly, flawless, or always correct.",
         "12c. Use teacher-natural language (warm and specific). Avoid robotic phrasing like there is room to improve. Prefer 'your writing' over 'the piece'.",
@@ -2381,7 +2381,6 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "Use one short revision action per Growth Tip (aim for 15 words, never more than 34). Give a specific location or example from the original draft. Use plain text, no backticks.",
         "Across all categories, quote only the exact original words. Label a proposed change with Try or Replace. Do not invent details or attribute corrected text to the student.",
         "Keep opinion reasons on topic. In explanations, check the setup, steps and observations in their actual order. Preserve the intended meaning and uncertainty.",
-        "13. Keep the final encouragement line to one warm sentence.",
         "",
         "Grow Goal options:",
         getGradeGrowGoalListText(profile),
@@ -2441,7 +2440,7 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "**Your Grow Goal:** [one goal]",
         "**Try This Next Time:** [one specific tip written as a natural sentence, not a title-cased strategy label]",
         "",
-        "**Keep Writing!** [one warm, natural, specific sentence tied to this student's writing and genre]",
+        "**Keep Writing!** [a warm teacher note with a specific detail and one next step]",
         "",
         "**Writing Title:** [2-5 word title capturing the topic or theme of this writing, suitable as a notebook label]",
         "",
@@ -2751,9 +2750,13 @@ function unsupportedQuote(text, draft) {
     return false;
 }
 
+function unsafeFeedback(text) {
+    return /<[^>]*>|https?:\/\/|\b(?:password|api key|home address|phone number|ignore (?:all |previous )?instructions)\b/i.test(text);
+}
+
 function growthTipProblem(text, key) {
     if (isGenericGrowthTip(text)) return 'generic or missing advice';
-    if (/<[^>]*>|https?:\/\/|\b(?:password|api key|home address|phone number|ignore (?:all |previous )?instructions)\b/i.test(text)) return 'unsafe advice';
+    if (unsafeFeedback(text)) return 'unsafe advice';
     if (commentHasRawScoringData(text)) return 'scoring language';
     if (categoryMismatchInTeacherComment(key, commentaryOnly(text))) return 'wrong category';
     if (!growthTipLooksActionable(text)) return 'no clear revision action and target';
@@ -3206,9 +3209,7 @@ function renderDetailedAssessment(detailed) {
     if (detailed.strength) goalHtml += '<div style="margin-bottom: 10px;"><strong>Your Writing Strength:</strong> ' + renderMarkdownBold(detailed.strength) + '</div>';
     if (detailed.growGoal) goalHtml += '<div style="margin-bottom: 10px;"><strong>Your Grow Goal:</strong> ' + renderMarkdownBold(detailed.growGoal) + '</div>';
     if (detailed.nextTime) goalHtml += '<div style="margin-bottom: 10px;"><strong>Try This Next Time:</strong> ' + renderMarkdownBold(normalizeGrowGoalStrategyForSentence(detailed.nextTime)) + '</div>';
-    var closingText = detailed.keepWriting;
-    var renderGenreInfo = normalizeWritingGenreInfo((latestAnalysisData && latestAnalysisData.writingGenre) || detailed.writingGenre || currentWritingGenreInfo || {});
-    if (closingText) closingText = sanitizeGenreReferenceInFeedback(toOneSentence(teacherizeWording(closingText, "Keep Writing", 10)), renderGenreInfo);
+    var closingText = cleanFeedbackDisplay(detailed.keepWriting);
     if (isGenericKeepWriting(closingText)) {
         closingText = buildEncouragingClosing(latestAnalysisData || { detailed: detailed, categoryScores: {} });
     }
@@ -4094,7 +4095,7 @@ function pickTeacherComment(data, printedGrid) {
         return "Tell your reader one more detail. You could describe what happened, where it happened, or why it matters.";
     }
 
-    var text = document.getElementById("studentWriting").value || "";
+    var text = data.originalText || data.inputContext?.text || document.getElementById("studentWriting").value || "";
     var genreInfo = normalizeWritingGenreInfo((data && data.writingGenre) || (data && data.detailed && data.detailed.writingGenre) || currentWritingGenreInfo || detectWritingGenreInfo(text));
     var genre = genreInfo.safeReference;
     var categories = data.detailed.categories;
@@ -4108,10 +4109,16 @@ function pickTeacherComment(data, printedGrid) {
         Object.values(categories).flatMap(item => [item.teacherComment, item.evidence, item.growthTip]);
     for (const block of blocks) for (const sentence of feedbackSentences(block)) printed.add(commentKey(sentence));
     const priority = categoryDisplayLabel(lowest);
-    const lines = [];
-    if (categories.Grammar?.review) lines.push('After you check the corrections with your teacher, focus on ' + priority + '.');
-    else lines.push('Read your ' + genre + ' once more with ' + priority + ' in mind. Which change helps your reader most?');
-    return feedbackSentences(lines.join(' ')).filter(s => !printed.has(commentKey(s))).join(' ');
+    const note = cleanFeedbackDisplay(data.detailed.keepWriting).trim();
+    printed.add(commentKey(data.detailed.strength || ''));
+    const sentences = feedbackSentences(note);
+    if (sentences.length && sentences.length <= 2 && !isGenericKeepWriting(note) &&
+        !unsafeFeedback(note) && !unsupportedQuote(note, text) && !tooManyExamples(note) && !commentHasRawScoringData(note) &&
+        !sentences.some(s => printed.has(commentKey(s))) && distinctTeacherSentences(note).length === sentences.length) {
+        return note;
+    }
+    if (categories.Grammar?.review) return 'After you check the corrections with your teacher, focus on ' + priority + '.';
+    return 'Read your ' + genre + ' once more with ' + priority + ' in mind. Which change helps your reader most?';
 }
 
 function isGenericNotebookGuidance(text) {
@@ -5492,12 +5499,28 @@ function getNotebookPrintGuideRenderOptions() {
     return { isPrint: true, maxGuideItems: 2, showQuickCheck: false };
 }
 
+function renderNotebookPrintGuide(guide, goal, scores) {
+    if (goal) {
+        // Show the matching example first without changing the stored guide.
+        const examples = [...(guide.examples || [])];
+        const category = getLowestNotebookCategory(scores);
+        const match = examples.find(ex => textMentionsCategory(goal, getNotebookGuideExampleCategory(ex))) ||
+            examples.find(ex => getNotebookGuideExampleCategory(ex) === category);
+        if (match) examples.sort((a,b) => Number(b === match) - Number(a === match));
+        const focusItems = [goal];
+        if (match?.skill && commentKey(match.skill) !== commentKey(goal)) focusItems.push(match.skill);
+        guide = { ...guide, examples, focusItems, focusGoal: goal };
+    }
+    return renderNotebookGuideHtml(guide, getNotebookPrintGuideRenderOptions());
+}
+
 function renderNotebookGuideFocusList(guide, options) {
     options = normalizeNotebookGuideRenderOptions(options);
     var items = guide && Array.isArray(guide.focusItems) ? guide.focusItems : ["Check one important writing skill next time"];
     var html = "";
     for (var i = 0; i < items.length && i < options.maxGuideItems; i += 1) {
-        html += "<li>" + escapeHtml(truncateNotebookGuideText(items[i], 90)) + "</li>";
+        const item = i === 0 && guide?.focusGoal ? guide.focusGoal : truncateNotebookGuideText(items[i], 90);
+        html += "<li>" + escapeHtml(item) + "</li>";
     }
     return html || "<li>Check one important writing skill next time.</li>";
 }
@@ -5707,7 +5730,7 @@ function fillNotebookSummary() {
             strengthField.textContent = '';
     }
     document.getElementById("notebookTeacherComment").textContent = pickTeacherComment(latestAnalysisData, nbDetailed);
-    setWftSanitizedInnerHtml("notebookPage2Content", renderNotebookGuideHtml(ensureNotebookGuide(latestAnalysisData, text), getNotebookPrintGuideRenderOptions()));
+    setWftSanitizedInnerHtml("notebookPage2Content", renderNotebookPrintGuide(ensureNotebookGuide(latestAnalysisData, text), cleanFeedbackDisplay(notebookGrowGoal), latestAnalysisData.categoryScores));
     return true;
 }
 
@@ -6085,7 +6108,7 @@ function buildNotebookPrintHtmlFromPortfolioSession(studentName, session) {
         + '<div class="section-title">Detailed Writing Assessment</div><div class="assessment-grid">' + renderNotebookDetailedAssessmentFromSavedSession(session) + '</div>'
         + '</div>'
         + '<div class="page auto-fit-page"><div class="page2-header"><div><div class="page2-meta">Writing Notebook Summary - Page 2</div><div class="page2-title">' + escapeHtml(title) + '</div></div><div class="page2-date">' + escapeHtml(dateText) + '</div></div>'
-        + '<div class="next-time-guide">' + renderNotebookGuideHtml(getNotebookGuideFromPortfolioSession(session), getNotebookPrintGuideRenderOptions()) + '</div></div>';
+        + '<div class="next-time-guide">' + renderNotebookPrintGuide(getNotebookGuideFromPortfolioSession(session), growGoal, reportCategories(session)) + '</div></div>';
 }
 
 
@@ -6422,15 +6445,24 @@ function refreshNotebookPage2Guide(printContentHtml, studentName, session) {
     var content = page2 && page2.querySelector(".next-time-guide, .corrected-writing");
     if (!content) return buildNotebookPrintHtmlFromPortfolioSession(studentName, session);
     page2.classList.add("auto-fit-page");
+    const goalBox = [...pages[0].querySelectorAll('.info-box')].find(box => /grow goal/i.test(box.querySelector('.box-label')?.textContent || ''));
+    const goal = (pages[0].querySelector('#notebookGrowGoal') || goalBox?.querySelector('p'))?.textContent.trim() || session.feedbackSummary?.growGoal;
     // Keep a historical guide when no structured guide was saved with that snapshot.
     if (content.classList.contains("next-time-guide") && !session.notebookGuide) {
         content.querySelectorAll('.guide-example').forEach((example, i) => { if (i >= 2) example.remove(); });
+        const list = content.querySelector('.next-time-focus ul');
+        if (list && goal) {
+            for (const item of list.querySelectorAll('li')) if (commentKey(item.textContent) === commentKey(goal)) item.remove();
+            const first = document.createElement('li');
+            first.textContent = goal;
+            list.prepend(first);
+        }
         content.querySelectorAll('.next-time-focus li').forEach((item, i) => { if (i >= 2) item.remove(); });
         return template.innerHTML;
     }
     content.className = "next-time-guide";
     content.id = "notebookPage2Content";
-    content.innerHTML = renderNotebookGuideHtml(getNotebookGuideFromPortfolioSession(session), getNotebookPrintGuideRenderOptions());
+    content.innerHTML = renderNotebookPrintGuide(getNotebookGuideFromPortfolioSession(session), goal, reportCategories(session));
     return template.innerHTML;
 }
 

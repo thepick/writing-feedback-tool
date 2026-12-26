@@ -71,6 +71,25 @@ async function createNotebookGuideAssessment(page) {
   const oldSnapshot='<div class="page"><p>Keep this saved page one.</p></div><div class="page"><div class="corrected-writing"><div>Corrected Writing</div><p>Old text.</p></div></div>';
   const refreshed=refreshNotebookPage2Guide(oldSnapshot,'Test Student',session);
   const legacy=refreshNotebookPage2Guide(newSnapshot,'Test Student',{...session,notebookGuide:null});
+  function checkGoal(html,expected) {
+    const tree=document.createElement('template');
+    tree.innerHTML=html;
+    const focus=tree.content.querySelector('.next-time-focus');
+    const goal=tree.content.querySelector('#notebookGrowGoal, .top-boxes .info-box:last-child p').textContent;
+    if (!goal || (expected && goal!==expected) || focus.querySelector('li')?.textContent!==goal ||
+        focus.textContent.split(goal).length!==2 || focus.querySelector('img')) throw Error('Grow goal mismatch: '+goal+' / '+focus.textContent);
+  }
+  const savedGoal=document.getElementById('notebookGrowGoal').textContent;
+  checkGoal(newSnapshot);
+  checkGoal(saved.notebookPrintHtml,savedGoal);
+  checkGoal(legacy,savedGoal);
+  checkGoal(refreshNotebookPage2Guide(newSnapshot,'Test Student',session),savedGoal);
+  const custom='Check my grammar & use <img> as plain text.';
+  const customSession={...session,feedbackSummary:{growGoal:custom},categoryScores:{...scores,Grammar:3}};
+  const before=JSON.stringify(customSession);
+  const customHtml=buildNotebookPrintHtmlFromPortfolioSession('Test Student',customSession);
+  checkGoal(customHtml,custom);
+  if(JSON.stringify(customSession)!==before || !customHtml.split('EXAMPLE 1')[1].split('EXAMPLE 2')[0].includes('Use past tense')) throw Error('Grow goal example or saved guide changed');
   return {prompt,savedCount:saved && saved.notebookGuide.examples.length,savedSnapshot:saved && saved.notebookPrintHtml,count:guide.examples.length,areas:guide.examples.map(e=>e.page1Connection),parsed:parsed.notebookGuideCandidates.length,invalid,generic,malformed,low,missing,refreshed,legacy,rendered:document.getElementById('notebookPage2Content').innerText,html:buildNotebookPrintDocument(newSnapshot,'Test Student','A Friendly Dog'),portfolioHtml:buildNotebookPrintDocument(reconstructed,'Test Student','A Friendly Dog')};
  });
  return result;
@@ -79,6 +98,7 @@ async function createNotebookGuideAssessment(page) {
 function assertNotebookGuideAssessment(result) {
  assert.equal(result.parsed,3);
  assert.match(result.prompt,/Notebook Guide Candidate JSON/);
+ assert.match(result.prompt,/one next step.*Grow Goal/i);
  assert.match(result.prompt,/I play with the dog yesterday/);
  assert.equal(result.savedCount,3);
  assert.match(result.savedSnapshot,/Next Time Writing Guide/);
@@ -246,6 +266,16 @@ async function checkSavedNotebookPrint(page, result) {
         quotes:combineNotebookComment(sentence,[{comment:other}]), neg:distinctTeacherSentences(sentence+' '+neg),closing};
  });
  assert.equal(concise.printed,concise.praise);
+ const notes=await page.evaluate(()=>{
+    const data={categoryScores:{Grammar:5,Flow:7},originalText:'The ice melted.',detailed:{categories:{Grammar:{score:5},Flow:{score:7,teacherComment:'You varied your sentences.'}}}};
+    const note='The melting ice made me curious. Check if your verbs show when it melted.';
+    return [note,...[note,'You varied your sentences.', 'You wrote "the fire".', 'Fix "ran", "came", and "went".'].map(s=>{
+      data.detailed.keepWriting=s;
+      return pickTeacherComment(data);
+    })];
+ });
+ assert.equal(notes[0],notes[1]);
+ assert.doesNotMatch(notes.slice(2).join(' '),/varied|fire|went/);
  assert.match(concise.quotes,/sky.*sea/);
  assert.equal(concise.neg.length,2);
  assert.equal(concise.contrast.length,3);

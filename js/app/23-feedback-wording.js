@@ -317,6 +317,8 @@ function normalizeNoticeRows(rows) {
 
 
 function polishFeedback(quickRubric, detailed, originalText, correctedText, flowData) {
+    const note = cleanFeedbackDisplay(detailed.keepWriting);
+    if (unsafeFeedback(note) || unsupportedQuote(note, originalText) || tooManyExamples(note) || commentHasRawScoringData(note)) detailed.keepWriting = "";
     var issues = detectConventionIssues(originalText);
     polishCategoryWording();
 
