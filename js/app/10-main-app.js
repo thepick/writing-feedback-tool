@@ -2252,6 +2252,14 @@ function buildStep1Prompt(text, optGradeProfile, strictness) {
     ].join("\n");
 }
 
+const teacherVoice = [
+    "Write the way you would talk to this child while reading the draft together. Be warm, direct and honest. Use plain American English and speak to the writer as you.",
+    "Point to something the child actually wrote. Say what it helped you picture or understand, or where you had to stop and reread. A short, useful question is fine.",
+    "Give one manageable next step when needed. Use one example, two at most. Never list every error. A strong answer can stand on its own.",
+    "Reread every comment before replying, including reasons, evidence, tips, strengths, goals, the closing note and guide explanations. Cut stock praise, filler, inflated adjectives, rubric jargon and repeated points. Vary openings naturally. Avoid em dashes and forced contrasts.",
+    "Keep exact student quotations intact. Clearly label proposed wording. Keep the required headings, scores and output format unchanged."
+].join("\n");
+
 function buildStep2Prompt(originalText, correctedText, targetWords, actualWords, optGradeProfile, optGenreInfo) {
     // Note: Neatness is assessed separately via image-based call in assessNeatnessFromImage()
     // so step 2 only needs to handle the 6 core writing categories
@@ -2267,7 +2275,8 @@ function buildStep2Prompt(originalText, correctedText, targetWords, actualWords,
     var genreInfo = normalizeWritingGenreInfo(optGenreInfo || detectWritingGenreInfo(originalText || correctedText || ""));
 
     return [
-        "Analyze this writing and provide a quick rubric snapshot with one kind, supportive feedback sentence per category. Write like a real teacher talking to " + audience + ": clear, warm, specific, and not robotic.",
+        "Analyze this writing and provide a quick rubric snapshot with one sentence per category for " + audience + ".",
+        teacherVoice,
         "",
         gradeContext,
         "",
@@ -2297,7 +2306,6 @@ function buildStep2Prompt(originalText, correctedText, targetWords, actualWords,
         "3. Keep feedback honest, specific, and supportive (not harsh).",
         "3a. Only mention mistakes that actually appear in the original student writing. Do not tell the student to fix a capital, name, punctuation mark, or spelling that is already correct.",
         "3b. If the score is below 10, do not use words like perfect, perfectly, flawless, or always correct.",
-        "3c. Avoid generic phrases like there is room to improve. Use natural teacher wording. Prefer 'your writing' instead of 'the piece'.",
         "3d. Use the genre information above. Never call this work a letter unless the writing type is Letter / Email. Never call it a poem unless the subtype is Poem. If unsure, use piece of writing.",
         "4. Mention target word count only if the actual word count is below target.",
         "5. If a category does not have enough clear evidence, write Missing instead of guessing a score.",
@@ -2325,6 +2333,7 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
 
     return [
         "Explain the scores from the Quick Rubric Snapshot and expand them into a detailed writing assessment for this student.",
+        teacherVoice,
         "",
         "Student grade level: " + (profile.gradeLabel || profile.label),
         "Write the detailed assessment for a " + audience + ".",
@@ -2367,7 +2376,6 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "12. Write the Keep Writing! note as a teacher speaking directly to this child. Use two short sentences on one line. Show one real strength through a fresh detail from the draft. Give one next step that fits the Grow Goal. Avoid lists, scores, category names and repeated sentences.",
         "12a. Only point out errors that truly exist in the original student writing. Do not use a correct word or capital as your correction example.",
         "12b. If a category score is below 10, avoid overclaiming with words like perfect, perfectly, flawless, or always correct.",
-        "12c. Use teacher-natural language (warm and specific). Avoid robotic phrasing like there is room to improve. Prefer 'your writing' over 'the piece'.",
         "12d. Write one specific, student-friendly Teacher Comment supported by the score and evidence. Describe the effect on the reader. Use the evidence rows for examples. Do not repeat the same sentence or join praise to praise with but.",
         "12e. Teacher Comment rules: do not mention percentages, issue counts, word counts, sentence counts, weights, calculations, score basis, or internal scoring rules.",
         "12f. Match the tone to the evidence and score. A score below 10 alone does not mean the comment needs a criticism.",
@@ -2467,7 +2475,8 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "- If Grammar is listed as a priority above, include at least one candidate that actually shows a grammar improvement.",
         "- If Spelling & Punctuation is listed as a priority above, include at least one candidate that actually shows a convention improvement.",
         "- Use 'Next time' style suggestions. Do not tell the student to rewrite this piece now.",
-        "- Keep each whyThisWorks explanation short, clear, and student-friendly.",
+        "- Keep each whyThisWorks explanation short. Say what the change makes clearer. Do not repeat the example or list corrections.",
+        "- Use natural, correct English in nextTimeExample. Keep the originalQuote exactly as written, including any mistakes.",
         "- Each candidate should focus on one main skill. Make the smallest useful revision instead of fixing many unrelated issues at once.",
         "- Do not label a candidate as paragraphing unless the paragraph break is visible in nextTimeExample. If a paragraphing example cannot be shown clearly in a short quote, choose a different Organization example instead.",
         "- For y-to-ies spelling examples, do not say all words ending in y change to ies. Use wording like: For bunny, change the y to ies to make bunnies.",

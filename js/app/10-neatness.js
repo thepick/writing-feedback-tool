@@ -87,7 +87,8 @@ Final 1-5 = (Letter Formation x 0.20) + (Spacing x 0.15) + (Staying on the Line 
 Round the weighted 1-5 score to the nearest whole number, then convert it to the app's 10-point scale by multiplying by 2.
 Examples: 5/5 = 10/10, 4/5 = 8/10, 3/5 = 6/10, 2/5 = 4/10, 1/5 = 2/10.
 
-IMPORTANT - Write in plain, friendly words that a 10-12 year old student will understand.
+Speak directly to the child in plain American English, as you would while looking at the page together. Be warm and honest. Point to one visible detail. Give one small action the child can try.
+Reread every comment, including the source reason, overall observation and tip. Cut stock praise, filler, technical terms and repeated points. Do not list mistakes. Keep the required score labels and format unchanged.
 Avoid technical handwriting terms. Use everyday words like: "your letters", "easy to read", "spaces between words", "staying on the line", "paragraphs", "margin", "using the space on each line", "cross-outs", "messy marks", "shaky lines", etc.
 If the photo is blurry, cropped, too dark, or does not show enough handwriting to score fairly, use "Missing" rather than guessing.
 

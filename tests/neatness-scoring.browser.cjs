@@ -42,16 +42,27 @@ const root = path.resolve(__dirname, '..');
                 ['NOT_SCORABLE', 5, null], ['TYPED_OR_PRINTED', 5, null]
             ]) {
                 let calls = 0;
-                callOpenRouter = async () => {
+                const prompts = [];
+                callOpenRouter = async (model, prompt) => {
+                    prompts.push(prompt);
                     calls++;
                     if (calls === 1) return '# Corrected Story\n' + text;
                     if (calls === 2) return '**Quick Rubric:**\n' + core.map(key => '- ' + key + ': 8/10 - Add one clear detail.').join('\n');
                     return labels.map(label => '**' + label + ':** 8/10\n- Evidence: Your ideas are clear.\n- Growth Tip: Add one clear detail.').join('\n') + '\n## Grow Goal Selection\n**Your Writing Strength:** You described a family trip.';
                 };
-                callOpenRouterImage = async () => '**Source Type:** ' + type + '\n**Source Type Reason:** Test image classification.\n'
+                callOpenRouterImage = async (model, prompt) => {
+                    prompts.push(prompt);
+                    return '**Source Type:** ' + type + '\n**Source Type Reason:** Test image classification.\n'
                     + criteria.map(label => '- ' + label + ': ' + value + '/5').join('\n')
                     + '\n- Neatness: ' + (expected == null ? 'Missing' : expected) + '/10 - Test image observation.';
+                };
                 await analyzeWriting();
+                if (prompts.length !== 4 || prompts[0].includes('Reread every comment')) throw Error('Keep correction separate');
+                for (const prompt of prompts.slice(1)) {
+                    if (!prompt.includes('Reread every comment') || !prompt.includes('stock praise') ||
+                        !prompt.includes('American English')) throw Error('Missing teacher voice in a feedback request');
+                }
+                if (!prompts[3].includes('whyThisWorks') || !prompts[3].includes('one next step')) throw Error('Missing guide or teacher note');
                 const pending = getPendingPortfolioSync();
                 const scores = { ...latestAnalysisData.categoryScores };
                 delete scores.Neatness;
