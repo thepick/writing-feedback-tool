@@ -274,11 +274,19 @@ async function runDriveScenario(browser, scenario, cases) {
         else {
             check('failed cloud save stays dirty and offers retry', r.push && /Retry/.test(r.text) && !r.disabled);
             if (scenario === 'manual-redaction') check('legacy debug error logs redact synthetic token', !logs.join('\n').includes('ya29.synthetic-secret'));
-            failing = false; await context.setOffline(false); await page.evaluate(() => { wftSyncState.tokenExpiresAt = Date.now() + 600000; saveFileToDrive = originalSaveFile; });
-            if (!r.disabled) { await page.locator('#syncPortfolioBtnBottom').click(); await finishManual(); }
+            failing = false;
+            await page.evaluate(() => { wftSyncState.tokenExpiresAt = Date.now() + 600000; saveFileToDrive = originalSaveFile; });
+            if (scenario === 'manual-offline') {
+                // Reconnecting starts a sync and hides Retry when the upload succeeds.
+                await context.setOffline(false);
+                await page.waitForFunction(() => !wftSyncState.pendingPortfolioPush && !wftSyncState.isSyncing);
+            } else if (!r.disabled) {
+                await page.locator('#syncPortfolioBtnBottom').click();
+                await finishManual();
+            }
             check('actual retry clears cloud dirty state', await page.evaluate(() => !wftSyncState.pendingPortfolioPush));
         }
-        check('multipart contains pending writing', scenario === 'manual-offline' || requests.some(r => r.body && r.body.includes('Pending exact writing')));
+        check('multipart contains pending writing', requests.some(r => r.body && r.body.includes('Pending exact writing')));
     }
 
     async function checkSplitScenario() {
