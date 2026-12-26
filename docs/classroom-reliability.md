@@ -51,7 +51,8 @@ Regression tests in `student-id-migration.browser.cjs` and `identity-export.brow
 
 - Web Locks coordinate participating tabs on the same origin and browser profile. They cannot see a second device. Keep editing tabs open until photos are backed up. A crashed tab, cleared browser data or an older version without the coordination code can leave photos unrecoverable.
 - Draft recovery is local. For unresolved Drive writing the app verifies a content-addressed `wft-unassigned-*.json` file before replacing the shared portfolio. The portfolio lists those backups in `__syncMeta.unassigned`. If an older client removes the list, a matching portfolio file ID allows the app to rediscover a backup in the same Drive folder. Discarding a local copy leaves Drive copies intact, so they can reappear. Keep the files private and check the exported records before clearing a class.
-- A portfolio write checks the target file ID and modification time on each attempt and sends an If-Match condition when Drive exposes an ETag. Multiple Drive files still change separately. Avoid simultaneous edits, especially in older tabs. A conflict requires a new sync.
+- Each write to the portfolio, class settings or deletion history checks the file ID and modification time again. When Drive exposes an ETag, the write also sends If-Match. If another teacher saved a change first, sync again to merge the newer copy. The three files still change separately.
+- A linked workspace remembers pending enrollments and the names of edited preferences across reloads. These retries do not authorize uploading local writing. After Drive accepts a preference, a later portfolio interruption does not replay that preference over a newer edit.
 - Storage checks reduce conflicting writes. They do not make multiple browser writes atomic. If a retry cannot verify the previous state, retain the current work and ask the teacher to review it.
 - The application still shares state between large browser scripts. Keep date comparisons in the shared history function, recovery handling in the draft layer and pending identity checks at the save boundary. Move additional code only with behavioral tests for its callers.
 
@@ -64,6 +65,8 @@ A decision to keep an essay separate applies to the reviewed version. It takes p
 If a backup disappears, open Recovered work on the device that kept the verified copy. Choose **Repair Drive backup**, confirm and sync. For a damaged file, restore the file in Drive first. Other students' work can still be read. Shared portfolio uploads pause until verification succeeds. Devices that cannot identify the missing writing also pause student exports. Sync each device after repair.
 
 ## Release evidence
+
+The upgrade suite includes `tests/support/sync-stress.cjs`. Two isolated browser contexts share simulated, versioned Drive files. A separate tab in the same context exercises shared browser storage. Tests pause reads and writes, disconnect a browser, interrupt transfers and reopen the workspace. They check student IDs, individual essays, preference values and pending changes. These checks exercise the app with a simulated Drive service. They cannot establish which conditional headers a live Drive account exposes.
 
 Start with `npm run test:sync` for the generated ownership checks. Use `npm run test:upgrade` for browser scenarios with historical apps, two writers, a blank reader, recovery downloads and ZIP contents. Keep the pinned history available as in the release workflow. Both checks run before publication. The workflow replays the browser upgrade cases against the verified production files.
 

@@ -49,6 +49,8 @@ async function runSettingsDeletionScenarios() {
 
     const results = [];
     async function runScenario(stream, scenario) {
+        // The mocked portfolio phase cannot acknowledge the previous case's retry.
+        wftLocal.removeItem('wft_portfolio_upload');
         syncWftSettingsIfNeeded = stream === 'Settings' ? settingsSync : () => Promise.resolve(false);
         syncWftDeletionsIfNeeded = stream === 'Deletions' ? deletionsSync : () => Promise.resolve(false);
         localStorage.setItem(WFT_DELETIONS_STORAGE_KEY, JSON.stringify({}));

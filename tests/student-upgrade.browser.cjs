@@ -1238,7 +1238,8 @@ async function unrelatedDeletion(browser) {
             legacyTabDraft,
             replaceRename: b => peers(b, 'replaceRename'),
             undatedRestore: b => partialRestore(b, false), cancelSecond: b => partialRestore(b, true),
-            unrelatedDeletion, caseReversal: b => peers(b, 'caseReversal') })) {
+            unrelatedDeletion, caseReversal: b => peers(b, 'caseReversal'),
+            ...require('./support/sync-stress.cjs')({open,snapshot,reload,saveEssay}) })) {
             try {
                 await test(browser);
                 cases.push({ name, passed: true });

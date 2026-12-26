@@ -20,6 +20,7 @@
         Object.assign(globalThis, originals);
         localStorage.clear(); sessionStorage.clear();
         wftStudentChangeRecovery = null; wftApiKeyStorageRecovery = null;
+        wftPreferenceView = undefined;
         wftCommittedApiKeyInput = { key: '', remember: false };
         wftSuppressDirtyMarks = false; WFT_STUDENT_ID_MAP_V1 = false; WFT_INDEXEDDB_CACHE_V1 = false;
         WFT_PORTFOLIO_INDEX_V1 = false; WFT_LAZY_PORTFOLIO_LOAD_V1 = false; WFT_TOMBSTONE_COMPACTION_V1 = false;
@@ -383,7 +384,7 @@
     };
     const cloudSetup = function cloudSetup() {
         ensureDriveFolderPromise = async () => 'synthetic-folder'; ensureDriveFolder = callback => callback('synthetic-folder');
-        findWftFilesByNamePromise = async name => name === WFT_SETTINGS_FILENAME ? [{ id: 'synthetic-settings' }] : [];
+        findWftFilesByNamePromise = async name => name === WFT_SETTINGS_FILENAME ? [{ id: 'synthetic-settings', modifiedTime: '2026-01-01T00:00:00Z' }] : [];
         syncStateFromLegacyGoogleGlobals = () => {};
         syncWftPortfolioIfNeeded = syncWftDeletionsIfNeeded = syncWftPortfolioIndexIfNeeded = async () => false;
         checkDuplicateSyncFilesStatus = () => {}; isWftTokenValid = () => true;
