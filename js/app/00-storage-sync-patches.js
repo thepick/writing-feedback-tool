@@ -8646,7 +8646,7 @@ function renderWftPortfolioSessionMetaHtml(sess) {
 
 function renderWftPortfolioTeacherNotesHtml(feedback) {
     var notes = [feedback.strength ? ('Strength: ' + feedback.strength) : '', feedback.nextTime ? ('Next step: ' + feedback.nextTime) : '', feedback.growGoal ? ('Goal: ' + feedback.growGoal) : '', feedback.closing ? ('Encouragement: ' + feedback.closing) : ''];
-    return renderSimpleMarkdown(notes.filter(Boolean).join('\n\n'));
+    return renderSimpleMarkdown(cleanFeedbackDisplay(notes.filter(Boolean).join('\n\n')));
 }
 
 function renderWftPortfolioSessionActionsHtml(name, sess, si) {
@@ -8694,7 +8694,7 @@ function renderWftPortfolioSessionCardHtml(name, sess, si) {
     return '<div class="session-card">'
         + '<details class="portfolio-session-details"><summary class="portfolio-session-summary">'
         + renderWftPortfolioSessionHeaderHtml(sess, scoreColor)
-        + (practice ? '<span class="session-next-goal">Practice only</span>' : (nextGoal ? '<span class="session-next-goal"><strong>Next goal:</strong> ' + escapeHtml(nextGoal) + '</span>' : ''))
+        + (practice ? '<span class="session-next-goal">Practice only</span>' : (nextGoal ? '<span class="session-next-goal"><strong>Next goal:</strong> ' + escapeHtml(cleanFeedbackDisplay(nextGoal)) + '</span>' : ''))
         + (practice ? '<span class="practice-excerpt">' + escapeHtml(practiceEntryLabel(sess)) + '</span>' : '')
         + '</summary><div class="portfolio-session-body">'
         + renderWftPortfolioSessionMetaHtml(sess)
