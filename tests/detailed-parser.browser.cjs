@@ -157,9 +157,9 @@ function runDetailedParserCases() {
             ['plain with goal',labels.map((k,i)=>k+': '+scores[i]+'/10').join('\n')+'\n'+sections[1],8,9],
             ['missing category with sections','Grammar: 7/10\n'+sections[1]+'\n'+sections[3],8,9],
             ['omitted current score next present','Ideas & Details:\nGrammar: 7/10\nWord Choice: 9/10\n'+sections[1],8,9],
-            ['explicit missing','**1. Clear Ideas & Details:** Missing\n**3. Word Choice:** Missing\n'+sections[1],null,null],
+            ['explicit missing','**1. Clear Ideas & Details:** Missing\n**3. Word Choice:** Missing\n'+sections[1],8,9],
             ['malformed detail blocked','**1. Clear Ideas & Details:** 18/10\n**3. Word Choice:** 7.5/10\n'+sections[1],8,9],
-            ['plain missing','Ideas & Details: Missing\nWord Choice: Missing\n'+sections[1],null,null],
+            ['plain missing','Ideas & Details: Missing\nWord Choice: Missing\n'+sections[1],8,9],
             ['score full stops','Ideas & Details: 8.\nWord Choice: 9.\n'+sections[1],8,9],
             ['ratio full stops','Ideas & Details: 8/10.\nWord Choice: 9/10.\n'+sections[1],8,9],
             ['untrusted model content','**3. Word Choice:** 9/10\n- Teacher Comment: '+evil+'\n- What I Noticed:\n  - Area: Words\n    Comment: '+evil+'\n- Growth Tip: '+evil+'\n'+sections[1],8,9],
@@ -170,7 +170,7 @@ function runDetailedParserCases() {
             callOpenRouter=async (model,prompt) => {calls.push({name,step:++n}); return n===1 ? '# Corrected Story\n'+original : n===2 ? quickResponse : detailed;};
             const prior=latestAnalysisData;
             await analyzeWriting();
-            if (['malformed detail blocked','both responses missing','omitted current score next present'].includes(name) || name.startsWith('absent categories following section')) {
+            if (['malformed detail blocked','both responses missing'].includes(name) || name.startsWith('absent categories following section')) {
                 check('incomplete response preserved the earlier report '+name,latestAnalysisData===prior && !getPendingPortfolioSync() && !document.getElementById('analysisIssue').hidden);
                 check('stopped at failed step '+name,n===(name==='both responses missing'?2:3));
                 continue;
@@ -191,7 +191,7 @@ function runDetailedParserCases() {
             await checkAnalysisPersistence();
         }
         let step=0;
-        callOpenRouter=async()=>++step===1?'# Corrected Story\n'+original:step===2?quick:headings.map(h=>'**'+h+':** Missing').join('\n')+'\n'+sections[1];
+        callOpenRouter=async()=>++step===1?'# Corrected Story\n'+original:step===2?quick.replace(/: \d+\/10/g,': Missing').replace('Grammar: Missing','Grammar: 8/10'):headings.map(h=>'**'+h+':** Missing').join('\n')+'\n'+sections[1];
         await analyzeWriting();
         check('explicit missing category policy',labels.filter(k=>k!=='Grammar').every(k=>latestAnalysisData.categoryScores[k]===null) && latestAnalysisData.categoryScores.Grammar===10,latestAnalysisData.categoryScores);
         document.getElementById('useWordCountTarget').checked=true; document.getElementById('targetWordCount').value='200';

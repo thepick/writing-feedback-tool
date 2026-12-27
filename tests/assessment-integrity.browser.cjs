@@ -105,7 +105,7 @@ async function check(name, run) {
         await check('explicit missing survives print, save, export and reload ungraded',async()=>{
             await fresh();
             const result=await page.evaluate(async()=>{
-                answers=[paper,quick,detail.replace('Word Choice:** 8/10','Word Choice:** Missing')];
+                answers=[paper,quick.replace('Word Choice: 8/10','Word Choice: Missing'),detail];
                 await requestWritingAnalysis();
                 fillNotebookSummary();
                 const pending=getPendingPortfolioSync().sessionData;
@@ -264,6 +264,74 @@ async function check(name, run) {
                 try{await run}catch{}
                 return el('studentWriting').value;
             }),'');
+        });
+        await check('fresh grades, comment-only retry, comparison and saved review',async()=>{
+            await fresh();
+            await page.evaluate(async()=>{
+                window.prose=detail.replaceAll(' 8/10','').replaceAll('Evidence:','Teacher Comment:');
+                answers=[paper,quick,prose, 'No response', prose.replace('the red ball','your sister'),
+                    paper,quick.replace('Word Choice: 8','Word Choice: 4'),detail,
+                    paper,quick.replace('Word Choice: 8','Word Choice: 4'),detail,prose];
+                await requestWritingAnalysis();
+            });
+            const snapshot=()=>page.evaluate(()=>({calls,original:el('studentWriting').value,
+                id:getPendingPortfolioSync()?.sessionData.id,marks:latestAnalysisData?.categoryScores,
+                grade:latestAnalysisData?.overall,comment:latestAnalysisData?.detailed.categories['Ideas & Details'].teacherComment}));
+            const first=await snapshot();
+            assert.equal(first.comment,'You describe the red ball.');
+            assert.equal(first.calls,3);
+            const click=async text=>page.getByRole('dialog').getByRole('button',{name:text,exact:true}).click({timeout:5000});
+            const run=async action=>{
+                await page.locator('#analyzeBtn').click();
+                await click(action);
+            };
+            const wait=async()=>page.waitForFunction(()=>!isAnalyzing,null,{timeout:7000});
+            await run('Regenerate Feedback');
+            await wait();
+            assert.deepEqual(await snapshot(),{...first,calls:4});
+            await page.locator('#analysisRetry').click({timeout:5000});
+            await wait();
+            const second=await snapshot();
+            assert.notEqual(second.id,first.id);
+            assert.deepEqual(second,{...first,calls:5,id:second.id,comment:'You describe your sister.'});
+            await run('Reassess Writing');
+            await page.getByText('Compare grades',{exact:true}).waitFor({timeout:5000});
+            assert.match(await page.locator('.wft-confirm-body').textContent(),/Word Choice\s+8 → 4/);
+            await click('Keep previous report');
+            await wait();
+            assert.deepEqual(await snapshot(),{...second,calls:8});
+            await run('Reassess Writing');
+            await click('Use new assessment');
+            await wait();
+            const third=await snapshot();
+            assert.equal(third.calls,11);
+            assert.equal(third.marks['Word Choice'],4);
+            assert.ok(third.grade<first.grade);
+            await page.evaluate(async()=>{
+                if(!await commitPendingPortfolioSync()) throw Error('commit');
+                window.loadingReview=reassessPortfolioSession(selectedStudent,latestAnalysisData.portfolioSessionId);
+            });
+            await click('Load for Reassessment');
+            await page.evaluate(()=>loadingReview);
+            await run('Regenerate Feedback');
+            await wait();
+            const saved=await snapshot();
+            assert.deepEqual(saved.marks,third.marks);
+            assert.equal(saved.calls,12);
+            assert.equal(await page.evaluate(()=>getPendingPortfolioSync().replaceSource.sourceSessionId),third.id);
+            assert.equal(await page.evaluate(async()=>await commitPendingPortfolioSync() && getPortfolioData()[selectedStudent].sessions.length),1);
+        });
+        await check('changed settings, text or photo cannot reuse grading',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(async()=>{
+                answers=[paper,quick,detail];
+                await requestWritingAnalysis();
+                const input=captureCurrentWritingContext(), policy=captureAssessmentPolicy(), saved=getPendingPortfolioSync().sessionData;
+                return [canRegenerate(saved,input,policy),canRegenerate(saved,{...input,writingText:paper+'!'},policy),
+                    canRegenerate(saved,{...input,images:[{dataUrl:'new'}]},policy),
+                    ...['targetWords','genreChoice','grammarStrictness','neatnessActive','gradeProfileVersion'].map(k=>
+                        canRegenerate(saved,input,{...policy,[k]:'changed'}))];
+            }),[true,false,false,false,false,false,false,false]);
         });
         await check('no page errors',async()=>assert.deepEqual(errors,[]));
     } finally {await browser.close()}

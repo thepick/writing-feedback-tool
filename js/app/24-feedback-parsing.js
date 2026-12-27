@@ -134,7 +134,7 @@ function parseWhatINoticedRowsFromBody(body) {
     return rows;
 }
 
-function parseDetailedAssessment(step3Text, originalText, optGenreInfo) {
+function parseDetailedAssessment(step3Text, originalText, optGenreInfo, feedbackOnly = false) {
     var result = {
         categories: {},
         strength: "",
@@ -154,7 +154,10 @@ function parseDetailedAssessment(step3Text, originalText, optGenreInfo) {
         var pattern = new RegExp("(?:^|\\n)[ \\t]*(?:[-#]+[ \\t]*)?(?:\\*\\*)?(?:\\d+\\.[ \\t]*)?" + labelSafe
             + "(?:\\*\\*)?[ \\t]*[:\\-][ \\t]*(?:\\*\\*)?[ \\t]*(?:\\r?\\n[ \\t]*)?(?:\\(?score[ \\t]*[:\\-]?[ \\t]*)?"
             + "((?:10|[4-9])|Missing)(?!\\w|\\.\\d)(?:[ \\t]*\\/[ \\t]*" + RUBRIC_MAX + "(?!\\d|\\.\\d))?(?![ \\t]*\\/)([\\s\\S]*?)" + nextLabelRegex, "i");
-        var m = step3Text.match(pattern);
+        // New feedback headings have no number after the colon. Keep reading older scored replies.
+        var m = step3Text.match(pattern) || feedbackOnly && step3Text.match(new RegExp(
+            "(?:^|\\n)[ \\t]*(?:\\*\\*)?(?:\\d+\\.[ \\t]*)?" + labelSafe
+            + "(?:\\*\\*)?:[ \\t]*(?:\\*\\*)?[ \\t]*()(?=\\r?\\n|$)([\\s\\S]*?)" + nextLabelRegex, "i"));
         if (!m) return null;
         var body = (m[2] || "").trim();
 

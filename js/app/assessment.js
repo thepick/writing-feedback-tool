@@ -227,6 +227,10 @@ function buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampl
         weights:assessment.weights || {}, reason:data.overall == null ? changes?.review || data.sampleStatus.reason : '',
         feedback:{strength:data.detailed.strength || '',goal:data.detailed.growGoal || '',next:data.detailed.nextTime || ''}
     };
+    if (status === 'complete' && context.steps?.quick) {
+        // The correction itself is already stored as correctedMarkup.
+        data.assessment.scoringInputs = {quick:context.steps.quick, neatness:context.steps.neatness ?? null};
+    }
     return data;
 }
 

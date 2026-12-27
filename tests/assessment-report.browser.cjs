@@ -103,7 +103,7 @@ function check(name, fn) {
                 const el=id=>document.getElementById(id);
                 addStudent('Pip');el('apiKeyInput').value='fictional';
                 el('studentWriting').value=text;el('studentWriting').dispatchEvent(new Event('input',{bubbles:true}));
-                const answers=[reply||text,'**Quick Rubric:**\n'+CATEGORY_KEYS.map(k=>'- '+k+': 8/10 - Clear events.').join('\n'),
+                const answers=[reply||text,'**Quick Rubric:**\n'+CATEGORY_KEYS.map(k=>'- '+k+': '+(name==='Missing score'&&k==='Word Choice'?'Missing':'8/10')+' - Clear events.').join('\n'),
                     CATEGORY_KEYS.map((k,i)=>'**'+(i+1)+'. '+k+':** '+(name==='Missing score'&&k==='Word Choice'?'Missing':'8/10')+'\n- Evidence: You describe what happened.\n- Growth Tip: Add a detail about the setting.').join('\n')];
                 window.fetch=async()=>new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:answers.shift()}}]}));
                 await requestWritingAnalysis();

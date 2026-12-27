@@ -9113,7 +9113,7 @@ function saveCurrentSessionToPortfolio(analysisData) {
         ownerGeneration: writingOwnerGeneration(student),
         sessionData: sessionData,
         signature: getCurrentPortfolioSessionSignature(),
-        replaceSource: input.reassessmentSource ? cloneWftJson(input.reassessmentSource) : null
+        replaceSource: cloneWftJson(input.reassessmentSource || analysisData.replaceSource || null)
     };
     function finishReassessment() {
         if (!analysisData.inputContext.reassessmentSource) return;

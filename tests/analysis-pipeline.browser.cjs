@@ -107,7 +107,7 @@ async function exercise(page, scenario) {
             // Each photo contributes a full page. Returning just the first page would be a truncated correction.
             if (kind === 'correction' && scenario.mode === 'ocr-multiple') return '# Corrected Story\n' + text + '\n\n' + text;
             if (kind === 'correction') return '# Corrected Story\n' + (['corrections', 'strictness'].includes(scenario.mode) ? text.replace('walked', '**went**') : text);
-            if (kind === 'rubric') return ['missing-quick', 'missing-both'].includes(scenario.mode) ? 'No assessment available.' : '**Quick Rubric:**\n' + core.map(key => '- ' + key + ': 8/10 - Add one clear detail.').join('\n');
+            if (kind === 'rubric') return ['missing-quick', 'missing-both'].includes(scenario.mode) ? 'No assessment available.' : '**Quick Rubric:**\n' + core.map(key => '- ' + key + ': ' + (scenario.mode==='explicit-missing' && key!=='Grammar' ? 'Missing':'8/10') + ' - Add one clear detail.').join('\n');
             return detailedResponse();
         }
         function installScoreParser() {
@@ -218,8 +218,7 @@ async function exercise(page, scenario) {
     }, scenario);
 }
 
-const failedReplies = ['missing-detail', 'missing-quick', 'missing-both', 'malformed-detail', 'zero-detail',
-    'undefined-detail', 'absent-detail-score', 'native-timeout', 'native-retry'];
+const failedReplies = ['missing-detail', 'missing-quick', 'missing-both', 'malformed-detail', 'native-timeout', 'native-retry'];
 
 function assertScoringResult(result, scenario) {
     if (!result.data && failedReplies.includes(scenario.mode)) {
@@ -231,6 +230,11 @@ function assertScoringResult(result, scenario) {
         return;
     }
     if (['insufficient', 'limited', 'low-save-failure'].includes(scenario.mode)) { assert.equal(result.requests.length, 0); assert.equal(result.data.overall, null); assert.equal(Object.hasOwn(result.data, 'grammarAudit'), false); }
+    if (result.data.assessment && ['zero-detail','undefined-detail','absent-detail-score'].includes(scenario.mode)) {
+        assert.equal(result.data.categoryScores.Flow,4);
+        assert.equal(result.data.categoryScores['Word Choice'],8);
+        return;
+    }
     if (scenario.mode === 'zero-detail') assert.equal(result.data.categoryScores.Flow, 0);
     if (scenario.mode === 'undefined-detail') { assert.equal(result.data.detailed.categories['Word Choice'].score, '[undefined]'); assert.equal(Object.hasOwn(result.data.detailed.categories['Word Choice'], 'score'), true); }
     if (scenario.mode === 'absent-detail-score') assert.equal(Object.hasOwn(result.data.detailed.categories['Word Choice'], 'score'), false);
@@ -357,7 +361,7 @@ async function runSide(browser, scenario, side) {
                     if (!current[key]) continue;
                     current[key] = JSON.stringify(JSON.parse(current[key],(key,v)=>key==='assessment'?undefined:v));
                 }
-                if (current.reconstructedNotebook && audit.status !== 'practice') {
+                if (current.reconstructedNotebook && old.reconstructedNotebook && audit.status !== 'practice') {
                     // Compare the new evidence grid with the actual saved feedback rather than legacy placeholders.
                     const grid = /<div class="assessment-grid">[\s\S]*?(?=<\/div><div class="page auto-fit-page">)/;
                     const section=current.reconstructedNotebook.match(grid)?.[0];
@@ -368,7 +372,7 @@ async function runSide(browser, scenario, side) {
                     current.reconstructedNotebook=current.reconstructedNotebook.replace(grid,'');
                     old.reconstructedNotebook=old.reconstructedNotebook.replace(grid,'');
                 }
-                if (current.reconstructedNotebook && current.saved.targetWords > 0 && audit.status !== 'practice') {
+                if (current.reconstructedNotebook && old.reconstructedNotebook && current.saved.targetWords > 0 && audit.status !== 'practice') {
                     const words = current.saved.actualWords;
                     current.reconstructedNotebook = current.reconstructedNotebook.replace(
                         '>' + words + ' / ' + current.saved.targetWords + '<', '>' + words + ' words<');
@@ -392,7 +396,24 @@ async function runSide(browser, scenario, side) {
                 assert.equal(current.ui.debugRaw, old.alerts[0]);
                 old.alerts.shift();
             }
-            if (failedReplies.includes(scenario.mode)) {
+            // The feedback prompt must carry final marks, including local adjustments.
+            const snapshot = /Quick Rubric Snapshot:\n([\s\S]*?)\nSentence-length pattern:/;
+            for (const [i,req] of current.requests.entries()) {
+                if (!snapshot.test(req.prompt) || !old.requests[i]) continue;
+                if (current.data) {
+                    const lines = req.prompt.match(snapshot)[1].split('\n');
+                    assert.equal(lines.length,6);
+                    for (const line of lines) {
+                        const key=line.split(':')[0], mark=current.data.categoryScores[key];
+                        assert.ok(line.startsWith(key+': '+(mark==null?'Missing':mark+'/10')),line);
+                    }
+                }
+                req.prompt = req.prompt.replace(snapshot,old.requests[i].prompt.match(snapshot)[0]);
+            }
+            if (['zero-detail','undefined-detail','absent-detail-score'].includes(scenario.mode)) {
+                assert.deepEqual(current.data.categoryScores,current.saved.categoryScores);
+                assert.deepEqual(current.requests,old.requests);
+            } else if (failedReplies.includes(scenario.mode)) {
                 assert.equal(current.data, null);
                 assert.equal(current.writing, old.writing);
                 assert.deepEqual(current.buttons, old.buttons);
