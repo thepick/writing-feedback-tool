@@ -25,7 +25,7 @@ function requireCorrection(reply, original) {
     if (!words.length || 2 * shared < Math.max(input.length, words.length)) throw incompleteAssessment();
 }
 
-function requireRubric(reply, categories, quick) {
+function requireRubric(reply, categories) {
     var recognized = false;
     CATEGORY_KEYS.forEach(function(key) {
         var item = categories[key];
@@ -36,7 +36,9 @@ function requireRubric(reply, categories, quick) {
         if (!heading.test(reply)) return;
         if (!item || (item.score != null && parseRubricScore(item.score) == null)) throw incompleteAssessment();
         if (item.score == null && !new RegExp(heading.source + '[*\\s]*(?:\\(?score[ \\t]*[:\\-]?[ \\t]*)?Missing\\b', 'im').test(reply)) throw incompleteAssessment();
-        if (!quick) recognized = true;
+        if (reply.match(new RegExp(heading.source, 'gim')).length !== 1) throw incompleteAssessment();
+        if (item.score != null && (!/\p{L}/u.test(item.reason) ||
+            /^(?:\d+\s*\/\s*10\b|(?:or\s+)?\d+\s*$|missing\b)/i.test(item.reason))) throw incompleteAssessment();
     });
     if (!recognized) throw incompleteAssessment();
 }
@@ -88,7 +90,7 @@ function parseStep2QuickRubric(step2Text, originalText, targetWords) {
     for (var key of CATEGORY_KEYS) {
         var label = key.replace(/ /g, "[ \\t]*");
         var line = new RegExp("^[ \\t]*-[ \\t]*" + label + "[ \\t]*:[ \\t]*(10|[4-9]|Missing)"
-            + "(?:[ \\t]*/[ \\t]*" + RUBRIC_MAX + ")?[ \\t]*(?:-[ \\t]*(.*))?$", "im");
+            + "(?:[ \\t]*/[ \\t]*" + RUBRIC_MAX + ")?(?:[ \\t]+-[ \\t]+(.*))?[ \\t]*$", "im");
         var match = section.match(line);
         rubric[key] = {
             score: match ? parseRubricScore(match[1]) : null,
@@ -134,7 +136,7 @@ function parseWhatINoticedRowsFromBody(body) {
     return rows;
 }
 
-function parseDetailedAssessment(step3Text, originalText, optGenreInfo) {
+function parseDetailedAssessment(step3Text, originalText, optGenreInfo, feedbackOnly = false) {
     var result = {
         categories: {},
         strength: "",
@@ -154,7 +156,10 @@ function parseDetailedAssessment(step3Text, originalText, optGenreInfo) {
         var pattern = new RegExp("(?:^|\\n)[ \\t]*(?:[-#]+[ \\t]*)?(?:\\*\\*)?(?:\\d+\\.[ \\t]*)?" + labelSafe
             + "(?:\\*\\*)?[ \\t]*[:\\-][ \\t]*(?:\\*\\*)?[ \\t]*(?:\\r?\\n[ \\t]*)?(?:\\(?score[ \\t]*[:\\-]?[ \\t]*)?"
             + "((?:10|[4-9])|Missing)(?!\\w|\\.\\d)(?:[ \\t]*\\/[ \\t]*" + RUBRIC_MAX + "(?!\\d|\\.\\d))?(?![ \\t]*\\/)([\\s\\S]*?)" + nextLabelRegex, "i");
-        var m = step3Text.match(pattern);
+        // New feedback headings have no number after the colon. Keep reading older scored replies.
+        var m = step3Text.match(pattern) || feedbackOnly && step3Text.match(new RegExp(
+            "(?:^|\\n)[ \\t]*(?:\\*\\*)?(?:\\d+\\.[ \\t]*)?" + labelSafe
+            + "(?:\\*\\*)?:[ \\t]*(?:\\*\\*)?[ \\t]*()(?=\\r?\\n|$)([\\s\\S]*?)" + nextLabelRegex, "i"));
         if (!m) return null;
         var body = (m[2] || "").trim();
 

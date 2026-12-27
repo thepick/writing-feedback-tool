@@ -130,18 +130,15 @@ function buildAnalysisCategoryScores(parsed1, detailed, eligibility, grammarScor
     return scores;
 }
 
-function reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibility, actualWords, policy) {
-    // Capture sources before display wording, inheritance or local adjustments.
-    var basis = {};
-    CATEGORY_KEYS.forEach(function(key) {
-        var item = detailed.categories[key], quick = parsed1.quickRubric[key];
-        var supplied = item || quick;
-        var value = supplied ? parseRubricScore(supplied.score) : null;
-        basis[key] = {source: !eligibility[key] ? 'ineligible' : value == null ? 'missing' : item ? 'detail' : 'quick', score:value};
-    });
+function reconcileScoredAssessment(parsed1, text, flowData, eligibility, actualWords, policy) {
+    // No detailed response is accepted as a source of marks.
+    var detailed = {categories:{}}, basis = {};
+    for (const key of CATEGORY_KEYS) {
+        const score = parseRubricScore(parsed1.quickRubric[key]?.score);
+        basis[key] = {source: !eligibility[key] ? 'ineligible' : score == null ? 'missing' : 'quick', score};
+    }
     if (policy.neatnessActive) {
-        var neatness = detailed.categories.Neatness || parsed1.quickRubric.Neatness;
-        basis.Neatness = {source:'photo',score:neatness?.score ?? null};
+        basis.Neatness = {source:'photo',score:parsed1.quickRubric.Neatness?.score ?? null};
     }
     var adjustment = applyWordCountToIdeas(parsed1, detailed, actualWords, policy.targetWords, policy.gradeProfile);
     applyComputedFlowToFlow(parsed1, detailed, flowData);
@@ -227,6 +224,10 @@ function buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampl
         weights:assessment.weights || {}, reason:data.overall == null ? changes?.review || data.sampleStatus.reason : '',
         feedback:{strength:data.detailed.strength || '',goal:data.detailed.growGoal || '',next:data.detailed.nextTime || ''}
     };
+    if (status === 'complete' && context.steps?.quick) {
+        // The correction itself is already stored as correctedMarkup.
+        data.assessment.scoringInputs = {quick:context.steps.quick, neatness:context.steps.neatness ?? null};
+    }
     return data;
 }
 

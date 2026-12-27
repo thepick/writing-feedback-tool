@@ -121,15 +121,23 @@ Use exactly this format:
 }
 
 function parseNeatnessSubScore(label, responseText) {
-    var rx = new RegExp('-\\s*' + label + '\\s*:\\s*((?:5|4|3|2|1)|Missing)\\s*\\/5(?![\\w]|[.,]\\d)', 'i');
-    var m = responseText.match(rx);
-    if (!m) return null;
-    return /missing/i.test(m[1]) ? null : Number(m[1]);
+    var heading = new RegExp('^[ \\t]*-[ \\t]*' + label + '[ \\t]*:', 'im');
+    var lines = responseText.split(/\r?\n/).filter(line => line.match(heading));
+    if (lines.length !== 1) return null;
+    var value = lines[0].replace(heading, '').trim();
+    var match = value.match(/^([1-5])[ \t]*\/5(?:[.,]?(?:[ \t]+(.*))?)?$/);
+    if (!match || /[\d/]|(?:^|\W)Missing\b/i.test(match[2] || '')) return null;
+    const levels = ["Beginning", "Emerging", "Developing", "Proficient", "Exceptional"];
+    const score = Number(match[1]);
+    const labelText = (match[2] || '').replace(/[*.-]/g, '').trim().toLowerCase();
+    if (levels.some((level,i) => labelText === level.toLowerCase() && score !== i + 1)) return null;
+    return score;
 }
 
 function parseNeatnessSourceType(responseText) {
     var text = String(responseText || '').replace(/\*\*/g, '');
-    var sourceMatch = text.match(/Source\s*Type\s*:\s*(.*)/i);
+    if ((text.match(/^[ \t]*Source[ \t]*Type[ \t]*:/gim) || []).length > 1) return 'NOT_SCORABLE';
+    var sourceMatch = text.match(/^[ \t]*Source[ \t]*Type[ \t]*:\s*(.*)/im);
     if (sourceMatch) {
         // An unknown label must not fall through to the legacy numeric-only handwriting format.
         var type = sourceMatch[1].trim().replace(/\.$/, '').toUpperCase();
@@ -180,14 +188,10 @@ function calculateWeightedNeatnessFive(subScores) {
         subScores.pageLayoutParagraphs
     ];
     for (var i = 0; i < values.length; i++) {
-        if (!Number.isFinite(values[i])) return null;
+        if (!Number.isInteger(values[i]) || values[i] < 1 || values[i] > 5) return null;
     }
-    return (Number(subScores.letterFormation) * 0.20) +
-           (Number(subScores.spacing) * 0.15) +
-           (Number(subScores.stayingOnLine) * 0.15) +
-           (Number(subScores.sizeConsistency) * 0.15) +
-           (Number(subScores.penControl) * 0.15) +
-           (Number(subScores.pageLayoutParagraphs) * 0.20);
+    // Integer weights in twentieths keep exact half-band results on the rounding boundary.
+    return values.reduce((sum, value, i) => sum + value * (i === 0 || i === 5 ? 4 : 3), 0) / 20;
 }
 
 function convertNeatnessFiveToTen(scoreFive) {
@@ -209,6 +213,7 @@ function parseNeatnessAssessmentResponse(response) {
     var sourceType = parseNeatnessSourceType(response);
     var sourceReason = parseNeatnessSourceReason(response);
 
+    if (!sourceType) return null;
     if (sourceType === 'TYPED_OR_PRINTED' || sourceType === 'NOT_SCORABLE') {
         return buildUnscoredNeatnessResult(sourceType, sourceReason);
     }
@@ -225,16 +230,16 @@ function parseNeatnessAssessmentResponse(response) {
 
     var metrics = buildNeatnessScoreMetrics(subScores);
 
-    if (metrics.computedTen == null && /Missing\s*\/10/i.test(response)) {
-        return buildUnscoredNeatnessResult(sourceType, sourceReason);
+    // Only the six measured criteria count. An overall number is never a substitute.
+    if (metrics.computedTen == null) {
+        var incomplete = buildUnscoredNeatnessResult(sourceType, sourceReason);
+        incomplete.quickRubric.subScores = subScores;
+        incomplete.quickRubric.notAssessedReason = 'The handwriting rubric needs six valid ratings.';
+        incomplete.quickRubric.scoreBasis = 'Incomplete handwriting rubric. No grade was assigned.';
+        return incomplete;
     }
-
-    // Earlier image replies included the observation on the score line.
-    var match = response.match(/^[ \t]*-[ \t]*Neatness:[ \t]*(10|8|6|4|2|Missing)[ \t]*\/10(?![\w]|[.,]\d)(?:[ \t]*\([^\r\n)]*\))?(?:[ \t]*-[ \t]*(.*))?/im);
-    var legacy = !match && response.match(/^[ \t]*(?:-[ \t]*)?(?:\*\*)?Neatness(?: result)?:(?:\*\*)?[ \t]*(10|8|6|4|2)[ \t]*\/10(?![\w]|[.,]\d)/im);
-    var score = metrics.computedTen ?? Number((match || legacy)?.[1]);
-    if (!Number.isFinite(score)) return null;
-
+    var score = metrics.computedTen;
+    var match = response.match(/^[ \t]*-[ \t]*Neatness:[ \t]*(10|8|6|4|2)[ \t]*\/10[ \t]*-[ \t]*(.*)$/im);
     var comment = readFeedbackLine(response, '(?:Neatness )?Teacher Comment', feedbackFieldValue(match?.[2]));
     return {
         quickRubric: {
@@ -244,10 +249,9 @@ function parseNeatnessAssessmentResponse(response) {
             subScores: metrics.subScores,
             neatnessScoreFive: metrics.roundedFive,
             neatnessWeightedFive: metrics.weightedFive,
-            sourceType: sourceType || 'HANDWRITTEN',
+            sourceType,
             sourceReason,
-            scoreBasis: metrics.computedTen != null ? 'Computed from handwriting sub-scores.'
-                : match ? 'Parsed from neatness response.' : 'Parsed from neatness response fallback.'
+            scoreBasis: 'Computed from handwriting sub-scores.'
         }
     };
 }
