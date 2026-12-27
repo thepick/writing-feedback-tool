@@ -153,6 +153,11 @@ function portfolioDrivePeer(workspace) {
     }
     const stamp=(file,log)=>JSON.stringify([file.id,file.modifiedTime,log.id,log.modifiedTime]);
     return {
+        async inspectClass() {
+            const settings=await read(WFT_SETTINGS_FILENAME,'settings',null);
+            const doc=await this.inspect();
+            return {settings:settings.data,settingsVersion:stamp(settings.file,{}),doc};
+        },
         async inspect() {
             const blank={...getEmptyDeletionsData(),updatedAt:null};
             const log=await read(WFT_DELETIONS_FILENAME,'deletions',blank);
@@ -197,6 +202,7 @@ async function syncDriveReports(workspace) {
         return true;
     } catch (e) {
         wftSyncState.pendingPortfolioPush=true;
+        if (e.ownershipConflict) throw e;
         throw portfolioSyncProblem(e.message);
     }
 }
@@ -220,4 +226,163 @@ async function reviewDriveConflicts() {
         setDriveSyncStatus('pending','Copies approved on this device. Waiting for Drive confirmation.');
         if (!await syncWftNow('manual',{immediate:true})) updateSyncPortfolioButtonState();
     } catch (error) {portfolioNotice('Review paused. '+error.message, 'recovery');}
+}
+
+var reviewingClassReset=false;
+
+async function syncSavedClass() {
+    const button=document.getElementById('syncClass');
+    if (button.disabled || reviewingClassReset || manualSyncInProgress) return;
+    button.disabled=true;
+    button.textContent='Syncing…';
+    try {
+        if (!driveAccessToken || !wftReports?.owner) throw Error('Sign in again to sync this class.');
+        assertWftWorkspaceAccount();
+        const receipt=wftLocal.getItem(WFT_UPLOAD);
+        if (receipt && !JSON.parse(receipt).account) {
+            const auth=captureWftGoogleAuthOperation(), revision=await wftReports.flush();
+            const destination=googleUser.email || googleUser.name || googleUser.id;
+            if (await wftConfirm('Sync this device’s saved reports, class changes and deletions with '+destination+'? Drafts and unsaved reports stay here.',
+                {title:'Check the Drive account',confirmText:'Sync saved work'})!==true) return;
+            if (revision!==await wftReports.flush() || !isCurrentWftGoogleAuthOperation(auth) ||
+                receipt!==wftLocal.getItem(WFT_UPLOAD)) throw Error('The account or saved work changed. Review it and try again.');
+            if (!canSyncSavedPortfolio(true)) return;
+        }
+        // An explicit retry should bring back a dismissed warning if it fails.
+        clearPortfolioSyncWarning();
+        await flushWftCloudSyncNow('manual');
+    } catch(e) {
+        setDriveSyncStatus('error',e.message);
+    } finally {
+        button.disabled=false;
+        button.textContent='Sync saved work';
+    }
+}
+
+// Only offer a reset decision for an empty local class. A name alone never
+// authorizes removing a report, even if every other student was removed.
+function classResetChoice(local,cloud) {
+    const {settings,doc}=cloud;
+    const unverifiable='The student IDs do not confirm a single reset. Download a recovery copy and check the original device. No reset was applied.';
+    if (!settings || !Array.isArray(settings.students) || settings.studentIdentityVersion!==2) throw Error(unverifiable);
+    const directory=studentDirectory(settings);
+    const history=JSON.parse(local.values[WFT_LOG] || '{}');
+    const roster=new Set(settings.students.map(getWftStudentName));
+    if (roster.size!==directory.size || roster.size!==settings.students.length) throw Error(unverifiable);
+    for (const name of roster) {
+        if (!directory.has(name) || isStudentDeletedByTombstone(name,doc.deletions)) throw Error(unverifiable);
+    }
+    const rows=Object.entries(doc.portfolio);
+    for (const [name,record] of rows) {
+        PortfolioStore.validate(name,record);
+        if (roster.size) {
+            if (directory.get(name)?.id!==record.studentId) throw Error(unverifiable);
+        } else {
+            for (const log of [history,doc.deletions]) {
+                const marker=log.deletedStudents?.[getDeletedStudentKey(name)];
+                if (marker?.studentId!==record.studentId || marker.studentName!==name ||
+                    !isStudentDeletedByTombstone(name,log)) throw Error(unverifiable);
+            }
+        }
+    }
+    if (roster.size) {
+        if (doc.empty && Object.keys(local.extras.base?.portfolio || {}).length) throw Error(unverifiable);
+        return {title:'Use the class on Drive?',confirmText:'Use Drive class',
+            message:'Drive still has a class. This device has an empty list.\n\nStudents on Drive · '+roster.size+'\n\n'+
+                'Cancel the unsynced reset and load the class from Drive? This replaces the local deletion history and pending class changes. Your drafts, recovered work and API keys stay on this device. A recovery file will download first.'};
+    }
+    if (!rows.length) throw Error('Drive also has an empty class. Choose Sync saved work to check again.');
+    const work=rows.map(([name,record])=>({name,studentId:record.studentId,sessions:record.sessions}));
+    const list=work.map(row=>row.name+' · '+row.sessions.length+' '+(row.sessions.length===1?'report':'reports')).join('\n');
+    return {work,title:'Finish the class reset?',confirmText:'Finish reset',
+        message:'Both class lists are empty. Drive still has reports for removed students. Some writing may have changed on another device.\n\n'+list+
+            '\n\nKeep a copy in Recovered work on this device, then remove these reports from the shared portfolio on Drive? Other devices will see the reset when they sync.'};
+}
+
+async function reviewClassReset() {
+    if (reviewingClassReset || document.getElementById('syncClass').disabled) return;
+    const button=document.getElementById('reviewReset');
+    const trigger=document.activeElement;
+    const workspace=wftReports, connection=captureWftArchiveConnection();
+    const changed='The class or account changed. Choose Sync saved work, then review the reset again.';
+    reviewingClassReset=true;
+    button.textContent='Checking Drive…';
+    button.disabled=true;
+    try {
+        if (!navigator.onLine || !driveAccessToken) throw Error('Reconnect to Google Drive before reviewing the reset.');
+        if (manualSyncInProgress || wftSyncState.isSyncing || isAnalyzing) throw Error('Wait for the current operation to finish, then review again.');
+        const local=await workspace.snapshot();
+        function current() {
+            workspace.guard();
+            assertWftArchiveConnection(connection);
+            assertWftWorkspaceAccount();
+            if (workspace!==wftReports || local.revision!==workspace.revision || workspace.flight ||
+                students.length || Object.keys(local.portfolio).length || studentDirectory(getRawSettings()).size ||
+                JSON.parse(local.values.wft_students || '[]').length || JSON.parse(local.values.wft_settings || '{}').students?.length ||
+                getPendingPortfolioSync() || selectedImages.length || isPreparingImages || isAnalyzing ||
+                manualSyncInProgress || wftStudentChangeRecovery || local.extras.conflicts?.length ||
+                local.extras.reviewedConflicts?.length || local.values.wft_unverified_archives) throw Error(changed);
+        }
+        if (getPendingPortfolioSync() || selectedImages.length || isPreparingImages) throw Error('Save or set aside the open report and finish any photo changes before reviewing this reset.');
+        current();
+        checkPortfolioAccount(local.values[WFT_UPLOAD]);
+        const peer=portfolioDrivePeer(workspace);
+        const cloud=await peer.inspectClass();
+        current();
+        const choice=classResetChoice(local,cloud);
+        button.textContent='Review reset';
+        button.disabled=false;
+        const account=googleUser.email || googleUser.name || googleUser.id;
+        if (await wftConfirm(account+'\n\n'+choice.message,{title:choice.title,confirmText:choice.confirmText,danger:true})!==true) return;
+        current();
+        button.disabled=true;
+        button.textContent='Checking again…';
+        if (stableStringify(await peer.inspectClass())!==stableStringify(cloud)) throw Error(changed);
+        current();
+        const extras={...local.extras};
+        const values={};
+        if (choice.work) {
+            // Save the exact reports and the reviewed baseline together. The
+            // normal sync still requires an unchanged report and matching ID.
+            const {portfolio,deletions}=cloud.doc;
+            extras.base={portfolio,deletions};
+            const saved=Object.entries(local.values).some(([key,raw])=>key.startsWith(WFT_RECOVERED_PREFIX) &&
+                stableStringify(readRecoveryBatch(raw).work)===stableStringify(choice.work));
+            if (!saved) {
+                const key=WFT_RECOVERED_PREFIX+createWftId('work');
+                if (Object.hasOwn(local.values,key)) throw Error(changed);
+                values[key]=JSON.stringify({savedAt:new Date().toISOString(),event:'review-reset',work:choice.work});
+            }
+        } else {
+            const backup=await PortfolioConversion.backup();
+            await PortfolioConversion.verify(backup);
+            current();
+            downloadBlob(new Blob([backup],{type:'application/json'}),'before-undoing-reset.json');
+            delete extras.base;
+            values[WFT_LOG]=JSON.stringify(cloud.doc.deletions);
+            values[WFT_UPLOAD]=null;
+        }
+        await workspace.commit({values,extras},local.revision,current);
+        if (!choice.work) {
+            location.reload();
+            return;
+        }
+        wftSyncState.portfolioConflict='';
+        clearPortfolioSyncWarning();
+        showRecoveredWork();
+    } catch(e) {
+        if (wftSessionCurrent() && !wftWorkspaceLocked) alert(e.message);
+        return;
+    } finally {
+        reviewingClassReset=false;
+        button.disabled=false;
+        button.textContent='Review reset';
+        if (!wftWorkspaceLocked && document.activeElement===document.body) trigger?.focus();
+    }
+    await syncSavedClass();
+    if (!document.getElementById('recoveredWork').hidden && !wftWorkspaceLocked) {
+        const heading=document.getElementById('recoveredTitle');
+        heading.tabIndex=-1;
+        heading.focus();
+    }
 }
