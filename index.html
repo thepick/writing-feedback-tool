@@ -3403,6 +3403,7 @@
     #practiceOriginal { white-space:pre-wrap; overflow-wrap:anywhere; }
     #reportWriter, #writerGrade { font-size:14px; line-height:1.5; margin:6px 0; overflow-wrap:anywhere; }
     #assessmentActions { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0 16px; }
+    #assessmentOwner { flex-basis:100%; overflow-wrap:anywhere; }
     #assessmentActions > div { flex:1 1 222px; }
     #assessmentActions button { width:100%; min-height:44px; padding:10px 8px; font-size:15px; white-space:normal; }
     #assessmentActions span { display:block; margin-top:4px; font-size:13px; line-height:1.4; text-align:center; }
@@ -3768,7 +3769,8 @@
                                 <button type="button" id="discardPreviousReport" class="secondary-btn" onclick="resolvePreviousReport(false)">Discard previous report</button>
                             </div>
                         </div>
-                        <div id="assessmentActions" hidden>
+                        <div id="assessmentActions" role="group" aria-labelledby="assessmentOwner" hidden>
+                            <strong id="assessmentOwner"></strong>
                             <div>
                                 <button type="button" class="secondary-btn" id="regenerateFeedbackBtn" aria-describedby="regenerateHint">Regenerate Feedback Only</button>
                                 <span id="regenerateHint"></span>
@@ -4152,6 +4154,6 @@ window.addEventListener('error', function(event) {
 
 <script src="js/app/99-lightbox.js?v=d38fba47057e" integrity="sha256-04+6RwV+Co3FOLCTGkloboTvS0e0Sh/rh9xpQWvw2Oo="></script>
 
-<script src="js/app/10-main-app.js?v=747ba5f30cdd" integrity="sha256-dHul8wzd6Mdt1wY585o1DbQB0f+dYprOzgsfr1LOG/g="></script>
+<script src="js/app/10-main-app.js?v=978247d7c4d0" integrity="sha256-l4JH18TQ4jwb84AxK3e7IXX1iz8CfWwQSo8Key1GL7M="></script>
 
 </body></html>

@@ -319,6 +319,7 @@ async function check(name, run) {
             });
             await click('Load for Reassessment');
             await page.evaluate(()=>loadingReview);
+            assert.equal(await page.locator('#assessmentOwner').textContent(),'Reopened draft for '+await page.evaluate(()=>selectedStudent));
             await page.locator('#regenerateFeedbackBtn').click({timeout:5000});
             await page.waitForFunction(()=>calls===12 && !isAnalyzing,null,{timeout:7000});
             const saved=await snapshot();

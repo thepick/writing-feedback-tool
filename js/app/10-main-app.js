@@ -4625,6 +4625,9 @@ function refreshAssessmentActions(pending, validTarget, recovery, sameReport) {
     catch { report = null; } // The regular Analyze action explains a stale or unreadable record.
     actions.hidden = !report;
     if (!report) return;
+    document.getElementById('assessmentOwner').textContent = input.studentName
+        ? (saved ? 'Reopened draft for ' : 'Report for ') + input.studentName
+        : 'Unassigned writing';
     const busy = isAnalyzing || isPreparingImages || manualSyncInProgress || !validTarget;
     const reuse = canRegenerate(report, input, captureAssessmentPolicy());
     document.getElementById('regenerateFeedbackBtn').disabled = busy || !reuse;
