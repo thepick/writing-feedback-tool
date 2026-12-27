@@ -83,7 +83,7 @@ async function runAdmissionScenario({kind,mode}) {
             return {ok:true,status:200,text:()=>new Promise((resolve,reject)=>{options.signal.addEventListener('abort',()=>{rawAbort=true;reject(new DOMException('Synthetic abort','AbortError'));},{once:true}); if(mode==='timeout')timers.values().next().value();else enter();})};
         }
         if(kind==='ocr')return body('Synthetic photo transcription.');
-        if(kind==='neatness')return body('**Source Type:** HANDWRITTEN\n**Quick Rubric:**\n- Neatness: 8/10 - Clear letters.\n**Neatness Growth Tip:** Leave spaces.');
+        if(kind==='neatness')return body('**Source Type:** HANDWRITTEN\n- Letter Formation: 4/5\n- Spacing: 4/5\n- Staying on the Line: 4/5\n- Size Consistency: 4/5\n- Pen Control and Marks: 4/5\n- Page Layout and Paragraphs: 4/5\n**Quick Rubric:**\n- Neatness: 8/10 - Clear letters.\n**Neatness Growth Tip:** Leave spaces.');
         return body('Synthetic request success');
     }
 

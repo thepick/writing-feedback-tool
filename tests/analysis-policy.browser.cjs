@@ -255,7 +255,7 @@ function assertSuccessfulPolicyResult(scenario, result) {
     if (scenario.boundary === 'grade4-photo') assert.match(result.visibleReport.weights, /Neatness \(10%\)/);
     if (result.strictGrammar) assert.deepEqual(result.strictGrammar, { score: 5, strictness: 5 });
     if (scenario.boundary === 'missing-neatness') assert.equal(result.data.scores.Neatness, null);
-    if (scenario.boundary === 'fallback-neatness') assert.equal(result.data.scores.Neatness, 8);
+    if (scenario.boundary === 'fallback-neatness') assert.equal(result.data.scores.Neatness, null);
     if (scenario.boundary === 'no-neatness') assert.equal(result.data.scores.Neatness, undefined);
     if (scenario.boundary === 'reassessment') assert.equal(result.replaceSource.sourceSessionId, 'old');
     if (result.laterReport) {

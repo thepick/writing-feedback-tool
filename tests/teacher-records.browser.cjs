@@ -307,7 +307,12 @@ function pass(name) {
         await ok();
         await p.waitForFunction(()=>activePortfolioReassessmentSource && !isPreparingImages);
         await write('We saw a tiny owl.');
-        await analyze();
+        await click('analyzeBtn');
+        await p.locator('.wft-confirm-ok').filter({hasText:'Reassess Writing'}).click();
+        await p.getByText('Compare grades',{exact:true}).waitFor();
+        assert.match(await p.locator('.wft-confirm-body').textContent(),/Overall\s+\d+% → Ungraded/);
+        await p.getByRole('button',{name:'Use new assessment',exact:true}).click();
+        await p.waitForFunction(() => !isAnalyzing && latestAnalysisData && getPendingPortfolioSync());
         const source = await p.evaluate(()=>getPendingPortfolioSync().replaceSource);
         assert.equal(source.sourceStudentName,'Ari Lake');
         await admin();

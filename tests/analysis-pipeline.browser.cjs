@@ -240,7 +240,7 @@ function assertScoringResult(result, scenario) {
     if (scenario.mode === 'absent-detail-score') assert.equal(Object.hasOwn(result.data.detailed.categories['Word Choice'], 'score'), false);
     if (scenario.mode === 'explicit-missing') assert.equal(result.data.categoryScores['Word Choice'], null);
     if (['typed-photo', 'unscorable-photo', 'missing-neatness'].includes(scenario.mode)) assert.equal(result.data.categoryScores.Neatness, null);
-    if (scenario.mode === 'fallback-neatness') assert.equal(result.data.categoryScores.Neatness, 8);
+    if (scenario.mode === 'fallback-neatness') assert.equal(result.data.categoryScores.Neatness, null);
 }
 
 function assertScenarioResult(result, errors, scenario) {
@@ -350,6 +350,11 @@ async function runSide(browser, scenario, side) {
                     (_,name,value)=>'"'+name+'": '+(Number(value)-offset));
                 assert.equal(audit.overall, current.data.overall);
                 assert.deepEqual(audit.categories, current.data.categoryScores);
+                // The old audit lacks the original, pre-adjustment rubric levels.
+                const levels = Object.values(audit.basis).filter(b=>b.source==='quick');
+                const levelRows = /<tr><td>Original rubric level<\/td><td>(\d+)\/10 · [^<]+<\/td><\/tr>/g;
+                assert.deepEqual([...current.ui.teacherAuditView.matchAll(levelRows)].map(m=>Number(m[1])),levels.map(b=>b.score));
+                current.ui.teacherAuditView=current.ui.teacherAuditView.replace(levelRows,'');
                 delete current.data.assessment;
                 current.keyOrder.data = current.keyOrder.data.filter(k=>k!=='assessment');
                 for (const session of [current.saved,current.pending?.sessionData]) {
@@ -406,6 +411,8 @@ async function runSide(browser, scenario, side) {
                     for (const line of lines) {
                         const key=line.split(':')[0], mark=current.data.categoryScores[key];
                         assert.ok(line.startsWith(key+': '+(mark==null?'Missing':mark+'/10')),line);
+                        if (key==='Grammar' && mark!=null) assert.ok(line.includes(current.data.detailed.categories.Grammar.scoreBasis));
+                        if (key==='Ideas & Details' && mark!=null) assert.match(line,/clear point with developed support/);
                     }
                 }
                 req.prompt = req.prompt.replace(snapshot,old.requests[i].prompt.match(snapshot)[0]);

@@ -67,6 +67,8 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             syncUiState();
         });
         await page.locator('#analyzeBtn').click();
+        // The correction benchmark above left an existing grade on this draft.
+        await page.getByRole('button', { name: 'Reassess Writing', exact: true }).click();
         await page.waitForFunction(() => window.__providerStarted);
         const stopStart = performance.now(); await page.locator('#stopAnalysisBtn').click(); await page.waitForFunction(() => !isAnalyzing);
         metrics.cancelMilliseconds = performance.now() - stopStart;

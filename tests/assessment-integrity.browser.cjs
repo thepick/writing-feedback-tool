@@ -42,7 +42,7 @@ async function check(name, run) {
         });
     }
     try {
-        for(const [mode,expected] of [['refused',1],['length',1],['empty',1],['no rubric',2],['no detail',3],['truncated detail',3]]) {
+        for(const [mode,expected] of [['refused',1],['length',1],['empty',1],['no rubric',2],['unsupported mark',2],['range',2],['second rating',2],['conflicting marks',2],['no detail',3],['truncated detail',3]]) {
             await check(mode,async()=>{
                 await fresh();
                 const result=await page.evaluate(async mode=>{
@@ -52,6 +52,10 @@ async function check(name, run) {
                     if(mode==='length') answers[0]=truncated;
                     if(mode==='empty') answers.unshift('');
                     if(mode==='no rubric') answers[1]=answers[2]='No rubric available.';
+                    if(mode==='range') answers[1]=quick.replace('Flow: 8/10','Flow: 8-9/10');
+                    if(mode==='second rating') answers[1]=quick.replace('Flow: 8/10','Flow: 8/10 - 6/10');
+                    if(mode==='unsupported mark') answers[1]=quick.replace('Word Choice: 8/10 - Details support your main idea.','Word Choice: 10/10');
+                    if(mode==='conflicting marks') answers[1]=quick+'\n- Flow: 4/10 - Repetition.';
                     if(mode==='no detail') answers[2]='I cannot provide a score.';
                     if(mode==='truncated detail') answers[2]={...truncated,message:{content:detail}};
                     await requestWritingAnalysis();

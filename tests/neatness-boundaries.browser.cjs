@@ -20,8 +20,8 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             inputs.push({ name: 'legacy-' + malformed, text: 'Neatness result: ' + malformed + '.', score: null });
         }
         for (const score of [2, 4, 6, 8, 10]) {
-            inputs.push({ name: 'labeled-valid-' + score, text: '- Neatness: ' + score + '/10 - Synthetic observation.', score });
-            inputs.push({ name: 'legacy-valid-' + score, text: 'Neatness result: ' + score + '/10.', score });
+            inputs.push({ name: 'labeled-valid-' + score, text: '- Neatness: ' + score + '/10 - Synthetic observation.', score: null });
+            inputs.push({ name: 'legacy-valid-' + score, text: 'Neatness result: ' + score + '/10.', score: null });
         }
         const labels = ['Letter Formation', 'Spacing', 'Staying on the Line', 'Size Consistency', 'Pen Control and Marks', 'Page Layout and Paragraphs'];
         for (const [source, reason, expected] of [
@@ -40,11 +40,13 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             inputs.push({ name: reason, text, source: expected, score: ['HANDWRITTEN', 'MIXED'].includes(expected) ? 8 : null });
         }
         for (const denominator of ['50', '5.5', '5,5', '5oops']) inputs.push({ name: 'subscore-denominator-' + denominator, text: labels.map(label => '- ' + label + ': 4/' + denominator).join('\n') + '\n- Neatness: Missing/10 - No valid score.', score: null });
-        inputs.push({ name: 'legacy-sentence-comma-space', text: 'Neatness result: 8/10, with clear spacing.', score: 8 });
-        inputs.push({ name: 'legacy-sentence-comma-text', text: 'Neatness result: 8/10,with clear spacing.', score: 8 });
+        inputs.push({ name: 'legacy-sentence-comma-space', text: 'Neatness result: 8/10, with clear spacing.', score: null });
+        inputs.push({ name: 'legacy-sentence-comma-text', text: 'Neatness result: 8/10,with clear spacing.', score: null });
         inputs.push({ name: 'valid-subscore-comma-prose', text: labels.map(label => '- ' + label + ': 4/5, with clear marks.').join('\n') + '\n- Neatness: Missing/10 - Complete criteria.', score: 8 });
         inputs.push({ name: 'valid-subscore-sentence-punctuation', text: labels.map(label => '- ' + label + ': 4/5.').join('\n') + '\n- Neatness: Missing/10 - Complete criteria.', score: 8 });
         inputs.push({ name: 'complete-criteria-survive-malformed-overall', text: labels.map(label => '- ' + label + ': 4/5').join('\n') + '\n- Neatness: 18/10 - Complete criteria.', score: 8 });
+        inputs.push({name:'missing-source', text:labels.map(label=>'- '+label+': 4/5').join('\n'),score:null});
+        for(const input of inputs) if(input.name.startsWith('valid-subscore') || input.name.startsWith('complete-criteria') || input.name.startsWith('subscore-denominator')) input.text='**Source Type:** HANDWRITTEN\n'+input.text;
         const observed = await page.evaluate(inputs => {
             stopWftSyncPolling(); stopDriveAutoSync();
             return inputs.map(input => {
