@@ -6,7 +6,8 @@ const local = require('./support/local-app-route');
 (async () => {
     const browser = await chromium.launch({ channel:'msedge', headless:true });
     try {
-        const page = await browser.newPage({viewport:{width:390,height:844}});
+        const context = await browser.newContext({viewport:{width:390,height:844}});
+        const page = await context.newPage();
         const errors = [];
         page.on('pageerror', err => errors.push(err.message));
         await page.route('**/*', route => local(route, root));
@@ -150,7 +151,97 @@ const local = require('./support/local-app-route');
         assert.equal(await key.inputValue(),'');
         assert.equal(await page.inputValue('#apiKeyInput'),backup);
         assert.match(await page.innerText('#aiProviderStatus'),/OpenRouter/);
+        const remember = page.locator('#rememberOpenAiKeyOnDevice');
+        await page.click('.settings-gear-btn');
+        assert.equal(await remember.isChecked(), false);
+        await key.fill(direct);
+        await remember.check();
+        await page.click('.settings-drawer-close');
+        await page.reload();
+        await page.waitForFunction(() => !document.body.inert);
+        assert.equal(await key.inputValue(), direct);
+        assert(await remember.isChecked());
+        assert.match(await page.innerText('#aiProviderStatus'), /OpenAI.*OpenRouter/);
+        assert.equal(await page.isChecked('#rememberApiKeyOnDevice'),false);
+        assert(await page.evaluate(value => {
+            const exported = JSON.stringify([getLocalSettingsSnapshot(), buildWftEmergencyBackupObject(),
+                captureAssessmentPolicy(), sessionStorage]);
+            return !exported.includes(value) && Object.values(localStorage).filter(v => v.includes(value)).length === 1;
+        }, direct));
+        await page.click('.settings-gear-btn');
+        await remember.uncheck();
+        assert.equal(await key.inputValue(),direct);
+        await page.reload();
+        assert.equal(await key.inputValue(),'');
+        await page.click('.settings-gear-btn');
+        await remember.check();
+        await key.fill(backup);
+        assert(await page.evaluate(() => !wftLocal.getItem(WFT_OPENAI_KEY)));
+        await key.fill(direct);
+        await page.check('#rememberApiKeyOnDevice');
+        await page.click('.settings-drawer-close');
+        assert(await page.evaluate(value => wftLocal.getItem(WFT_OPENAI_KEY) === value, direct));
+        // One active portfolio owner per browser. Reopen in a fresh tab.
+        await page.close();
+        const tab = await context.newPage();
+        tab.on('pageerror', err => errors.push(err.message));
+        await tab.route('**/*', route => local(route, root));
+        await tab.goto('http://127.0.0.1:8765');
+        await tab.waitForFunction(() => !document.body.inert);
+        assert.equal(await tab.inputValue('#openAiKeyInput'),direct);
+        assert.equal(await tab.inputValue('#apiKeyInput'),backup);
+        const blocked = await tab.evaluate(async () => {
+            const get = Storage.prototype.getItem;
+            Storage.prototype.getItem = function(k) {
+                if (k === wftStoragePrefix + WFT_OPENAI_KEY) throw Error('Synthetic read failure');
+                return get.call(this,k);
+            };
+            restoreOpenAiKey();
+            refreshTeacherWorkflow();
+            const fetchBefore = window.fetch;
+            let attempts = 0;
+            window.fetch = async () => { attempts++; throw Error('Unexpected provider request'); };
+            try { await callOpenRouter('', 'Synthetic text'); }
+            catch (e) { return [attempts,e.kind,document.getElementById('aiProviderStatus').textContent]; }
+            finally { window.fetch = fetchBefore; Storage.prototype.getItem = get; restoreOpenAiKey(); }
+        });
+        assert.deepEqual(blocked.slice(0,2),[0,'key-read']);
+        assert.match(blocked[2],/Could not read/);
+        await tab.click('.settings-gear-btn');
+        await tab.evaluate(() => {
+            const remove = Storage.prototype.removeItem;
+            Storage.prototype.removeItem = function(k) {
+                if (k === wftStoragePrefix + WFT_OPENAI_KEY) throw Error('Synthetic storage failure');
+                return remove.call(this,k);
+            };
+        });
+        await tab.click('#clearOpenAiKey');
+        assert(await tab.isVisible('#openAiStorageError'));
+        assert(await tab.isChecked('#rememberOpenAiKeyOnDevice'));
+        assert.equal(await tab.inputValue('#openAiKeyInput'),direct);
+        await tab.reload();
+        await tab.click('.settings-gear-btn');
+        await tab.click('#clearOpenAiKey');
+        assert.equal(await tab.isChecked('#rememberOpenAiKeyOnDevice'),false);
+        await tab.reload();
+        await tab.waitForFunction(() => !document.body.inert);
+        assert.equal(await tab.inputValue('#openAiKeyInput'),'');
+        assert.equal(await tab.inputValue('#apiKeyInput'),backup);
+        assert(await tab.evaluate(value => !JSON.stringify(localStorage).includes(value), direct));
+        await tab.click('.settings-gear-btn');
+        await tab.evaluate(() => {
+            const set = Storage.prototype.setItem;
+            Storage.prototype.setItem = function(k,v) {
+                if (k === wftStoragePrefix + WFT_OPENAI_KEY) throw Error('Synthetic storage failure');
+                return set.call(this,k,v);
+            };
+        });
+        await tab.fill('#openAiKeyInput',direct);
+        await tab.locator('#rememberOpenAiKeyOnDevice').click();
+        assert(await tab.isVisible('#openAiStorageError'));
+        assert.equal(await tab.isChecked('#rememberOpenAiKeyOnDevice'),false);
+        assert.equal(await tab.inputValue('#openAiKeyInput'),direct);
         assert.deepEqual(errors,[]);
-        console.log('OpenAI direct, OCR, mixed report, bounded backup, credentials and reload passed.');
+        console.log('OpenAI routing, key isolation, opt-in persistence, fresh tab, removal and storage failure checks passed.');
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -420,6 +420,56 @@ function closeSettingsDrawer() {
 var WFT_API_KEY_SESSION_STORAGE_KEY = "wft_api_key_session";
 var WFT_API_KEY_LOCAL_STORAGE_KEY = "wft_api_key_remembered";
 var WFT_API_KEY_REMEMBER_PREF_KEY = "wft_api_key_remember_on_device";
+// The key's presence is the opt-in. Keep it outside settings, reports and backups.
+var WFT_OPENAI_KEY = 'wft_openai_key_remembered';
+var wftOpenAiReadFailed = false;
+
+function restoreOpenAiKey() {
+    var input = document.getElementById('openAiKeyInput');
+    var remember = document.getElementById('rememberOpenAiKeyOnDevice');
+    var error = document.getElementById('openAiStorageError');
+    try {
+        var saved = wftSignInOnly ? null : wftLocal.getItem(WFT_OPENAI_KEY);
+        if (saved && !validOpenAiFormat(saved)) throw Error();
+        wftOpenAiReadFailed = false;
+        input.value = saved || '';
+        remember.checked = !!saved;
+        error.hidden = true;
+        error.textContent = '';
+    } catch (e) {
+        wftOpenAiReadFailed = true;
+        input.value = '';
+        remember.checked = false;
+        error.textContent = 'Could not read your saved OpenAI key. Enter it again or clear it to use OpenRouter.';
+        error.hidden = false;
+    }
+}
+
+function saveOpenAiKey() {
+    var remember = document.getElementById('rememberOpenAiKeyOnDevice');
+    var error = document.getElementById('openAiStorageError');
+    var key = remember.checked ? getOpenAiKey() : '';
+    if (key && !validOpenAiFormat(key)) {
+        error.textContent = 'This key was not saved. Check the OpenAI field.';
+        error.hidden = false;
+        return;
+    }
+    try {
+        if (key) wftLocal.setItem(WFT_OPENAI_KEY, key);
+        else wftLocal.removeItem(WFT_OPENAI_KEY);
+        if (wftLocal.getItem(WFT_OPENAI_KEY) !== (key || null)) throw Error();
+        wftOpenAiReadFailed = false;
+        error.hidden = true;
+        error.textContent = '';
+    } catch (e) {
+        var typed = getOpenAiKey();
+        restoreOpenAiKey();
+        if (!remember.checked) document.getElementById('openAiKeyInput').value = typed;
+        error.textContent = key ? 'Could not save the OpenAI key. Check browser storage and try again.'
+            : 'Could not confirm removal. The OpenAI key may still be saved in this browser.';
+        error.hidden = false;
+    }
+}
 
 function getApiKeyInputValue() {
     var apiKeyInput = document.getElementById('apiKeyInput');
@@ -665,6 +715,7 @@ function saveWftPreferencesFromForm() {
 }
 
 function loadSettingsFromLocalStorage() {
+    restoreOpenAiKey();
     try {
         var key = getStoredApiKey();
         var remember = wftLocal.getItem(WFT_API_KEY_REMEMBER_PREF_KEY) === 'true';

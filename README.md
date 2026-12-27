@@ -114,9 +114,9 @@ The Settings panel includes:
 
 Important:
 
-- The OpenRouter API key is stored in the browser
+- Check **Remember OpenAI key on this private device** to keep the key when you close and reopen the browser. Set this once per browser and workspace.
 - Google Sign-In is configured in the code
-- The OpenAI key clears when you leave or reload the page
+- Uncheck the box to remove the saved copy and keep using the key on the current page. **Clear OpenAI key** removes both copies. OpenRouter has its own checkbox.
 
 ## Basic usage
 
@@ -162,7 +162,7 @@ Check the following:
 
 ## Security note
 
-This static app calls providers directly. Scripts running on the page and privileged browser extensions can read keys. Use a dedicated, restricted key on a trusted device and revoke it if exposed. OpenAI [recommends a backend](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) for protecting keys. Never embed a shared credential in the site. The app keeps the OpenAI key in page memory and the OpenRouter key in browser session storage unless you choose to remember it. Neither key belongs in a report or a synced setting.
+This static app calls providers directly. Scripts running on the page and privileged browser extensions can read keys. Use a dedicated, restricted key on a trusted device and revoke it if exposed. OpenAI [recommends a backend](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) for protecting keys. Never embed a shared credential in the site. By default, OpenAI uses page memory and OpenRouter uses browser session storage. Remembered keys are stored in this browser’s local storage, where scripts running on this site can read them. The app excludes them from synced settings, reports and emergency backups.
 
 ## Local regression tests
 

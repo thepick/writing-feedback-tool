@@ -206,6 +206,9 @@ async function requestOpenRouterWithFallback(primaryModel, payloadBuilder, optio
 
     checkCurrent();
     const openAiKey = getOpenAiKey();
+    if (!openAiKey && window.wftOpenAiReadFailed) {
+        throw openRouterFailure('Could not read your saved OpenAI key. Check Settings.', {kind:'key-read'});
+    }
     if (openAiKey && !requestContext?.backupReason) {
         if (!validOpenAiFormat(openAiKey)) {
             throw openRouterFailure('Check the OpenAI API key in Settings.', {status:401});
