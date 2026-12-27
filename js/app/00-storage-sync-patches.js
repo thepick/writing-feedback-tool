@@ -381,6 +381,7 @@
    SETTINGS DRAWER
 ============================================= */
 function openSyncRecoveryOptions() {
+    if (document.getElementById('reviewReset')?.hidden === false && wftSyncState.portfolioConflict) return reviewClassReset();
     openSettingsDrawer();
     var backup = document.querySelector('#storageHealthSection button');
     if (backup) {
@@ -4036,7 +4037,11 @@ function setDriveSyncStatus(state, text) {
         + (state === 'synced' && /^(Portfolio synced|Manual sync complete|Synced)(\s|$)/.test(text || '') ? ' · Confirmed at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     if (state === 'error' && typeof warnIfPortfolioUnsynced === 'function') warnIfPortfolioUnsynced();
     var recoveryAction = document.getElementById('syncRecoveryAction');
-    if (recoveryAction) recoveryAction.hidden = state !== 'error';
+    if (recoveryAction) {
+        recoveryAction.hidden = state !== 'error';
+        recoveryAction.textContent = wftSyncState.portfolioConflict && document.getElementById('reviewReset')?.hidden === false
+            ? 'Review reset' : 'Review recovery options';
+    }
     var reason = document.getElementById('storageRecoveryReason');
     if (reason) {
         reason.hidden = state !== 'error';
@@ -4533,6 +4538,9 @@ function ensureDriveFolderPromise(archiveConnection) {
                     return selected.id;
                 }
 
+                if (typeof reviewingClassReset !== 'undefined' && reviewingClassReset) {
+                    throw portfolioSyncProblem('The class folder is missing. Check your Drive account before reviewing the reset.');
+                }
                 return wftDriveFetch("https://www.googleapis.com/drive/v3/files", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -6623,7 +6631,13 @@ function handleWftSyncError(e) {
         return;
     }
 
-    if (e.ownershipConflict) wftSyncState.portfolioConflict = e.message;
+    if (e.ownershipConflict) {
+        if (typeof wftReports !== 'undefined' && wftReports?.owner && !students.length && !Object.keys(wftReports.portfolio).length) {
+            e.message = 'Student ID conflict' + (e.studentName ? ' for ' + e.studentName : '') +
+                '. Choose Review reset to check Drive.';
+        }
+        wftSyncState.portfolioConflict = e.message;
+    }
     if (e.wftPortfolioRecovery) {
         setDriveSyncStatus('error', e.message);
         return;
@@ -6661,6 +6675,7 @@ function handleWftSyncError(e) {
 }
 
 function syncWftNow(reason, options) {
+    if (typeof reviewingClassReset !== 'undefined' && reviewingClassReset) return Promise.resolve(false);
     if (typeof wftOpening !== 'undefined' && wftOpening && !wftReports) return Promise.resolve(false);
     options = options || {};
     if (typeof wftStudentChangeRecovery !== 'undefined' && wftStudentChangeRecovery) {

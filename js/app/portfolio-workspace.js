@@ -15,11 +15,17 @@ const portfolioKey = name => wftStoragePrefix + 'wft:reports:' + name;
 function warnIfPortfolioUnsynced() {
     if (!wftReports?.owner || wftWorkspaceLocked || !wftSyncState.signedIn) return;
     const raw=wftReports.values[WFT_UPLOAD];
+    const review=!!wftSyncState.portfolioConflict && !students.length && !Object.keys(wftReports.portfolio).length;
+    document.getElementById('reviewReset').hidden=!review;
+    if (review) {
+        portfolioNotice('This device has an empty class list. Check Drive before you add students or reset again.', 'sync');
+        return;
+    }
     if (!wftReports.extras.reviewedConflicts?.length) {
         if (!raw) return;
         try { if (JSON.parse(raw).metadataOnly) return; } catch {} // An unreadable upload record also needs review.
     }
-    portfolioNotice('Drive could not confirm saved work. Download a recovery copy before switching devices, then retry sync.', 'sync');
+    portfolioNotice('Drive could not confirm saved work. Download a recovery copy before switching devices, then choose Sync saved work.', 'sync');
 }
 
 function clearPortfolioSyncWarning() {

@@ -50,6 +50,7 @@ function rosterOwnerStamp(name, directory) {
 function studentIdentityConflict(name) {
     var error = new Error('Student ID conflict' + (name ? ' for ' + name : '') +
         '. No records were combined. Download Emergency Backup and review the class before retrying.');
+    error.studentName = name;
     error.wftIdentity = true;
     error.ownershipConflict = true;
     error.wftPortfolioRecovery = true;
