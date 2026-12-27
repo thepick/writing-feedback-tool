@@ -43,6 +43,7 @@
   "tests/notebook-guide.browser.cjs",
   "tests/notebook-preview.browser.cjs",
   "tests/notebook-print-failure.browser.cjs",
+  "tests/openai-provider.browser.cjs",
   "tests/openrouter-admission.browser.cjs",
   "tests/openrouter-failures.browser.cjs",
   "tests/openrouter-request.cjs",

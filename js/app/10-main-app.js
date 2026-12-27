@@ -764,8 +764,8 @@ function captureAssessmentPolicy() {
         neatnessEnabled: getRawSettings().assessScriptQuality === true,
         neatnessShown: shouldShowNeatnessWeighting(),
         neatnessActive: shouldAssessNeatness(),
-        model: DEFAULT_MODEL,
-        ocrModel: OCR_MODEL,
+        model: getOpenAiKey() ? OPENAI_MODEL : DEFAULT_MODEL,
+        ocrModel: getOpenAiKey() ? OPENAI_MODEL : OCR_MODEL,
         genreChoice: document.getElementById("writingGenreSelect").value
     };
 }
@@ -1312,7 +1312,7 @@ function setOcrStatus(message, state) {
     el.textContent = message;
     el.className = "ocr-status" + (state ? " " + state : "");
     if (state === 'error' && /API key/i.test(message)) {
-        document.getElementById('apiKeyInput').setAttribute('aria-invalid', 'true');
+        document.getElementById(/OpenAI/.test(message) && getOpenAiKey() ? 'openAiKeyInput' : 'apiKeyInput').setAttribute('aria-invalid', 'true');
         var keyError = document.getElementById('apiKeyError');
         keyError.textContent = message;
         keyError.hidden = false;
@@ -2048,9 +2048,9 @@ async function extractTextFromSelectedImage(isAutomatic) {
         return "";
     }
 
-    refreshApiKeyRuntimeValue();
-    if (!API_KEY) {
-        setOcrStatus("Open Settings and paste your OpenRouter API key before extracting text.", "error");
+    if (!getOpenAiKey()) refreshApiKeyRuntimeValue();
+    if (!getOpenAiKey() && !API_KEY) {
+        setOcrStatus("Add an OpenAI or OpenRouter API key in Settings before extracting text.", "error");
         return "";
     }
 
@@ -2064,6 +2064,7 @@ async function extractTextFromSelectedImage(isAutomatic) {
         workspace: wftStoragePrefix, account: googleUser?.id
     };
     if (!isAutomatic) {
+        showAiBackup('');
         activeAnalysisContext = context;
         cancelAnalysis = false;
         analysisAbortController = new AbortController();
@@ -2104,6 +2105,7 @@ async function extractTextFromSelectedImage(isAutomatic) {
                             : (isAutomatic ? "Extracting text from image automatically..." : "Extracting text from image..."),
                         ""
                     );
+                    context.extractionPage = i + 1;
                     extracted = await callOpenRouterImage(OCR_MODEL, prompt, item.dataUrl || "");
                     assertCurrentAnalysisContext(context);
                     extracted = String(extracted || "").replace(/^```[a-zA-Z]*\n?/, "").replace(/```$/, "").trim();
@@ -2125,8 +2127,8 @@ async function extractTextFromSelectedImage(isAutomatic) {
             syncUiState();
             setOcrStatus(
                 selectedImages.length > 1
-                    ? "Text from " + selectedImages.length + " images was extracted and inserted into the writing box using " + OCR_MODEL + "."
-                    : "Text extracted and inserted into the writing box using " + OCR_MODEL + ".",
+                    ? "Text from " + selectedImages.length + " images was extracted and inserted into the writing box."
+                    : "Text extracted and inserted into the writing box.",
                 "success"
             );
             document.getElementById("studentWriting").focus();
@@ -6592,7 +6594,24 @@ function openRosterCreation(focusInput) {
 
 function openAiSetup() {
     openSettingsDrawer();
-    document.getElementById('apiKeyInput').focus();
+    document.getElementById(!getOpenAiKey() && getApiKeyInputValue() ? 'apiKeyInput' : 'openAiKeyInput').focus();
+}
+
+var aiBackupNotice = '';
+
+function showAiBackup(reason) {
+    aiBackupNotice = reason ? reason + ' Switched to OpenRouter. The next task starts with OpenAI.' : '';
+    refreshAiStatus();
+}
+
+function refreshAiStatus() {
+    var direct = getOpenAiKey(), router = getApiKeyInputValue();
+    var status = document.getElementById('aiProviderStatus');
+    var message = direct ? 'OpenAI · GPT-5.4 mini' + (router ? ' · OpenRouter backup' : '')
+        : router ? 'OpenRouter · Gemini Flash' : 'Add an OpenAI or OpenRouter key in Settings.';
+    if ((direct && !validOpenAiFormat(direct)) || looksLikeOpenAiKey(router)) message = 'Check your API keys in Settings.';
+    if (status.textContent !== (aiBackupNotice || message)) status.textContent = aiBackupNotice || message;
+    return !!(direct || router);
 }
 
 function selectNextWritingStudent() {
@@ -6698,7 +6717,8 @@ function refreshTeacherWorkflow(checkedRecovery) {
     document.getElementById('assignmentNote').textContent = latestAnalysisData && !selectedStudent
         ? draftCopyNotice() : 'This writing has no student. Copy the draft to a student first to save feedback in a portfolio.';
     document.getElementById('assignWriting').disabled = isAnalyzing || isPreparingImages;
-    document.getElementById('setupReadiness').classList.toggle('ready', !!getApiKeyInputValue() && !!students.length);
+    var hasAiKey = refreshAiStatus();
+    document.getElementById('setupReadiness').classList.toggle('ready', hasAiKey && !!students.length);
     var pending = getPendingPortfolioSync();
     var result = latestAnalysisData || (pending && pending.sessionData);
     var policy = result && result.assessmentPolicy || {};
@@ -6711,7 +6731,7 @@ function refreshTeacherWorkflow(checkedRecovery) {
             + reportTargetDescription(result)
             + (policy.grammarStrictness != null ? ' · Grammar strictness ' + policy.grammarStrictness + '/5' : '')
         : '';
-    document.getElementById('setupAiAction').hidden = !!getApiKeyInputValue();
+    document.getElementById('setupAiAction').hidden = hasAiKey;
     if (!isAnalyzing) {
         var analyze = document.getElementById('analyzeBtn');
         var label = !selectedStudent && document.getElementById('studentWriting').value.trim()
@@ -7030,6 +7050,7 @@ function buildPendingNeatnessDetail(neatnessResult) {
 function showWritingAnalysisFailure(context, e) {
     clearAnalysisDiagnostics();
     var message = String(e.message || ''), settings = false;
+    var provider = /OpenAI/.test(message) ? 'OpenAI' : 'OpenRouter';
     // Keep a diagnostic category, never the raw provider body or submitted writing.
     var reason = message.match(/non-JSON|no choices|response shape|empty content|timed out|Failed to fetch|OpenRouter error \d+|No API key|could not be saved/i);
     if (message === "Analysis cancelled by user.") message = "Analysis stopped by user.";
@@ -7039,9 +7060,9 @@ function showWritingAnalysisFailure(context, e) {
     else if (/could not be saved/i.test(message)) message = "Your key could not be saved. Keep this tab open and check browser storage.";
     else if (e.status === 401 || /No API key found|OpenRouter error 401|Authentication failed/i.test(message)) {
         settings = true;
-        message = /No API key found/i.test(message) ? "Add an OpenRouter API key in Settings to analyze this writing."
-            : "The AI service rejected your key. Check it in Settings.";
-    } else if (e.status === 402 || /OpenRouter error 402|enough credits/.test(message)) message = "Check your OpenRouter credit balance before analyzing again.";
+        message = /No API key found/i.test(message) ? "Add an OpenAI or OpenRouter API key in Settings to analyze this writing."
+            : provider + " rejected your key. Check it in Settings.";
+    } else if (e.status === 402 || /OpenRouter error 402|enough credits/.test(message)) message = "Check your " + provider + " credit balance before analyzing again.";
     else if (e.status === 429 || /429|rate.limit/i.test(message)) message = "The AI service is busy.";
     else if (e.kind === 'timeout') message = 'The AI service timed out during ' + context.phase + '. Your writing is still here.';
     else if (e.kind === "network" || e.status === 408 || e.status >= 500 || /timed out|network|Failed to fetch|OpenRouter error 5/i.test(message)) message = "The AI service did not respond. Check your connection.";
@@ -7197,6 +7218,8 @@ async function analyzeWriting(guard, retry) {
     context.account = googleUser?.id;
     context.revision = writingRevision;
     var steps = context.steps = retry ? retry.steps : {};
+    context.usedModels = retry ? { ...retry.usedModels } : {};
+    showAiBackup('');
     // Reparse cached replies so scoring adjustments are never applied twice.
 
     try {
@@ -7414,15 +7437,32 @@ if (assessScriptQualityInput) {
 }
 var apiKeyInput = document.getElementById("apiKeyInput");
 var toggleApiKeyBtn = document.getElementById("toggleApiKeyBtn");
-if (apiKeyInput) {
-    apiKeyInput.addEventListener("input", function() {
-        apiKeyInput.removeAttribute('aria-invalid');
-        document.getElementById('apiKeyError').hidden = true;
-        document.getElementById('apiKeyError').textContent = '';
-        if (saveWftApiKeyFromForm() && !document.getElementById('analysisSettings').hidden) dismissObsoleteAnalysisIssue();
-        refreshTeacherWorkflow();
-    });
+var openAiKeyInput = document.getElementById('openAiKeyInput');
+function updateAiKeys(event) {
+    var error = document.getElementById('apiKeyError');
+    var direct = getOpenAiKey(), router = getApiKeyInputValue();
+    var wrongDirect = direct && !validOpenAiFormat(direct);
+    var wrongRouter = looksLikeOpenAiKey(router);
+    [apiKeyInput, openAiKeyInput].forEach(input => input.removeAttribute('aria-invalid'));
+    if (wrongRouter) apiKeyInput.setAttribute('aria-invalid', 'true');
+    if (wrongDirect) openAiKeyInput.setAttribute('aria-invalid', 'true');
+    error.textContent = wrongDirect ? 'Enter an OpenAI project key in the first field.'
+        : wrongRouter ? 'Move your OpenAI key to the first field.' : '';
+    error.hidden = !error.textContent;
+    aiBackupNotice = '';
+    var saved = event.target !== apiKeyInput || saveWftApiKeyFromForm();
+    if (saved && error.hidden && !document.getElementById('analysisSettings').hidden) dismissObsoleteAnalysisIssue();
+    refreshTeacherWorkflow();
 }
+apiKeyInput.addEventListener('input', updateAiKeys);
+openAiKeyInput.addEventListener('input', updateAiKeys);
+document.getElementById('clearOpenAiKey').addEventListener('click', function() {
+    openAiKeyInput.value = '';
+    openAiKeyInput.dispatchEvent(new Event('input'));
+    openAiKeyInput.focus();
+});
+window.addEventListener('pagehide', function() { openAiKeyInput.value = ''; });
+window.addEventListener('pageshow', function() { showAiBackup(''); });
 var rememberApiKeyOnDeviceInput = document.getElementById("rememberApiKeyOnDevice");
 if (rememberApiKeyOnDeviceInput) {
     rememberApiKeyOnDeviceInput.addEventListener("change", function() {

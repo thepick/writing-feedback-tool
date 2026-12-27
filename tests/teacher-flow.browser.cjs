@@ -19,7 +19,8 @@ const root = path.resolve(__dirname, '..');
             const positions = await page.locator('.student-selector, .writing-box-wrap, #writingDraftStatus, #assessmentContext, .workflow-status').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
             assert.deepEqual(positions, positions.slice().sort((a, b) => a - b), 'Mobile reading order follows the workflow');
             await page.getByRole('button', { name: 'Set up AI access', exact: true }).click();
-            assert(await page.locator('#apiKeyInput').evaluate(el => el === document.activeElement));
+            assert(await page.locator('#openAiKeyInput').evaluate(el => el === document.activeElement));
+            assert(await page.locator('a[href="https://platform.openai.com/api-keys"]').isVisible());
             assert(await page.locator('a[href="https://openrouter.ai/settings/keys"]').isVisible());
         },
         'finding11-quiet-empty-and-current-report': async page => {

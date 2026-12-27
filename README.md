@@ -25,33 +25,19 @@ Dialogs, storage recovery/backup, portfolio exports/archives, and photo cropping
 
 Before using the tool, you will need:
 
-- An OpenRouter API key
+- An OpenAI or OpenRouter API key for full assessments and photos
 - A static host such as GitHub Pages
 
 ## Setup
 
-### 1. OpenRouter API key
+### 1. AI access
 
-This tool uses OpenRouter for AI analysis.
+Open Settings on a trusted private device. Enter one or both keys.
 
-All AI requests use [Gemini Flash Latest](https://openrouter.ai/~google/gemini-flash-latest) (`~google/gemini-flash-latest`), including writing feedback, image text extraction, and handwriting assessment. OpenRouter automatically resolves this alias to the latest Gemini Flash release, so the underlying version and pricing can change. Failed requests retry the same model; there are no alternate-model fallbacks. Older saved model preferences are ignored.
+- **OpenAI** uses [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) for writing, transcription and handwriting feedback. Create a [restricted project key](https://platform.openai.com/api-keys) with permission to write Chat Completions. If you have a [monthly API grant](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions), choose a project in the linked organization. Check Billing for your balance. Paid usage can continue after credits run out.
+- **OpenRouter** uses [Gemini Flash Latest](https://openrouter.ai/~google/gemini-flash-latest). Enter an [OpenRouter key](https://openrouter.ai/settings/keys) for backup or to use Gemini alone. Leave this field empty to keep requests on OpenAI only.
 
-Steps:
-
-1. Go to https://openrouter.ai/
-2. Sign in or create an account
-3. Open your account settings or API key page
-4. Create a new API key
-5. Copy the key
-6. Open the Writing Feedback Tool
-7. Click the Settings gear
-8. Paste the key into the "OpenRouter API Key" field
-
-Notes:
-
-- The API key is saved in this browser only
-- Each teacher can use their own key without editing the code
-- The API key is not shared with other users or browsers
+With both keys, OpenAI goes first. If it rejects the key or returns a billing or rate limit, the app sends that step and the rest of the task to OpenRouter. The next task starts with OpenAI again. A timeout or connection failure can happen after billing, so the app leaves that retry to you.
 
 ### 2. Google Sign-In, grading records, and portfolios
 
@@ -121,8 +107,7 @@ Both must exactly match the deployed site.
 
 The Settings panel includes:
 
-- OpenRouter API Key
-- Gemini Flash Latest (fixed model)
+- OpenAI and OpenRouter API keys
 - Grammar strictness
 - Target word count
 - The option to assess script quality
@@ -131,12 +116,12 @@ Important:
 
 - The OpenRouter API key is stored in the browser
 - Google Sign-In is configured in the code
-- Teachers only need to enter their own OpenRouter API key
+- The OpenAI key clears when you leave or reload the page
 
 ## Basic usage
 
 1. Open the tool
-2. Add your OpenRouter API key in Settings
+2. Add your preferred API key in Settings
 3. Set your writing options
 4. Enter or upload student writing
 5. Run the analysis
@@ -170,19 +155,14 @@ Check the following:
 
 Check the following:
 
-- Your OpenRouter API key is valid
-- The API key was pasted into Settings correctly
-- Gemini Flash Latest is available through OpenRouter
-- Your browser is allowing local storage
-- Your OpenRouter account has enough credits and access for Gemini Flash Latest
+- The selected provider's key is in the correct field in Settings
+- Your account has model access and available credit
+- You entered your OpenAI key again after reloading, if needed
+- Your browser allows storage for OpenRouter settings
 
 ## Security note
 
-Because this is a browser-based tool:
-
-- Treat your OpenRouter API key as private
-- Do not share screenshots that reveal your key
-- Remember that settings are stored locally in the browser you are using
+This static app calls providers directly. Scripts running on the page and privileged browser extensions can read keys. Use a dedicated, restricted key on a trusted device and revoke it if exposed. OpenAI [recommends a backend](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) for protecting keys. Never embed a shared credential in the site. The app keeps the OpenAI key in page memory and the OpenRouter key in browser session storage unless you choose to remember it. Neither key belongs in a report or a synced setting.
 
 ## Local regression tests
 

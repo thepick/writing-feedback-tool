@@ -3525,7 +3525,7 @@
         <div class="control-actions">
             <button id="setupAiAction" type="button" class="secondary-btn" onclick="openAiSetup()">Set up AI access</button>
         </div>
-        <details data-dismiss><summary>Help and privacy</summary><p>Short samples receive practice feedback without a key. Full scoring and photo extraction require AI access. Drive is optional for analysis. Save on this device for a local copy. Connect Drive to sync between devices. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p><p>Type or paste writing, or upload a photo and check the extracted text. Analyze, review the strength and goal, then preview or save. Writing and photos are sent to OpenRouter and the selected AI service only when you request analysis or extraction. Text drafts remain in this browser; reattach photos after reload.</p>
+        <details data-dismiss><summary>Help and privacy</summary><p>Short samples receive practice feedback without a key. Full scoring and photo extraction require AI access. Drive is optional for analysis. Save on this device for a local copy. Connect Drive to sync between devices. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p><p>Type or paste writing, or upload a photo and check the extracted text. Analyze, review the strength and goal, then preview or save. Analysis and extraction send writing or photos to OpenAI or, if configured, OpenRouter and its model provider. Text drafts remain in this browser; reattach photos after reload.</p>
             <button type="button" class="secondary-btn close-panel" onclick="closeDisclosure(this.closest('details'))">Close help</button>
         </details>
     </aside>
@@ -3729,7 +3729,7 @@
                             <button type="button" class="secondary-btn" id="analysisSettings" onclick="openAiSetup()">Open settings</button>
                         </div>
                         <p id="analysisShortcutHint" class="small-note">Shortcut: Ctrl+Enter (Windows) or Cmd+Enter (Mac) to analyze.</p>
-                        <div class="small-note">Use Settings to add or change your OpenRouter API key on this browser.</div>
+                        <div class="small-note" role="status" id="aiProviderStatus">Add an OpenAI or OpenRouter key in Settings.</div>
                     </div>
                 </section>
             </div><!-- /left-col -->
@@ -3944,22 +3944,22 @@
     <div class="settings-drawer-body">
         <!-- AI & Authentication Section -->
         <div class="settings-section">
-            <div class="settings-section-title">AI & Authentication</div>
+            <div class="settings-section-title">AI access</div>
+            <p id="fixedModelDescription" class="settings-help-text">OpenAI goes first. If it rejects your key or hits a billing or rate limit, OpenRouter sends the task to Gemini Flash.</p>
+            <label for="openAiKeyInput">OpenAI API key (preferred)</label>
+            <input id="openAiKeyInput" type="password" placeholder="Paste your OpenAI project key" autocomplete="off" spellcheck="false" aria-describedby="openAiKeyHelp apiKeyError">
+            <button type="button" class="secondary-btn settings-inline-btn" id="clearOpenAiKey">Clear OpenAI key</button>
+            <p id="openAiKeyHelp" class="settings-help-text">Use a <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">restricted project key</a> on a private device. This page can read it. Reloading clears it. GPT-5.4 mini can incur charges after credits run out.</p>
 
-            <label for="apiKeyInput">OpenRouter API Key</label>
+            <label for="apiKeyInput">OpenRouter API key (optional)</label>
             <input id="apiKeyInput" type="password" placeholder="Paste your OpenRouter API key here" autocomplete="off" aria-describedby="apiKeyHelp apiKeyError">
             <p id="apiKeyError" class="field-error" role="alert" hidden></p>
             <button type="button" class="secondary-btn settings-inline-btn" id="toggleApiKeyBtn">Show API Key</button>
             <label class="checkbox-row" for="rememberApiKeyOnDevice">
                 <input id="rememberApiKeyOnDevice" type="checkbox">
-                <span>Remember API key on this private device</span>
+                <span>Remember OpenRouter key on this private device</span>
             </label>
-            <div id="apiKeyHelp" class="settings-help-text">By default, the key is kept only for this browser session. Enable this only on a private, secure device.</div>
-            <p class="settings-help-text"><a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">Get an OpenRouter API key</a>. Your OpenRouter account covers AI usage. <a href="privacy.html" target="_blank" rel="noopener">How writing and photos are used</a>.</p>
-
-
-            <label for="modelSelect">AI Model</label>
-            <p id="fixedModelDescription" class="settings-help-text">Gemini Flash Latest is the fixed model used for writing analysis.</p>
+            <p id="apiKeyHelp" class="settings-help-text">Without an OpenAI key, all AI requests use your <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">OpenRouter key</a>. By default it lasts for this session. <a href="privacy.html" target="_blank" rel="noopener">Writing and photo privacy</a>.</p>
             <select id="modelSelect" disabled hidden>
                 <option value="~google/gemini-flash-latest" selected>Gemini Flash Latest</option>
             </select>
@@ -4075,17 +4075,17 @@ window.addEventListener('error', function(event) {
 <script src="js/app/storage-recovery.js?v=b4d184009d4f" integrity="sha256-tNGEAJ1PKVjO2u5JzITkcLP6m8yzHuHKZ9+b35SQyak="></script>
 <script src="js/app/portfolio-store.js?v=543d631b4fc0" integrity="sha256-VD1jG0/AbVoix2OoAT129SRMBofxypMaz9IBw9CO6Dk="></script>
 <script src="js/app/10-neatness.js?v=4db0538265e2" integrity="sha256-TbBTgmXiWQuTltfq/5KAGtk/NarSV3xnBUdeMOpEqYw="></script>
-<script src="js/app/00-storage-sync-patches.js?v=6d3f4b93be70" integrity="sha256-bT9Lk75wR/LWQ/FAS9F5PSXZ+lijH6PGBvjggs4GH+k="></script>
+<script src="js/app/00-storage-sync-patches.js?v=6c02c6d39f62" integrity="sha256-bALG059ie4cIn9v/SxLN7JkqWqzyPaMrnO8Q9cIplZo="></script>
 <script src="js/app/portfolio-export.js?v=24856f6cf5b4" integrity="sha256-JIVvbPW0KJ3do1CFfkamrDlCUMzYGvHBkgfAV0wPwNw="></script>
 <script src="js/app/20-text-metrics.js?v=97ca3cdac0ae" integrity="sha256-l8o82sCuFuGHGFW5xM3j8N5wEjGzuZ7Ey8p41rLix4A="></script>
 <script src="js/app/21-diff-engine.js?v=187e4395cdf8" integrity="sha256-GH5Dlc34GwQvz6UV86xxNy+y+ebzb7/2v/Gwmo6hmnQ="></script>
-<script src="js/app/22-openrouter-client.js?v=14e08ae360eb" integrity="sha256-FOCK42DrYKmzOySC184Sgwu29RosnOdn/fg4uYCMSs0="></script>
+<script src="js/app/22-openrouter-client.js?v=6dc2b1528b67" integrity="sha256-bcKxUotnXfnLmO8HOE4yTX/uxXzM7JsLbekAYisnxwc="></script>
 <script src="js/app/23-feedback-wording.js?v=fdb8de83735b" integrity="sha256-/bjeg3NbPtvMjyZlL1871DJgEqMH5SNI2KVylSzEhw4="></script>
-<script src="js/app/24-feedback-parsing.js?v=25e9da5989e0" integrity="sha256-JenaWYngVGRRneshFeTbc3AJUgjaYDPzAX9MQ9XrbcM="></script>
+<script src="js/app/24-feedback-parsing.js?v=150c840f57fb" integrity="sha256-FQyED1f7ue97PKztNRVkYoMwFmL8+Axcml42iYVBTsg="></script>
 <script src="js/app/25-writing-titles.js?v=566e74258dc0" integrity="sha256-Vm50JY3AMTGJsikMa8qVMsgllXZnWc3C90Z26O9Oy70="></script>
 <script src="js/app/student-identity.js?v=e328e68777f9" integrity="sha256-4yjmh3f5Aoj/rsjAECxw1AX+QqFJJtUQfdT3V2vtyq0="></script>
 <script src="js/app/writing-drafts.js?v=61aef547eca0" integrity="sha256-Ya71R+ygtc4XbsfxsUwZaFVAL/Hy5L/IyHis+8gCrrI="></script>
-<script src="js/app/assessment.js?v=656deaf35160" integrity="sha256-ZW3q81FghlSISLx/9zcuxkech2Ol7C7CK5o0yeUD+hI="></script>
+<script src="js/app/assessment.js?v=cfd47f5a5a81" integrity="sha256-z9R/WlqBpFI/+4tugANGMXRyjm3bwKH6GalyYkeGaqM="></script>
 <script src="js/app/portfolio-workspace.js?v=9fcc96129296" integrity="sha256-n8yWEpKWrFVWn3z3XYv809NSu3C42bAFUc4b5mN13gY="></script>
 <script src="js/app/portfolio-peer.js?v=8fa5f24faee9" integrity="sha256-j6XyT67pAjdp2E27HuKfWrnHsh96K3IAIbPv6qrwX38="></script>
 <script src="js/app/portfolio-conversion.js?v=83b341d0e610" integrity="sha256-g7NB0OYQIT6xhJxUVtSVc5JvChgf/vShXPYeDgsLY3g="></script>
@@ -4126,6 +4126,6 @@ window.addEventListener('error', function(event) {
 
 <script src="js/app/99-lightbox.js?v=d38fba47057e" integrity="sha256-04+6RwV+Co3FOLCTGkloboTvS0e0Sh/rh9xpQWvw2Oo="></script>
 
-<script src="js/app/10-main-app.js?v=070f78334df5" integrity="sha256-Bw94M031MldR9Ch+18PcV7+ToObrQBn3/5DMfQbL2Uw="></script>
+<script src="js/app/10-main-app.js?v=d211a2fd223c" integrity="sha256-0hGi/SI8zdq3kyHPdj+bXGdcu5nO8DWr1pKkzRawlI8="></script>
 
 </body></html>
