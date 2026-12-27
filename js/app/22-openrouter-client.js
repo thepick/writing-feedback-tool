@@ -136,7 +136,7 @@ function openAiRejection(reply) {
     if (status === 429) {
         var error;
         try { error = JSON.parse(reply.text)?.error; } catch (_) {}
-        if (error?.code === 'insufficient_quota' || error?.type === 'insufficient_quota') status = 402;
+        if (error?.code === 'credit_balance_exhausted' || error?.code === 'insufficient_quota' || error?.type === 'insufficient_quota') status = 402;
     }
     if (status === 401) return openRouterFailure('OpenAI rejected your API key.', {status});
     if (status === 402) return openRouterFailure('Check your OpenAI credit balance.', {status});

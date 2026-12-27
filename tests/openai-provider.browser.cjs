@@ -65,7 +65,7 @@ const local = require('./support/local-app-route');
         assert.equal(full.policy.ocrModel, null);
         assert(full.calls.every(c => c.url === 'https://api.openai.com/v1/chat/completions' && c.body.store === false));
         assert(await page.evaluate(async () => {
-            replies.push([429,{error:{code:'insufficient_quota',message:'PRIVATE ERROR'}}]);
+            replies.push([429,{error:{code:'credit_balance_exhausted',message:'PRIVATE ERROR'}}]);
             try { await callOpenRouter('', 'direct only'); }
             catch (error) { return error.status === 402 && /OpenAI credit balance/.test(error.message) && !error.message.includes('PRIVATE'); }
         }));
@@ -109,7 +109,7 @@ const local = require('./support/local-app-route');
             assert(!JSON.stringify(call).includes(primary ? backup : direct));
         }
         assert.equal(report.policy?.model, 'gpt-5.4-mini + ~google/gemini-flash-latest');
-        assert.match(report.status, /OpenRouter/);
+        assert.match(report.status, /OpenAI credit balance.*OpenRouter/);
         assert(!report.saved.includes(direct) && !report.saved.includes('PRIVATE ERROR'));
         const pages = await page.evaluate(async url => {
             calls.length = 0;
