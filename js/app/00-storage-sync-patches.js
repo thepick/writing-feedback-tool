@@ -7758,10 +7758,10 @@ function buildSessionFeedbackSummary(analysisData) {
     var detailed = analysisData && analysisData.detailed ? analysisData.detailed : {};
     var genreInfo = normalizeWritingGenreInfo((analysisData && analysisData.writingGenre) || detailed.writingGenre || currentWritingGenreInfo || {});
     return {
-        strength: sanitizeGenreReferenceInFeedback(detailed.strength || '', genreInfo),
-        nextTime: sanitizeGenreReferenceInFeedback(normalizeGrowGoalStrategyForSentence(detailed.nextTime || ''), genreInfo),
-        growGoal: sanitizeGenreReferenceInFeedback(detailed.growGoal || '', genreInfo),
-        closing: detailed.keepWriting || sanitizeGenreReferenceInFeedback(buildEncouragingClosing(analysisData || { detailed: detailed, categoryScores: {} }), genreInfo),
+        strength: detailed.strength || '',
+        nextTime: detailed.nextTime || '',
+        growGoal: detailed.growGoal || '',
+        closing: detailed.keepWriting || '',
         writingGenre: genreInfo
     };
 }
@@ -7776,11 +7776,11 @@ function buildPortfolioDetailedFeedback(analysisData) {
         writingGenre: genreInfo,
         categories: {},
         growGoal: {
-            strength: sanitizeGenreReferenceInFeedback(detailed.strength || '', genreInfo),
+            strength: detailed.strength || '',
             strengthCategory: detailed.strengthCategory || '',
-            growGoal: sanitizeGenreReferenceInFeedback(detailed.growGoal || '', genreInfo),
-            nextTime: sanitizeGenreReferenceInFeedback(normalizeGrowGoalStrategyForSentence(detailed.nextTime || ''), genreInfo),
-            closing: sanitizeGenreReferenceInFeedback(detailed.keepWriting || buildEncouragingClosing(analysisData || { detailed: detailed, categoryScores: categoryScores }), genreInfo)
+            growGoal: detailed.growGoal || '',
+            nextTime: detailed.nextTime || '',
+            closing: detailed.keepWriting || ''
         }
     };
 
@@ -7808,13 +7808,13 @@ function buildPortfolioDetailedFeedback(analysisData) {
         }
         output.categories[key] = {
             score: savedScore,
-            teacherComment: sanitizeGenreReferenceInFeedback(feedback && feedback.teacherComment ? feedback.teacherComment : (source.teacherComment || source.evidence || ''), genreInfo),
-            noticeRows: (feedback && feedback.noticeRows ? feedback.noticeRows.slice(0, 8) : (Array.isArray(source.noticeRows) ? source.noticeRows.slice(0, 8) : normalizeNoticeRows(source.noticeRows || source.patternNotes || []))).map(function(row) {
+            teacherComment: feedback ? feedback.teacherComment : '',
+            noticeRows: (feedback && feedback.noticeRows ? feedback.noticeRows.slice(0, 8) : (Array.isArray(source.noticeRows) ? source.noticeRows.slice(0, 8) : [])).map(function(row) {
                 row = row || {};
-                return { area: row.area || '', comment: sanitizeGenreReferenceInFeedback(row.comment || '', genreInfo) };
+                return { area: row.area || '', comment: row.comment || '' };
             }),
-            growthTip: sanitizeGenreReferenceInFeedback(feedback && feedback.growthTip ? feedback.growthTip : (source.growthTip || ''), genreInfo),
-            evidence: sanitizeGenreReferenceInFeedback(source.evidence || '', genreInfo)
+            growthTip: feedback ? feedback.growthTip : '',
+            evidence: source.evidence || ''
         };
     });
 
@@ -8438,11 +8438,11 @@ function getPortfolioFeedbackCategoryOrder(detailedFeedback, session) {
 }
 
 function renderPortfolioFeedbackRows(rows) {
-    rows = normalizeNoticeRows(rows || []);
-    if (!rows.length) return '<div class="portfolio-feedback-text">No detailed notes were saved for this part.</div>';
+    rows = (Array.isArray(rows) ? rows : []).filter(function(row) { return row && (row.area || row.comment); });
+    if (!rows.length) return '';
     var html = '<table class="portfolio-feedback-table"><thead><tr><th>Area</th><th>Comment</th></tr></thead><tbody>';
     for (var i = 0; i < rows.length; i++) {
-        html += '<tr><td>' + escapeHtml(cleanFeedbackDisplay(rows[i].area || 'Overall')) + '</td><td>' + renderMarkdownBold(rows[i].comment || 'No detailed note available yet.') + '</td></tr>';
+        html += '<tr><td>' + escapeHtml(rows[i].area || '') + '</td><td>' + renderMarkdownBold(rows[i].comment || '') + '</td></tr>';
     }
     html += '</tbody></table>';
     return html;
@@ -8451,15 +8451,17 @@ function renderPortfolioFeedbackRows(rows) {
 function renderPortfolioFeedbackCategoryBlock(key, item, isOpen) {
     item = item || {};
     var scoreText = getNumericAssessmentScore(item.score) != null ? String(item.score) + '/10' : 'Not scored';
-    var teacherComment = distinctTeacherSentences(item.teacherComment || item.evidence, item.noticeRows || []).join(' ') || 'No teacher comment was saved for this category.';
-    var growthTip = item.growthTip || 'No growth tip was saved for this category.';
+    var sections = [];
+    if (item.teacherComment) sections.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Teacher Comment</span><div class="portfolio-feedback-text">' + renderMarkdownBold(item.teacherComment) + '</div></div>');
+    if (item.evidence) sections.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Evidence</span><div class="portfolio-feedback-text">' + renderMarkdownBold(item.evidence) + '</div></div>');
+    var rows = renderPortfolioFeedbackRows(item.noticeRows || []);
+    if (rows) sections.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">What I noticed</span>' + rows + '</div>');
+    if (item.growthTip) sections.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Growth Tip</span><div class="portfolio-feedback-text">' + renderMarkdownBold(item.growthTip) + '</div></div>');
     return ''
         + '<details class="portfolio-feedback-category"' + (isOpen ? ' open' : '') + '>'
         + '<summary>' + escapeHtml(key) + ' - ' + escapeHtml(scoreText) + '</summary>'
         + '<div class="portfolio-feedback-category-body">'
-        + '<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Teacher Comment</span><div class="portfolio-feedback-text">' + renderMarkdownBold(teacherComment) + '</div></div>'
-        + '<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">What I noticed</span>' + renderPortfolioFeedbackRows(item.noticeRows || []) + '</div>'
-        + '<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Growth Tip</span><div class="portfolio-feedback-text">' + renderMarkdownBold(growthTip) + '</div></div>'
+        + sections.join('')
         + '</div>'
         + '</details>';
 }
@@ -8474,7 +8476,7 @@ function renderPortfolioGrowGoalBlock(detailedFeedback, fallbackSummary) {
     var parts = [];
     if (strength) parts.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Writing Strength</span><div class="portfolio-feedback-text">' + renderMarkdownBold(strength) + '</div></div>');
     if (growGoal) parts.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Grow Goal</span><div class="portfolio-feedback-text">' + renderMarkdownBold(growGoal) + '</div></div>');
-    if (nextTime) parts.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Try This Next Time</span><div class="portfolio-feedback-text">' + renderMarkdownBold(normalizeGrowGoalStrategyForSentence(nextTime)) + '</div></div>');
+    if (nextTime) parts.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Try This Next Time</span><div class="portfolio-feedback-text">' + renderMarkdownBold(nextTime) + '</div></div>');
     if (closing) parts.push('<div class="portfolio-feedback-section"><span class="portfolio-feedback-label">Keep Writing</span><div class="portfolio-feedback-text">' + renderMarkdownBold(closing) + '</div></div>');
     if (!parts.length) return '';
     return '<div class="portfolio-feedback-goal"><h3 class="portfolio-feedback-title" style="font-size:1rem;margin-bottom:10px;">Grow Goal Selection</h3>' + parts.join('') + '</div>';
@@ -8644,7 +8646,7 @@ function renderWftPortfolioSessionMetaHtml(sess) {
 
 function renderWftPortfolioTeacherNotesHtml(feedback) {
     var notes = [feedback.strength ? ('Strength: ' + feedback.strength) : '', feedback.nextTime ? ('Next step: ' + feedback.nextTime) : '', feedback.growGoal ? ('Goal: ' + feedback.growGoal) : '', feedback.closing ? ('Encouragement: ' + feedback.closing) : ''];
-    return renderSimpleMarkdown(notes.filter(Boolean).map(cleanFeedbackDisplay).join('\n\n') || 'No notes saved.');
+    return renderSimpleMarkdown(cleanFeedbackDisplay(notes.filter(Boolean).join('\n\n')));
 }
 
 function renderWftPortfolioSessionActionsHtml(name, sess, si) {
@@ -8661,7 +8663,7 @@ function practicePortfolioNote() {
 function renderPracticePortfolioContent(session) {
     var text = session.originalText || '';
     return '<div class="session-practice"><h5>Original Writing</h5><pre>' + escapeHtml(text) + '</pre>'
-        + '<p>' + practicePortfolioNote() + '</p><p><strong>' + escapeHtml(practiceRevisionQuestion(text)) + '</strong></p></div>';
+        + '<p>' + practicePortfolioNote() + '</p></div>';
 }
 
 function renderWftPortfolioSessionCardHtml(name, sess, si) {
@@ -8678,7 +8680,7 @@ function renderWftPortfolioSessionCardHtml(name, sess, si) {
     var detailedFeedbackButtonHtml = '<div class="session-feedback-actions"><button type="button" class="btn-view-detailed-feedback" data-student="' + escapeHtml(name) + '" data-session="' + escapeHtml(sessionId) + '" onclick="openPortfolioDetailedFeedback(this.dataset.student, this.dataset.session)">View Detailed Feedback</button></div>';
     var feedback = sess.feedbackSummary || {};
     var detailedGoal = sess.detailedFeedback && sess.detailedFeedback.growGoal ? sess.detailedFeedback.growGoal : {};
-    var nextGoal = feedback.growGoal || feedback.nextTime || detailedGoal.growGoal || detailedGoal.nextTime || 'No next goal saved.';
+    var nextGoal = feedback.growGoal || feedback.nextTime || detailedGoal.growGoal || detailedGoal.nextTime || '';
     var imageStripHtml = '';
     if (sess.images && sess.images.length) {
         imageStripHtml = '<div class="session-photo-strip">' + sess.images.map(function(image) {
@@ -8692,7 +8694,7 @@ function renderWftPortfolioSessionCardHtml(name, sess, si) {
     return '<div class="session-card">'
         + '<details class="portfolio-session-details"><summary class="portfolio-session-summary">'
         + renderWftPortfolioSessionHeaderHtml(sess, scoreColor)
-        + '<span class="session-next-goal">' + (practice ? 'Practice only' : '<strong>Next goal:</strong> ' + escapeHtml(cleanFeedbackDisplay(nextGoal))) + '</span>'
+        + (practice ? '<span class="session-next-goal">Practice only</span>' : (nextGoal ? '<span class="session-next-goal"><strong>Next goal:</strong> ' + escapeHtml(cleanFeedbackDisplay(nextGoal)) + '</span>' : ''))
         + (practice ? '<span class="practice-excerpt">' + escapeHtml(practiceEntryLabel(sess)) + '</span>' : '')
         + '</summary><div class="portfolio-session-body">'
         + renderWftPortfolioSessionMetaHtml(sess)
@@ -8703,7 +8705,7 @@ function renderWftPortfolioSessionCardHtml(name, sess, si) {
         + '<div class="session-artifact-box"><h5>Corrected Writing</h5>'
         + (correctionNote(sess.assessment) ? '<p>' + escapeHtml(correctionNote(sess.assessment)) + '</p>' : '')
         + '<div class="session-rich-html corrected-writing-html">' + getPortfolioCorrectedHtml(sess) + '</div></div>'
-        + '<div class="session-artifact-box"><h5>Teacher Notes</h5><div class="session-rich-html">' + renderWftPortfolioTeacherNotesHtml(feedback) + '</div></div>'
+        + (feedback.strength || feedback.nextTime || feedback.growGoal || feedback.closing ? '<div class="session-artifact-box"><h5>Teacher Notes</h5><div class="session-rich-html">' + renderWftPortfolioTeacherNotesHtml(feedback) + '</div></div>' : '')
         + '</div>')
         + imageStripHtml
         + '<div class="session-remove-action"><button type="button" class="btn-delete" data-student="' + escapeHtml(name) + '" data-session="' + escapeHtml(sessionId) + '" onclick="deletePortfolioSession(this.dataset.student, this.dataset.session)">Remove from Portfolio</button></div>'

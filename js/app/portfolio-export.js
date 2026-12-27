@@ -169,7 +169,7 @@ function getSessionCorrectedText(session) {
 
 function sessionExportCoaching(session) {
     if (isPracticeNotebook(session)) {
-        return { strength: '', nextTime: practiceRevisionQuestion(getSessionOriginalText(session)), growGoal: '' };
+        return { strength: '', nextTime: '', growGoal: '' };
     }
     var current = session.feedbackSummary || {};
     var older = session.feedback || {};
@@ -329,7 +329,7 @@ function buildStudentPortfolioSessionHtml(sess, photos) {
 
     // Feedback notes
     var feedbackText = buildSessionExportFeedbackText(sess);
-    var notesContent = feedbackText ? renderSimpleMarkdown(feedbackText) : '<em>No notes saved.</em>';
+    var notesContent = feedbackText ? renderSimpleMarkdown(feedbackText) : '';
 
     // Corrected HTML (use the same helper as the in-app portfolio when available)
     var correctedDisplayHtml = '';
@@ -361,7 +361,7 @@ function buildStudentPortfolioSessionHtml(sess, photos) {
     var note = correctionNote(sess.assessment);
     if (note) html += '<p>' + escapeHtml(note) + '</p>';
     html += '<div class="artifact-box"><h5>Corrected Writing</h5><div class="rich-html corrected-writing-html">' + correctedDisplayHtml + '</div></div>';
-    html += '<div class="artifact-box"><h5>Teacher Notes</h5><div class="rich-html">' + notesContent + '</div></div>';
+    if (notesContent) html += '<div class="artifact-box"><h5>Teacher Notes</h5><div class="rich-html">' + notesContent + '</div></div>';
     html += '</div>';
 
     html += buildStudentPortfolioPhotosHtml(sess, photos);
