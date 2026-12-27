@@ -6610,6 +6610,7 @@ function refreshAiStatus() {
     var message = direct ? 'OpenAI · GPT-5.4 mini' + (router ? ' · OpenRouter backup' : '')
         : router ? 'OpenRouter · Gemini Flash' : 'Add an OpenAI or OpenRouter key in Settings.';
     if ((direct && !validOpenAiFormat(direct)) || looksLikeOpenAiKey(router)) message = 'Check your API keys in Settings.';
+    if (!direct && wftOpenAiReadFailed) message = 'Could not read the saved OpenAI key. Check Settings.';
     if (status.textContent !== (aiBackupNotice || message)) status.textContent = aiBackupNotice || message;
     return !!(direct || router);
 }
@@ -7057,6 +7058,10 @@ function showWritingAnalysisFailure(context, e) {
     else if (!isCurrentWritingContext(context.input)) message = "Writing changed. Analyze the current writing again.";
     else if (JSON.stringify(context.policy) !== JSON.stringify(captureAssessmentPolicy())) message = "Assessment settings changed. Analyze the current writing again.";
     else if (/Pending report changed/.test(message)) message = PENDING_CHANGED_NOTICE;
+    else if (e.kind === 'key-read') {
+        settings = true;
+        message = 'Could not read your saved OpenAI key. Enter it again or clear it in Settings.';
+    }
     else if (/could not be saved/i.test(message)) message = "Your key could not be saved. Keep this tab open and check browser storage.";
     else if (e.status === 401 || /No API key found|OpenRouter error 401|Authentication failed/i.test(message)) {
         settings = true;
@@ -7438,7 +7443,16 @@ if (assessScriptQualityInput) {
 var apiKeyInput = document.getElementById("apiKeyInput");
 var toggleApiKeyBtn = document.getElementById("toggleApiKeyBtn");
 var openAiKeyInput = document.getElementById('openAiKeyInput');
+var rememberOpenAiKey = document.getElementById('rememberOpenAiKeyOnDevice');
+rememberOpenAiKey.addEventListener('change', function() {
+    if (!rememberOpenAiKey.checked || getOpenAiKey()) saveOpenAiKey();
+    refreshTeacherWorkflow();
+});
 function updateAiKeys(event) {
+    if (event.target === openAiKeyInput && rememberOpenAiKey.checked) {
+        if (!getOpenAiKey()) rememberOpenAiKey.checked = false;
+        saveOpenAiKey();
+    }
     var error = document.getElementById('apiKeyError');
     var direct = getOpenAiKey(), router = getApiKeyInputValue();
     var wrongDirect = direct && !validOpenAiFormat(direct);
@@ -7456,13 +7470,18 @@ function updateAiKeys(event) {
 }
 apiKeyInput.addEventListener('input', updateAiKeys);
 openAiKeyInput.addEventListener('input', updateAiKeys);
-document.getElementById('clearOpenAiKey').addEventListener('click', function() {
+document.getElementById('clearOpenAiKey').addEventListener('click', function(event) {
     openAiKeyInput.value = '';
-    openAiKeyInput.dispatchEvent(new Event('input'));
+    rememberOpenAiKey.checked = false;
+    saveOpenAiKey();
+    updateAiKeys(event);
     openAiKeyInput.focus();
 });
 window.addEventListener('pagehide', function() { openAiKeyInput.value = ''; });
-window.addEventListener('pageshow', function() { showAiBackup(''); });
+window.addEventListener('pageshow', function(event) {
+    if (event.persisted) restoreOpenAiKey();
+    showAiBackup('');
+});
 var rememberApiKeyOnDeviceInput = document.getElementById("rememberApiKeyOnDevice");
 if (rememberApiKeyOnDeviceInput) {
     rememberApiKeyOnDeviceInput.addEventListener("change", function() {
