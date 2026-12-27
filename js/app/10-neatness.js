@@ -19,7 +19,7 @@ Use exactly one source type:
 - MIXED = both typed/printed text and student handwriting are visible, and there is enough student handwriting to judge fairly.
 - NOT_SCORABLE = too blurry, cropped, dark, blocked, or there is not enough student handwriting to judge fairly.
 
-Compare several instances of the same letter or word. Identical shapes, spacing and alignment can indicate a handwriting font. Ruled lines, slanted letters or a paper background alone do not prove handwriting.
+Compare repeated instances of letters and words across the page. Look closely at curves, joins, widths and spacing. Identical shapes that repeat even on a slanted or uneven baseline are evidence of a handwriting font. Ruled lines, slanted letters or a paper background alone do not prove handwriting.
 Classify simulated handwriting and handwriting fonts as TYPED_OR_PRINTED. If you cannot tell whether there is enough genuine handwriting, use NOT_SCORABLE. Give one visible reason for your choice.
 
 If the source type is TYPED_OR_PRINTED, do not score neatness. Handwriting neatness is not assessed for typed or printed work.
@@ -87,10 +87,11 @@ Final 1-5 = (Letter Formation x 0.20) + (Spacing x 0.15) + (Staying on the Line 
 Round the weighted 1-5 score to the nearest whole number, then convert it to the app's 10-point scale by multiplying by 2.
 Examples: 5/5 = 10/10, 4/5 = 8/10, 3/5 = 6/10, 2/5 = 4/10, 1/5 = 2/10.
 
-Speak directly to the child in plain American English, as you would while looking at the page together. Be warm and honest. Point to one visible detail. Give one small action the child can try.
-Reread every comment, including the source reason, overall observation and tip. Cut stock praise, filler, technical terms and repeated points. Do not list mistakes. Keep the required score labels and format unchanged.
-Avoid technical handwriting terms. Use everyday words like: "your letters", "easy to read", "spaces between words", "staying on the line", "paragraphs", "margin", "using the space on each line", "cross-outs", "messy marks", "shaky lines", etc.
-If the photo is blurry, cropped, too dark, or does not show enough handwriting to score fairly, use "Missing" rather than guessing.
+The Source Type Reason is for the teacher only. Explain the visible evidence for your classification.
+For HANDWRITTEN or MIXED work you can score, write a Teacher Comment and a Growth Tip in plain American English directly to the child.
+Point to a specific word, letter or location on the page and explain how it helps or affects reading. Give one practical action tied to that observation.
+Reread every comment. Cut stock praise, filler, technical terms and repeated points. Keep each response on its own line. Never copy the bracketed instructions.
+For TYPED_OR_PRINTED, NOT_SCORABLE or insufficient evidence, write Missing for the scores and leave Teacher Comment and Growth Tip empty. Do not give feedback about handwriting.
 
 Use exactly this format:
 **Source Type:** [HANDWRITTEN, TYPED_OR_PRINTED, MIXED, or NOT_SCORABLE]
@@ -105,38 +106,9 @@ Use exactly this format:
 - Page Layout and Paragraphs: [score]/5 - [level name]
 
 **Quick Rubric:**
-- Neatness: [converted final score]/10 ([rounded final score]/5 - [level name]) - [one sentence describing the most noticeable thing you see in this student's handwriting overall]
-
-**Neatness Growth Tip:** [one short, specific tip written directly to the student about the single most important thing to work on]
-
-If the source type is TYPED_OR_PRINTED, use this exact scoring section:
-**Sub-scores:**
-- Letter Formation: Missing/5 - Not assessed
-- Spacing: Missing/5 - Not assessed
-- Staying on the Line: Missing/5 - Not assessed
-- Size Consistency: Missing/5 - Not assessed
-- Pen Control and Marks: Missing/5 - Not assessed
-- Page Layout and Paragraphs: Missing/5 - Not assessed
-
-**Quick Rubric:**
-- Neatness: Missing/10 - Neatness was not assessed because this sample appears to be typed or printed.
-**Neatness Growth Tip:** No handwriting score was added to the overall grade for this sample.
-
-Example for handwritten work:
-**Source Type:** HANDWRITTEN
-**Source Type Reason:** The image shows enough student handwriting to judge fairly.
-
-**Sub-scores:**
-- Letter Formation: 4/5 - Proficient
-- Spacing: 3/5 - Developing
-- Staying on the Line: 4/5 - Proficient
-- Size Consistency: 3/5 - Developing
-- Pen Control and Marks: 4/5 - Proficient
-- Page Layout and Paragraphs: 3/5 - Developing
-
-**Quick Rubric:**
-- Neatness: 8/10 (4/5 - Proficient) - Most of your letters are easy to read, but some words need clearer spaces between them.
-**Neatness Growth Tip:** Try leaving a finger-width gap between each word so your writing is easier to read.`;
+- Neatness: [converted final score]/10
+**Teacher Comment:** [specific observation for the child, or blank]
+**Growth Tip:** [specific next step for the child, or blank]`;
 
     try {
         var response = await callOpenRouterImage(model, prompt, assessmentImageUrl);
@@ -169,26 +141,17 @@ function parseNeatnessSourceType(responseText) {
 }
 
 function parseNeatnessSourceReason(responseText) {
-    var text = String(responseText || '').replace(/\*\*/g, '');
-    var reasonMatch = text.match(/(?:\*\*)?Source\s*Type\s*Reason(?:\*\*)?\s*:\s*([^\n]+)/i);
-    return reasonMatch ? reasonMatch[1].trim() : '';
+    return readFeedbackLine(String(responseText || ''), 'Source[ \\t]*Type[ \\t]*Reason');
 }
 
 function buildUnscoredNeatnessResult(sourceType, reason) {
     sourceType = sourceType || 'NOT_SCORABLE';
-    reason = String(reason || '').trim();
-    if (!reason) {
-        if (sourceType === 'TYPED_OR_PRINTED') {
-            reason = 'Neatness was not assessed because this sample appears to be typed or printed.';
-        } else {
-            reason = 'Neatness was not assessed because there was not enough clear handwriting to score fairly.';
-        }
-    }
     return {
         quickRubric: {
             score: null,
-            reason: reason,
-            growthTip: 'No handwriting score was added to the overall grade for this sample.',
+            reason: '',
+            growthTip: '',
+            sourceReason: reason || '',
             subScores: {
                 letterFormation: null,
                 spacing: null,
@@ -200,7 +163,7 @@ function buildUnscoredNeatnessResult(sourceType, reason) {
             neatnessScoreFive: null,
             neatnessWeightedFive: null,
             sourceType: sourceType,
-            notAssessedReason: reason,
+            notAssessedReason: reason || '',
             scoreBasis: 'Skipped before scoring because the image source type was ' + sourceType + '.'
         }
     };
@@ -242,52 +205,7 @@ function buildNeatnessScoreMetrics(subScores) {
     return { subScores: subScores, weightedFive: weightedFive, roundedFive: roundedFive, computedTen: computedTen };
 }
 
-function buildMissingNeatnessResult(metrics, response, sourceType, sourceReason) {
-    if (metrics.computedTen == null && /Missing\s*\/10/i.test(response)) {
-        return buildUnscoredNeatnessResult(sourceType || 'NOT_SCORABLE', sourceReason || 'Neatness was not assessed because there was not enough clear handwriting to score fairly.');
-    }
-    return null;
-}
-
-function parseNeatnessFallback(response, metrics, sourceType, parsedGrowthTip) {
-    var rubric = {};
-    // Fallback: score present but observation was not in the expected format.
-    var scoreMatch = response.match(/(?:^|[^\w.,+-])((?:10|8|6|4|2))\s*\/10(?![\w]|[.,]\d)/i);
-    if (scoreMatch || metrics.computedTen != null) {
-        var score = metrics.computedTen != null ? metrics.computedTen : Number(scoreMatch[1]);
-        var sentenceMatch = response.match(/([^.\n]*(?:^|[^\w.,+-])(?:10|8|6|4|2)\s*\/10(?![\w]|[.,]\d)[^.\n]*\.?)/i);
-        var extractedReason = sentenceMatch ? sentenceMatch[0].replace(/^\s*[-*\d.]+\s*/, '').trim() : '';
-        var reason = extractedReason.length > 10 ? extractedReason : null;
-        rubric = {
-            score: score,
-            reason: reason,
-            growthTip: parsedGrowthTip,
-            subScores: metrics.subScores,
-            neatnessScoreFive: metrics.roundedFive,
-            neatnessWeightedFive: metrics.weightedFive,
-            sourceType: sourceType || 'HANDWRITTEN',
-            scoreBasis: metrics.computedTen != null ? 'Computed from handwriting sub-scores.' : 'Parsed from neatness response fallback.'
-        };
-    }
-    return rubric;
-}
-
-function parseMatchedNeatnessRubric(match, metrics, sourceType, parsedGrowthTip) {
-    var parsedTen = /missing/i.test(match[1]) ? null : Number(match[1]);
-    return {
-        score: metrics.computedTen != null ? metrics.computedTen : parsedTen,
-        reason: (match[2] || '').trim(),
-        growthTip: parsedGrowthTip,
-        subScores: metrics.subScores,
-        neatnessScoreFive: metrics.roundedFive,
-        neatnessWeightedFive: metrics.weightedFive,
-        sourceType: sourceType || 'HANDWRITTEN',
-        scoreBasis: metrics.computedTen != null ? 'Computed from handwriting sub-scores.' : 'Parsed from neatness response.'
-    };
-}
-
 function parseNeatnessAssessmentResponse(response) {
-    var rubric = {};
     var sourceType = parseNeatnessSourceType(response);
     var sourceReason = parseNeatnessSourceReason(response);
 
@@ -307,24 +225,29 @@ function parseNeatnessAssessmentResponse(response) {
 
     var metrics = buildNeatnessScoreMetrics(subScores);
 
-    // If the model did not provide a usable score, preserve the unscored state instead of guessing.
-    var missingResult = buildMissingNeatnessResult(metrics, response, sourceType, sourceReason);
-    if (missingResult) return missingResult;
-
-    // Parse the response - expected pattern: - Neatness: [score]/10 ([score]/5 - [level]) - [observation]
-    var match = response.match(/-\s*Neatness:\s*((?:10|8|6|4|2)|Missing)\s*\/10(?![\w]|[.,]\d)(?:\s*\([^)]*\))?\s*-\s*([^\n]+)/i);
-    var growthTipMatch = response.match(/\*\*Neatness Growth Tip:\*\*\s*([^\n]+)/i);
-    var parsedGrowthTip = growthTipMatch ? growthTipMatch[1].trim() : null;
-
-    if (match) {
-        rubric = parseMatchedNeatnessRubric(match, metrics, sourceType, parsedGrowthTip);
-    } else {
-        rubric = parseNeatnessFallback(response, metrics, sourceType, parsedGrowthTip);
+    if (metrics.computedTen == null && /Missing\s*\/10/i.test(response)) {
+        return buildUnscoredNeatnessResult(sourceType, sourceReason);
     }
 
-    if (rubric && (rubric.score !== undefined)) {
-        return { quickRubric: rubric };
-    }
-    return null;
+    // Earlier image replies included the observation on the score line.
+    var match = response.match(/^[ \t]*-[ \t]*Neatness:[ \t]*(10|8|6|4|2|Missing)[ \t]*\/10(?![\w]|[.,]\d)(?:[ \t]*\([^\r\n)]*\))?(?:[ \t]*-[ \t]*(.*))?/im);
+    var legacy = !match && response.match(/^[ \t]*(?:-[ \t]*)?(?:\*\*)?Neatness(?: result)?:(?:\*\*)?[ \t]*(10|8|6|4|2)[ \t]*\/10(?![\w]|[.,]\d)/im);
+    var score = metrics.computedTen ?? Number((match || legacy)?.[1]);
+    if (!Number.isFinite(score)) return null;
+
+    var comment = readFeedbackLine(response, '(?:Neatness )?Teacher Comment', feedbackFieldValue(match?.[2]));
+    return {
+        quickRubric: {
+            score,
+            reason: comment,
+            growthTip: readFeedbackLine(response, '(?:Neatness )?Growth Tip'),
+            subScores: metrics.subScores,
+            neatnessScoreFive: metrics.roundedFive,
+            neatnessWeightedFive: metrics.weightedFive,
+            sourceType: sourceType || 'HANDWRITTEN',
+            sourceReason,
+            scoreBasis: metrics.computedTen != null ? 'Computed from handwriting sub-scores.'
+                : match ? 'Parsed from neatness response.' : 'Parsed from neatness response fallback.'
+        }
+    };
 }
-

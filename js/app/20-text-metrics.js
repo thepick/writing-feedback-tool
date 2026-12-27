@@ -200,33 +200,6 @@ function analyzeSentenceVariety(lengths, sentences) {
     }
 }
 
-function buildComputedFlowTip(flowData) {
-    if (!flowData || !flowData.sentenceCount) {
-        return "Try mixing short, medium, and longer sentences for smoother flow.";
-    }
-    var tips = [];
-    if (flowData.starterInfo && flowData.starterInfo.ratio > 0.25) {
-        var pct = Math.round(flowData.starterInfo.ratio * 100);
-        tips.push('About ' + pct + '% of sentences start with "' + flowData.starterInfo.mostCommonStarter + '" - try starting some sentences with a time word, a detail, or a different subject instead.');
-    }
-    if (flowData.shortRun >= 4) {
-        tips.push("Try combining some of the short sentences that are next to each other into one longer sentence.");
-    }
-    if (!tips.length && flowData.longCount === 0) {
-        tips.push("Add one or two longer sentences to create a smoother rhythm.");
-    } else if (!tips.length && flowData.shortCount === 0) {
-        tips.push("Add a few shorter sentences to create contrast and rhythm.");
-    }
-    if (!tips.length && flowData.varietyScore < 65) {
-        tips.push("Mix short, medium, and longer sentences to make the writing sound smoother.");
-    }
-    if (!tips.length) {
-        tips.push("Keep mixing sentence lengths and openings to maintain smooth flow.");
-    }
-    return tips.slice(0, 2).join(" ");
-}
-
-
 function roundToNearestRubric(value) {
     var best = RUBRIC_OPTIONS[0];
     var smallest = Infinity;
@@ -258,8 +231,8 @@ function calculateWordCountAdjustment(baseScore, actualWords, targetWords, optGr
         var goingBeyondMeaningful = exceedRatio >= meaningfulExceedRatio;
         var bonusMultiplier = 1;
         var goingBeyondNote = "";
-        if (goingBeyondMeaningful) { bonusMultiplier = meaningfulBonus; goingBeyondNote = "You went well beyond the target word count - real dedication!"; }
-        else if (goingBeyond) { bonusMultiplier = slightBonus; goingBeyondNote = "You exceeded the target word count - nice extra effort."; }
+        if (goingBeyondMeaningful) { bonusMultiplier = meaningfulBonus; }
+        else if (goingBeyond) { bonusMultiplier = slightBonus; }
         var adjustedRaw = baseScore * bonusMultiplier;
         var adjustedScore = clampRubricScore(roundToNearestRubric(adjustedRaw));
         return { adjustedScore: adjustedScore, shortfallRatio: 0, multiplier: 1, bonusMultiplier: bonusMultiplier, goingBeyond: goingBeyond, goingBeyondNote: goingBeyondNote, penaltyRubricPoints: 0, note: goingBeyond ? "Target word count exceeded. Going Beyond bonus applied." : "Target word count met. No adjustments applied." };

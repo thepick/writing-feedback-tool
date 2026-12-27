@@ -34,7 +34,7 @@ Before using the tool, you will need:
 
 Open Settings on a trusted private device. Enter one or both keys.
 
-- **OpenAI** uses [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) for writing, transcription and handwriting feedback. Create a [restricted project key](https://platform.openai.com/api-keys) with permission to write Chat Completions. If you have a [monthly API grant](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions), choose a project in the linked organization. Check Billing for your balance. Paid usage can continue after credits run out.
+- **OpenAI** uses [GPT-6.1 Terra (low reasoning)](https://developers.openai.com/api/docs/models/gpt-6.1-terra) for writing, transcription and handwriting feedback. Create a [restricted project key](https://platform.openai.com/api-keys) with permission to write Chat Completions. If you have a [monthly API grant](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions), choose a project in the linked organization. Check Billing for your balance. Paid usage can continue after credits run out.
 - **OpenRouter** uses [Gemini Flash Latest](https://openrouter.ai/~google/gemini-flash-latest). Enter an [OpenRouter key](https://openrouter.ai/settings/keys) for backup or to use Gemini alone. Leave this field empty to keep requests on OpenAI only.
 
 With both keys, OpenAI goes first. If it rejects the key or returns a billing or rate limit, the app sends that step and the rest of the task to OpenRouter. The next task starts with OpenAI again. A timeout or connection failure can happen after billing, so the app leaves that retry to you.

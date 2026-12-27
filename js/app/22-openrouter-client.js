@@ -8,7 +8,7 @@ function sleepMs(ms) {
     return new Promise(function(resolve) { setTimeout(resolve, ms); });
 }
 
-var OPENAI_MODEL = 'gpt-5.4-mini';
+var OPENAI_MODEL = 'gpt-6.1-terra';
 
 function getOpenAiKey() {
     return window.document?.getElementById('openAiKeyInput')?.value.trim() || '';
@@ -110,6 +110,7 @@ async function readProviderReply(payload, signal, openAiKey) {
         var headers = { "Authorization": "Bearer " + (openAiKey || API_KEY), "Content-Type": "application/json" };
         if (openAiKey) {
             payload.store = false;
+            payload.reasoning_effort = 'low';
             delete payload.temperature;
         } else {
             headers["HTTP-Referer"] = window.location.href;

@@ -36,46 +36,12 @@ function applyWordCountToIdeas(step1Parsed, detailedParsed, actualWords, targetW
     }
     var adjustment = calculateWordCountAdjustment(baseDetailed, actualWords, targetWords, optGradeProfile);
 
-    if (!step1Parsed.quickRubric["Ideas & Details"]) {
-        step1Parsed.quickRubric["Ideas & Details"] = {
-            score: null,
-            reason: getEvidenceNote("Ideas & Details")
-        };
-    }
-
-    step1Parsed.quickRubric["Ideas & Details"].score = adjustment.adjustedScore;
-    if (targetWords && actualWords < targetWords) {
-        if (actualWords < targetWords * 0.8) {
-            step1Parsed.quickRubric["Ideas & Details"].reason += " Since the piece is noticeably shorter than the target word count, adding more detail would help it feel fuller.";
-        } else {
-            step1Parsed.quickRubric["Ideas & Details"].reason += " Getting a little closer to the target word count would create more room for details.";
-        }
-    } else if (targetWords && adjustment.goingBeyond) {
-        // Going Beyond feedback
-        step1Parsed.quickRubric["Ideas & Details"].reason = adjustment.goingBeyondNote + " " + step1Parsed.quickRubric["Ideas & Details"].reason;
-    }
-
-    if (!detailedParsed.categories["Ideas & Details"]) {
-        detailedParsed.categories["Ideas & Details"] = {
-            score: adjustment.adjustedScore,
-            evidence: "The writing shares a clear main idea.",
-            growthTip: "Add one or two more specific details to help the reader picture the moment.",
-            contentOrganization: "",
-            sentenceVariety: ""
-        };
-    } else {
-        detailedParsed.categories["Ideas & Details"].score = adjustment.adjustedScore;
-        if (targetWords && actualWords < targetWords) {
-            if (actualWords < targetWords * 0.8) {
-                detailedParsed.categories["Ideas & Details"].growthTip += " Also, the piece is significantly shorter than the target word count, so adding more detail would strengthen this category.";
-            } else {
-                detailedParsed.categories["Ideas & Details"].growthTip += " Reaching the target word count would also give you more space to develop details.";
-            }
-        } else if (targetWords && adjustment.goingBeyond) {
-            // Going Beyond feedback for detailed rubric
-            detailedParsed.categories["Ideas & Details"].evidence = adjustment.goingBeyondNote + " " + detailedParsed.categories["Ideas & Details"].evidence;
-        }
-    }
+    // Word count changes the score only. Keep the provider's feedback intact.
+    var key = "Ideas & Details";
+    step1Parsed.quickRubric[key] ??= { score: null, reason: "" };
+    step1Parsed.quickRubric[key].score = adjustment.adjustedScore;
+    detailedParsed.categories[key] ??= emptyAssessmentCategory(null);
+    detailedParsed.categories[key].score = adjustment.adjustedScore;
 
     return adjustment;
 }
@@ -90,168 +56,57 @@ function flowScoreCap(flowData) {
     return 10;
 }
 
+function emptyAssessmentCategory(score) {
+    return {
+        score, evidence: "", teacherComment: "", noticeRows: [], growthTip: "",
+        contentOrganization: "", sentenceVariety: "", flowPattern: "", rawBody: ""
+    };
+}
+
 function applyComputedFlowToFlow(step1Parsed, detailedParsed, flowData) {
-    var key = "Flow";
     var cap = flowScoreCap(flowData);
-    var quickItem = step1Parsed.quickRubric[key] || { score: null, reason: getEvidenceNote(key) };
-    var detailedItem = detailedParsed.categories[key];
-
-    var quickScore = getNumericAssessmentScore(quickItem.score);
-    quickItem.score = quickScore == null ? null : Math.min(quickScore, cap);
-    if (flowData && flowData.flowRating && flowData.flowRating !== "Very Good") {
-        var baseFlowReason = sanitizeFlowCommentForData(quickItem.reason.replace(/\s*Flow:.*$/i, "").trim(), flowData);
-        var computedFlowNote = buildComputedFlowQuickNote(flowData);
-        quickItem.reason = baseFlowReason ? baseFlowReason + " " + computedFlowNote : computedFlowNote;
-    }
-    step1Parsed.quickRubric[key] = quickItem;
-
-    if (!detailedItem) {
-        detailedItem = {
-            score: quickItem.score,
-            evidence: "The sentence patterns in this writing contribute to the overall rhythm.",
-            growthTip: buildComputedFlowTip(flowData),
-            localTipReason: "missing Flow section",
-            contentOrganization: "",
-            sentenceVariety: "",
-            flowPattern: flowData ? buildFlowPatternSummary(flowData) : "",
-            patternNotes: flowData ? buildFlowPatternNotes(flowData) : [],
-            rawBody: ""
-        };
-        detailedParsed.categories[key] = detailedItem;
-    }
-
-    var detailedScore = getNumericAssessmentScore(detailedItem.score);
-    detailedItem.score = detailedScore == null ? null : Math.min(detailedScore, cap);
-    if (flowData) {
-        detailedItem.evidence = sanitizeFlowCommentForData(detailedItem.evidence, flowData);
-        detailedItem.growthTip = sanitizeFlowCommentForData(detailedItem.growthTip, flowData);
-        detailedItem.sentenceVariety = "";
-        detailedItem.flowPattern = buildFlowPatternSummary(flowData);
-        detailedItem.patternNotes = buildFlowPatternNotes(flowData);
-        if (!detailedItem.evidence) {
-            detailedItem.evidence = buildFlowEvidenceFromData(detailedItem.score, flowData) || detailedItem.flowPattern;
-        }
-        if (!detailedItem.growthTip || detailedItem.growthTip === "No growth tip extracted.") {
-            detailedItem.localTipReason = detailedItem.rawBody?.includes("Growth Tip:") ? "unsupported sentence pattern" : "missing Flow tip";
-            detailedItem.growthTip = buildComputedFlowTip(flowData);
-        }
+    var quick = step1Parsed.quickRubric.Flow ??= { score: null, reason: "" };
+    var detail = detailedParsed.categories.Flow ??= emptyAssessmentCategory(quick.score);
+    for (var item of [quick, detail]) {
+        var score = getNumericAssessmentScore(item.score);
+        item.score = score == null ? null : Math.min(score, cap);
     }
 }
 
 function applyOrganizationFallback(step1Parsed, detailedParsed, eligibility) {
-    var key = "Organization";
-    if (!detailedParsed.categories[key]) {
-        var quickItem = step1Parsed.quickRubric[key] || { score: null, reason: getEvidenceNote(key) };
-        var score = eligibility[key] ? getNumericAssessmentScore(quickItem.score) : null;
-        detailedParsed.categories[key] = {
-            score: score,
-            evidence: score == null ? getEvidenceNote(key) : "The writing presents ideas in a sequence the reader can follow.",
-            growthTip: "",
-            contentOrganization: score == null ? "" : "The events stay in a clear, logical order.",
-            sentenceVariety: "",
-            rawBody: ""
-        };
-    }
+    var score = eligibility.Organization ? getNumericAssessmentScore(step1Parsed.quickRubric.Organization?.score) : null;
+    detailedParsed.categories.Organization ??= emptyAssessmentCategory(score);
 }
 
-function applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, actualWords, targetWords, gradeProfile, strictness) {
-    var correctedText = parsed1.correctedStory || text;
-    var correctedWordCount = countWords((parsed1.correctedStory || "").replace(/\*\*/g, ""));
-    if (!correctedWordCount) correctedWordCount = countWords(text);
+function applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, gradeProfile, strictness) {
+    var correctedWordCount = countWords((parsed1.correctedStory || "").replace(/\*\*/g, "")) || countWords(text);
     var totalErrors = parsed1.corrections.groups.length;
     var errorDensity = correctedWordCount ? (totalErrors / correctedWordCount) * 100 : 0;
     var grammarScore = parsed1.corrections.review ? null : grammarDensityBand(errorDensity, gradeProfile, strictness);
+    var score = eligibility.Grammar ? grammarScore : null;
 
-    parsed1.quickRubric["Grammar"] = parsed1.quickRubric["Grammar"] || { score: grammarScore, reason: softFallback("Grammar", actualWords, targetWords) };
-    parsed1.quickRubric["Grammar"].score = eligibility["Grammar"] ? grammarScore : null;
-
-    if (!detailed.categories["Grammar"]) {
-        detailed.categories["Grammar"] = {
-            score: eligibility["Grammar"] ? grammarScore : null,
-            evidence: "Grammar patterns in the piece still need support.",
-            growthTip: "",
-            contentOrganization: "",
-            sentenceVariety: ""
-        };
-    } else {
-        detailed.categories["Grammar"].score = eligibility["Grammar"] ? grammarScore : null;
-    }
-    if (detailed.categories["Grammar"]) {
-        detailed.categories["Grammar"].scoreBasis = buildGrammarScoreBasis(totalErrors, correctedWordCount, errorDensity);
-        detailed.categories["Grammar"].totalErrors = totalErrors;
-        detailed.categories["Grammar"].wordCount = correctedWordCount;
-        detailed.categories["Grammar"].errorDensity = errorDensity;
-        detailed.categories["Grammar"].patternNotes = buildGrammarPatternNotes(grammarScore, text, parsed1.correctedStory || correctedText || text);
-    }
-    return { totalErrors: totalErrors, correctedWordCount: correctedWordCount, errorDensity: errorDensity, grammarScore: grammarScore };
+    parsed1.quickRubric.Grammar ??= { reason: "" };
+    parsed1.quickRubric.Grammar.score = score;
+    var item = detailed.categories.Grammar ??= emptyAssessmentCategory(score);
+    item.score = score;
+    item.scoreBasis = parsed1.corrections.review || buildGrammarScoreBasis(totalErrors, correctedWordCount, errorDensity);
+    if (parsed1.corrections.review) item.review = true;
+    item.totalErrors = totalErrors;
+    item.wordCount = correctedWordCount;
+    item.errorDensity = errorDensity;
+    return { totalErrors, correctedWordCount, errorDensity, grammarScore };
 }
 
-function reconcileDetailedAnalysis(parsed1, detailed, text, flowData, eligibility) {
-    // Use dynamic category keys to include Neatness if present
-    var activeKeys = Object.keys(parsed1.quickRubric);
-    for (var inheritIndex = 0; inheritIndex < activeKeys.length; inheritIndex++) {
-        var inheritKey = activeKeys[inheritIndex];
-        if (!detailed.categories[inheritKey] && parsed1.quickRubric[inheritKey]) {
-            var qr = parsed1.quickRubric[inheritKey];
-            detailed.categories[inheritKey] = buildInheritedCategory(inheritKey, qr);
-        }
+function reconcileDetailedAnalysis(parsed1, detailed, eligibility) {
+    // Inherit only a missing category's score. A present Missing score stays unscored.
+    for (var key of CATEGORY_KEYS) {
+        var quick = parsed1.quickRubric[key] ??= { score: detailed.categories[key]?.score ?? null, reason: "" };
+        detailed.categories[key] ??= emptyAssessmentCategory(quick.score);
     }
-
-    // Inherit absent categories before eligibility creates unscored display placeholders.
+    if (!detailed.categories.Neatness && parsed1.quickRubric.Neatness) {
+        detailed.categories.Neatness = buildPendingNeatnessDetail({ quickRubric: parsed1.quickRubric.Neatness });
+    }
     applyEligibilityToDetailed(detailed, eligibility);
-    polishFeedback(parsed1.quickRubric, detailed, text, parsed1.correctedStory, flowData);
-
-    fillQuickRubricReasons();
-
-    detailed.categories["Flow"].sentenceVariety = "";
-    detailed.categories["Flow"].flowPattern = detailed.categories["Flow"].flowPattern || buildFlowPatternSummary(flowData);
-    detailed.categories["Flow"].patternNotes = detailed.categories["Flow"].patternNotes || buildFlowPatternNotes(flowData);
-    if (!detailed.categories["Flow"].growthTip) detailed.categories["Flow"].growthTip = parsed1.flowTip;
-
-    function buildInheritedCategory(inheritKey, qr) {
-        if (inheritKey === "Neatness") {
-            return buildInheritedNeatnessCategory(qr);
-        } else {
-            return {
-                score: qr.score,
-                evidence: "",
-                growthTip: "",
-                contentOrganization: "",
-                sentenceVariety: "",
-                rawBody: ""
-            };
-        }
-    }
-
-    function buildInheritedNeatnessCategory(qr) {
-        // For Neatness the quick rubric 'reason' is an observation (evidence),
-        // and 'growthTip' is the separate actionable tip from the image prompt.
-        return {
-            score: qr.score,
-            evidence: qr.reason || "",
-            growthTip: qr.growthTip || "",
-            contentOrganization: "",
-            sentenceVariety: "",
-            rawBody: "",
-            subScores: qr.subScores || null,
-            sourceType: qr.sourceType || "",
-            notAssessedReason: qr.notAssessedReason || "",
-            scoreBasis: qr.scoreBasis || ""
-        };
-    }
-
-    function fillQuickRubricReasons() {
-        for (var i = 0; i < CATEGORY_KEYS.length; i++) {
-            var key = CATEGORY_KEYS[i];
-            if (!parsed1.quickRubric[key] || !parsed1.quickRubric[key].reason) {
-                var dKey = detailed.categories[key];
-                parsed1.quickRubric[key] = {
-                    score: dKey ? dKey.score : null,
-                    reason: dKey && dKey.growthTip ? dKey.growthTip : getEvidenceNote(key)
-                };
-            }
-        }
-    }
 }
 
 function buildAnalysisCategoryScores(parsed1, detailed, eligibility, grammarScore, includeNeatness) {
@@ -291,14 +146,10 @@ function reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibilit
     var adjustment = applyWordCountToIdeas(parsed1, detailed, actualWords, policy.targetWords, policy.gradeProfile);
     applyComputedFlowToFlow(parsed1, detailed, flowData);
     applyOrganizationFallback(parsed1, detailed, eligibility);
-    var grammarAudit = applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, actualWords, policy.targetWords, policy.gradeProfile, policy.grammarStrictness);
-    reconcileDetailedAnalysis(parsed1, detailed, text, flowData, eligibility);
+    var grammarAudit = applyComputedGrammarAssessment(parsed1, detailed, text, eligibility, policy.gradeProfile, policy.grammarStrictness);
+    reconcileDetailedAnalysis(parsed1, detailed, eligibility);
     var changes = parsed1.corrections;
     basis.Grammar = {source:changes.review ? 'review' : 'corrections',score:grammarAudit.grammarScore};
-    if (changes.review) {
-        detailed.categories.Grammar = {score:null, review:true, evidence:changes.review, scoreBasis:changes.review, growthTip:'Review the changes with your teacher.'};
-        parsed1.quickRubric.Grammar = {score:null, reason:changes.review};
-    }
     var categoryScores = buildAnalysisCategoryScores(parsed1, detailed, eligibility, grammarAudit.grammarScore, policy.neatnessActive);
     var terms = [], weights = {};
     var missing = CATEGORY_KEYS.filter(function(key) {
@@ -309,9 +160,6 @@ function reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibilit
         ? 'Weighted score = (' + terms.join(' + ') + ') ÷ ' + terms.total
             + ' (sum of included weights). Skip unscored categories. Round once to ' + overall + '%.'
         : 'Partial feedback. No overall grade. Missing ' + missing.join(', ') + '.';
-    var goalPlan = getGoalPlan({ categoryScores: categoryScores, detailed: detailed });
-    detailed.growGoal = goalPlan.growGoal;
-    detailed.nextTime = goalPlan.nextTime;
     return {
         overall: overall,
         categoryScores: categoryScores,

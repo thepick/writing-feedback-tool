@@ -3401,7 +3401,6 @@
     #previousReportActions .secondary-btn { min-height:44px; }
     #reportSettingsNotice { line-height:1.5; margin:10px 0; border-left:3px solid currentColor; padding-left:12px; }
     #practiceOriginal { white-space:pre-wrap; overflow-wrap:anywhere; }
-    #practicePrompt { margin:14px 0; font-weight:600; }
     #reportWriter, #writerGrade { font-size:14px; line-height:1.5; margin:6px 0; overflow-wrap:anywhere; }
     #reportTools { margin-bottom:18px; }
     #reportTools a, .chart-fallback a { color:#1849aa; text-decoration:underline; }
@@ -3798,7 +3797,6 @@
                             <div class="section-title">Practice only</div>
                             <p>Original writing · Spelling and grammar haven’t been checked.</p>
                             <div id="practiceOriginal" class="story-box"></div>
-                            <p id="practicePrompt"></p>
                             <button type="button" id="revisePractice" class="secondary-btn">Revise writing</button>
                         </div>
                         <div id="scoredDetails">
@@ -3954,7 +3952,7 @@
                 <span>Remember OpenAI key on this private device</span>
             </label>
             <p id="openAiStorageError" class="field-error" role="alert" hidden></p>
-            <p id="openAiKeyHelp" class="settings-help-text">Use a <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">restricted project key</a>. This browser can save it for future visits. Otherwise, reloading clears it. GPT-5.4 mini may incur charges after credits run out.</p>
+            <p id="openAiKeyHelp" class="settings-help-text">Use a <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">restricted project key</a>. This browser can save it for future visits. Otherwise, reloading clears it. GPT-6.1 Terra (low reasoning) may incur charges after credits run out.</p>
 
             <label for="apiKeyInput">OpenRouter API key (optional)</label>
             <input id="apiKeyInput" type="password" placeholder="Paste your OpenRouter API key here" autocomplete="off" aria-describedby="apiKeyHelp apiKeyError">
@@ -4079,18 +4077,18 @@ window.addEventListener('error', function(event) {
 <script src="js/app/dialogs.js?v=fa4e17e9b063" integrity="sha256-+k4X6bBjnLaB25FHZjnMqrZXGoaeY0bWhKH/fgrue+Q="></script>
 <script src="js/app/storage-recovery.js?v=b4d184009d4f" integrity="sha256-tNGEAJ1PKVjO2u5JzITkcLP6m8yzHuHKZ9+b35SQyak="></script>
 <script src="js/app/portfolio-store.js?v=543d631b4fc0" integrity="sha256-VD1jG0/AbVoix2OoAT129SRMBofxypMaz9IBw9CO6Dk="></script>
-<script src="js/app/10-neatness.js?v=4db0538265e2" integrity="sha256-TbBTgmXiWQuTltfq/5KAGtk/NarSV3xnBUdeMOpEqYw="></script>
-<script src="js/app/00-storage-sync-patches.js?v=adb77e8bbf91" integrity="sha256-rbd+i7+RC/7LIT3Vixmqxy/FIiAa7rLDJFxCSkc9TNg="></script>
-<script src="js/app/portfolio-export.js?v=24856f6cf5b4" integrity="sha256-JIVvbPW0KJ3do1CFfkamrDlCUMzYGvHBkgfAV0wPwNw="></script>
-<script src="js/app/20-text-metrics.js?v=97ca3cdac0ae" integrity="sha256-l8o82sCuFuGHGFW5xM3j8N5wEjGzuZ7Ey8p41rLix4A="></script>
-<script src="js/app/21-diff-engine.js?v=187e4395cdf8" integrity="sha256-GH5Dlc34GwQvz6UV86xxNy+y+ebzb7/2v/Gwmo6hmnQ="></script>
-<script src="js/app/22-openrouter-client.js?v=52f517291115" integrity="sha256-UvUXKREVeXhTCgNkvRAE01XT++B1KdUjx6fIQsU/vBc="></script>
-<script src="js/app/23-feedback-wording.js?v=fdb8de83735b" integrity="sha256-/bjeg3NbPtvMjyZlL1871DJgEqMH5SNI2KVylSzEhw4="></script>
-<script src="js/app/24-feedback-parsing.js?v=150c840f57fb" integrity="sha256-FQyED1f7ue97PKztNRVkYoMwFmL8+Axcml42iYVBTsg="></script>
+<script src="js/app/10-neatness.js?v=ebeada7c3e73" integrity="sha256-6+rafD5zN2IP4hoRZoL3TK2p4b61Nz8hQMdbP60t8KM="></script>
+<script src="js/app/00-storage-sync-patches.js?v=f7e12bced472" integrity="sha256-9+ErztRygtPzZ+QSDWjdQozKBoi3gGITRbWNqzbK+VU="></script>
+<script src="js/app/portfolio-export.js?v=be91a4687d6d" integrity="sha256-vpGkaH1t4oHRqjETPoMTeNVyxcQ1M139pWrfnDyqPSY="></script>
+<script src="js/app/20-text-metrics.js?v=408d3e385f8f" integrity="sha256-QI0+OF+PYiavudGsUmhCMIaN4CBqsiBp2+HgBPRlhNU="></script>
+<script src="js/app/21-diff-engine.js?v=a773f9e4386f" integrity="sha256-p3P55DhvAiMH+PFbgCbVvnmmGXuUt6ZWoAYYsDBh2Lo="></script>
+<script src="js/app/22-openrouter-client.js?v=d514a19512ec" integrity="sha256-1RShlRLsWItyXk4mWuEdCtjf3P9bnYb+4wjPOiLDXcc="></script>
+<script src="js/app/23-feedback-wording.js?v=c2556d6aaf81" integrity="sha256-wlVtaq+BXMSgvsk9vhQNoneD/UTOaFp3xgKJNVZYTYo="></script>
+<script src="js/app/24-feedback-parsing.js?v=e04d79dd6057" integrity="sha256-4E153WBXMenkWdiMbMNKIhqJTvzZeLfwaGFs2XAENQQ="></script>
 <script src="js/app/25-writing-titles.js?v=566e74258dc0" integrity="sha256-Vm50JY3AMTGJsikMa8qVMsgllXZnWc3C90Z26O9Oy70="></script>
 <script src="js/app/student-identity.js?v=e328e68777f9" integrity="sha256-4yjmh3f5Aoj/rsjAECxw1AX+QqFJJtUQfdT3V2vtyq0="></script>
 <script src="js/app/writing-drafts.js?v=61aef547eca0" integrity="sha256-Ya71R+ygtc4XbsfxsUwZaFVAL/Hy5L/IyHis+8gCrrI="></script>
-<script src="js/app/assessment.js?v=cfd47f5a5a81" integrity="sha256-z9R/WlqBpFI/+4tugANGMXRyjm3bwKH6GalyYkeGaqM="></script>
+<script src="js/app/assessment.js?v=ae039ad0823d" integrity="sha256-rgOa0II9kZ/i7CdgeN+oyHl0RWontEGnN8eCIQZx9JA="></script>
 <script src="js/app/portfolio-workspace.js?v=9fcc96129296" integrity="sha256-n8yWEpKWrFVWn3z3XYv809NSu3C42bAFUc4b5mN13gY="></script>
 <script src="js/app/portfolio-peer.js?v=8fa5f24faee9" integrity="sha256-j6XyT67pAjdp2E27HuKfWrnHsh96K3IAIbPv6qrwX38="></script>
 <script src="js/app/portfolio-conversion.js?v=83b341d0e610" integrity="sha256-g7NB0OYQIT6xhJxUVtSVc5JvChgf/vShXPYeDgsLY3g="></script>
@@ -4131,6 +4129,6 @@ window.addEventListener('error', function(event) {
 
 <script src="js/app/99-lightbox.js?v=d38fba47057e" integrity="sha256-04+6RwV+Co3FOLCTGkloboTvS0e0Sh/rh9xpQWvw2Oo="></script>
 
-<script src="js/app/10-main-app.js?v=6c0224818f2b" integrity="sha256-bAIkgY8rt+oKVUvljqiLIag1ZAjaD3nhWgPl+Jqj6ms="></script>
+<script src="js/app/10-main-app.js?v=8357bc26c3b8" integrity="sha256-g1e8JsO4W33W5uCYzh8lft3i8ZVgk/mI1yAA+IDwKSY="></script>
 
 </body></html>

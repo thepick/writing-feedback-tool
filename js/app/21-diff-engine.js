@@ -46,6 +46,42 @@ function tokenizeForDiff(text) {
     return diffTokens(String(text || "")).map(function(t) { return t[0]; });
 }
 
+// Keep the two sides of a repair linked only when the verb itself survives.
+function sameCorrectionVerb(before, after) {
+    if (!/^[a-z]+$/.test(before) || !/^[a-z]+$/.test(after)) return false;
+    const base = before.replace(/([^aeiou])ies$/, '$1y').replace(/(go|do)es$/, '$1').replace(/(?<!s)s$/, '');
+    const past = { come:'came', do:'did', fly:'flew', get:'got', go:'went', know:'knew',
+        make:'made', run:'ran', say:'said', see:'saw', take:'took', think:'thought', write:'wrote' };
+    const pastTense = past[base] || base.replace(/e$/, '').replace(/([^aeiou])y$/, '$1i') + 'ed';
+    return after === base || after === pastTense;
+}
+
+function indirectQuestionLead(source, target, from, start) {
+    const lead = /\b(ask|wonder)(?:s|ed)? (where|when|why|how) $/i;
+    const question = source.slice(Math.max(0, from - 24), from).match(lead);
+    const corrected = target.slice(Math.max(0, start - 24), start).match(lead);
+    return question && corrected && question[1] === corrected[1] && question[2] === corrected[2];
+}
+
+function pairedGrammarRepair(source, target, prior, from, start, before, after) {
+    const subject = source.slice(prior.to, from).trim();
+    if (subject.toLowerCase() !== target.slice(prior.start, start).trim().toLowerCase()) return false;
+    // Coordinated subject with corrected pronoun case and agreement or tense.
+    if (/^me and$/i.test(prior.before) && /^my \p{L}+$/iu.test(subject) && /^and I /.test(after)) {
+        return sameCorrectionVerb(before, after.slice(6));
+    }
+    // The auxiliary in an indirect question moves into the verb's inflection.
+    if (/^(?:do|does|did)$/.test(prior.before) && /^(?:the \p{L}+|I|we|you|he|she|they|it)$/u.test(subject)) {
+        return indirectQuestionLead(source, target, prior.from, prior.start) && sameCorrectionVerb(before, after);
+    }
+    // A single exclamation can move behind its speaker and reporting verb.
+    const speech = after.match(/^([a-z]+), (?:"(\p{L}+)!"|“(\p{L}+)!”)$/u);
+    const verb = before.replace(/[.!]$/, '');
+    return speech && (speech[2] || speech[3]) === prior.before && /^(?:ouch|wow|oh|hey|help|hooray|oops|yikes|aha|yay)$/i.test(prior.before)
+        && /(?:^|[.!?])\s*$/.test(source.slice(0, prior.from)) && /^(?:I|we|you|he|she|they)$/i.test(subject)
+        && /^(?:shout|yell|cry|say|call|whisper)$/.test(verb) && sameCorrectionVerb(verb, speech[1]);
+}
+
 function correctionEdits(source, target) {
     source = String(source || ""); target = String(target || "");
     var a = diffTokens(source), b = diffTokens(target);
@@ -64,7 +100,12 @@ function correctionEdits(source, target) {
         if (removed.length && !added.length) {
             var word = normalizeDiffToken(removed[0]);
             var duplicate = removed.length === 1 && (normalizeDiffToken(left[x-1]) === word || normalizeDiffToken(left[i]) === word);
-            if (!duplicate) type = 'review';
+            // In an indirect question the auxiliary may be the only edit.
+            const indirect = /^(?:do|does|did)$/.test(before) && !after &&
+                indirectQuestionLead(source, target, from, start) &&
+                /^(?:the \p{L}+|I|we|you|he|she|they|it) \p{L}+\b/u.test(target.slice(start, start + 80)) &&
+                source.slice(to).trimStart() === target.slice(start);
+            if (!duplicate && !indirect) type = 'review';
         }
         if (removed.length && added.length) {
             var letters = function(value) { return normalizeDiffToken(value).replace(/[^\p{L}\p{M}\p{N}]/gu, ''); };
@@ -72,17 +113,14 @@ function correctionEdits(source, target) {
             else if (Math.abs(removed.length-added.length) >= 2) type = 'review';
         }
         if (tooLarge || Math.max(removed.length, added.length) > 4) type = 'review';
-        // A coordinated subject can move around an unchanged noun phrase.
-        // Join only the paired edits "me and my … VERBs" → "my … and I VERB".
-        const prior = edits.at(-1);
-        if (!tooLarge && prior?.type === 'review' && /^me and$/i.test(prior.before) && !prior.after &&
-            /^and I [a-z]+$/.test(after) && before === after.slice(6) + 's') {
-            const subject = target.slice(prior.start, start);
-            if (/^my \p{L}+ $/u.test(subject) && source.slice(prior.to, from) === ' ' + subject) {
-                edits[edits.length-1] = {from:prior.from, to, start:prior.start, end,
-                    before:source.slice(prior.from,to), after:target.slice(prior.start,end), type:'grammar'};
-                return;
-            }
+        // Moving the subject to the start of a sentence may also capitalize it.
+        const index = edits.length - (edits.at(-1)?.type === 'capitalization' ? 2 : 1);
+        const prior = edits[index];
+        if (!tooLarge && prior?.type === 'review' && !prior.after &&
+            pairedGrammarRepair(source, target, prior, from, start, before, after)) {
+            edits.splice(index, edits.length - index, {from:prior.from, to, start:prior.start, end,
+                before:source.slice(prior.from,to), after:target.slice(prior.start,end), type:'grammar'});
+            return;
         }
         edits.push({from, to, start, end, before, after, type});
     }
