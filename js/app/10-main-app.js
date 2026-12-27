@@ -2297,7 +2297,7 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "Read the whole draft before choosing the most useful next step. Notice what the child has already explained. Never ask them to add something that is already there.",
         "Ideas: develop the thinking or evidence. Grammar: choose one real pattern. Word Choice: keep vivid language and clarify imprecise words. Organization: look for digressions, unexplained time jumps or steps out of order. Flow: listen to rhythm and repetition. Spelling & Punctuation: choose one convention.",
         "Keep each rubric score from the snapshot unless the original provides a clear reason to change it. Use 4 through 10 or Missing. For Missing give only the heading. No Neatness section.",
-        "Before writing, pick a different sentence or detail for each category wherever possible. Use the same example for the comment and its tip. If two categories draw on the same passage, keep it where it teaches the most and look elsewhere for the other. Reuse it across categories only when it is the clearest evidence for two different skills. Never invent evidence for variety.",
+        "Where possible, choose a different part of the draft for each category. Keep the comment and its tip together on that example. If two categories use the same sentence or detail, keep it where it helps most and look elsewhere for the other. Reuse it only when it clearly teaches two different skills and no other example works as well. Never invent evidence for variety.",
         "Each Teacher Comment must stand alone in print. Use one short sentence about a specific part of this draft and its effect on you as a reader. Each Growth Tip should show one precise change there, in the child's voice. No error lists. Use at most two examples per category, including the tip.",
         "Write each field on one line. Leave any unsupported field blank. Never copy instructions, placeholders or sample praise. Return only this format:",
         "## Detailed Writing Assessment",
@@ -2311,7 +2311,7 @@ function buildStep3Prompt(correctedText, quickRubricText, flowData, targetWords,
         "## Notebook Guide Candidate JSON",
         'Return one JSON object {"candidates":[{"area":"...","skill":"...","page1Connection":"...","originalQuote":"...","nextTimeExample":"...","whyThisWorks":"..."}]}.',
         "Give one example of the Grow Goal and at most one other useful example. Use an empty array if none fit. Name the skill and rubric area. Copy an exact, short originalQuote from the draft. Show a concrete revision in nextTimeExample without a preamble. Explain briefly why it helps. Keep the child's meaning.",
-        "Check for repeated examples across categories, even if you paraphrased them. Choose fresh details for the strength and closing when available. The worked example may revisit the passage that best illustrates the Grow Goal.",
+        "Check for repeated examples, even when paraphrased. Choose fresh details for the strength and closing when you can. The worked example may revisit the passage that best illustrates the Grow Goal. Introduce revisions naturally as you would in conversation with the child. Avoid repeating labels like 'proposed wording'.",
         "Before replying, check every line for natural, direct language. Resolve contradictions. Make sure the strength fits the evidence and the goal, tip under Try This Next Time, closing note and first example teach the same skill."
     ].join("\n");
 }
