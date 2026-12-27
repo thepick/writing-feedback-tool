@@ -1,5 +1,5 @@
 /* =============================================================================
-   Feedback parsing and reconciliation - parse the three-step OpenRouter response
+   Feedback parsing and reconciliation - parse the three-step assessment response
    (quick rubric, detailed assessment), then apply word-count and flow
    adjustments. Extracted from 10-main-app.js (decompose-20261016). Classic
    script; global names unchanged, loaded before 10-main-app.js.

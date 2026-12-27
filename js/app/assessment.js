@@ -328,6 +328,15 @@ function reconcileScoredAssessment(parsed1, detailed, text, flowData, eligibilit
 
 function buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampleStatus, assessment) {
     var policy = context.policy;
+    if (context.usedModels && Object.keys(context.usedModels).length) {
+        var scoring = new Set(), extraction = new Set();
+        for (var [step, model] of Object.entries(context.usedModels)) {
+            (step.startsWith('page ') ? extraction : scoring).add(model);
+        }
+        policy = { ...policy, modelsByStep: { ...context.usedModels },
+            model: [...scoring].join(' + ') || policy.model,
+            ocrModel: [...extraction].join(' + ') || null };
+    }
     var gradeProfile = policy.gradeProfile;
     var data = {
         inputContext: context.input,

@@ -5,7 +5,7 @@
    This is a single-page, client-side web application hosted on GitHub Pages.
    There is NO backend server. All processing happens in the browser, with
    external calls only to:
-     1. OpenRouter API (AI text analysis and OCR)
+     1. OpenAI and OpenRouter APIs (AI text analysis and OCR)
      2. Google Drive API (cloud sync of settings and portfolio data)
      3. Google OAuth2 (user authentication)
 
@@ -65,7 +65,7 @@
    │  ┌─────────────────────────────────────────────────────────────┐       │
    │  │                    EXTERNAL SERVICES                         │       │
    │  │                                                             │       │
-   │  │  • OpenRouter API (https://openrouter.ai/api/v1/...)        │       │
+   │  │  • OpenAI or OpenRouter Chat Completions API                │       │
    │  │    - Text analysis (3-step prompt pipeline)                 │       │
    │  │    - Image OCR (handwriting transcription)                  │       │
    │  │    - Neatness assessment (handwriting quality scoring)      │       │
@@ -461,6 +461,7 @@ function applyWftApiKeyInputState(state) {
 }
 
 function saveWftApiKeyFromForm() {
+    if (looksLikeOpenAiKey(getApiKeyInputValue())) return false;
     try { persistApiKeyStorageFromInput(); return true; }
     catch (e) { alert(e.message); return false; }
 }
