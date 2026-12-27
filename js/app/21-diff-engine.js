@@ -66,6 +66,11 @@ function indirectQuestionLead(source, target, from, start) {
 function pairedGrammarRepair(source, target, prior, from, start, before, after) {
     const subject = source.slice(prior.to, from).trim();
     if (subject.toLowerCase() !== target.slice(prior.start, start).trim().toLowerCase()) return false;
+    // A modifier can move after its noun in a relative clause. Both words must survive.
+    if (!before && /^\p{L}+$/u.test(subject) && /^\p{L}+$/u.test(prior.before)) {
+        const modifier = after.match(/^(?:that|which) (?:is|are) (?:the )?(\p{L}+)$/u);
+        if (modifier && modifier[1] === prior.before) return true;
+    }
     // Coordinated subject with corrected pronoun case and agreement or tense.
     if (/^me and$/i.test(prior.before) && /^my \p{L}+$/iu.test(subject) && /^and I /.test(after)) {
         return sameCorrectionVerb(before, after.slice(6));

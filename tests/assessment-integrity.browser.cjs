@@ -290,7 +290,8 @@ async function check(name, run) {
             await wait();
             assert.deepEqual(await snapshot(),{...first,calls:4});
             await page.locator('#analysisRetry').click({timeout:5000});
-            await wait();
+            // The retry acquires a browser lock asynchronously before isAnalyzing flips.
+            await page.waitForFunction(()=>calls===5 && !isAnalyzing,null,{timeout:10000});
             const second=await snapshot();
             assert.notEqual(second.id,first.id);
             assert.deepEqual(second,{...first,calls:5,id:second.id,comment:'You describe your sister.'});
@@ -320,6 +321,26 @@ async function check(name, run) {
             assert.equal(saved.calls,12);
             assert.equal(await page.evaluate(()=>getPendingPortfolioSync().replaceSource.sourceSessionId),third.id);
             assert.equal(await page.evaluate(async()=>await commitPendingPortfolioSync() && getPortfolioData()[selectedStudent].sessions.length),1);
+        });
+        await check('a shortened draft cannot silently replace a partial assessment',async()=>{
+            await fresh();
+            await page.evaluate(async()=>{
+                answers=[paper,quick.replace('Word Choice: 8/10','Word Choice: Missing'),detail];
+                await requestWritingAnalysis();
+                const session=getPendingPortfolioSync().sessionData;
+                if(session.overall!==null || !await commitPendingPortfolioSync()) throw Error('partial setup');
+                window.restore=reassessPortfolioSession(selectedStudent,session.id);
+            });
+            await page.getByRole('button',{name:'Load for Reassessment'}).click({timeout:5000});
+            await page.evaluate(()=>restore);
+            await page.locator('#studentWriting').fill('A fish swam by.');
+            await page.locator('#analyzeBtn').click();
+            await page.locator('.wft-confirm-ok').click({timeout:5000});
+            await page.getByText('Compare grades',{exact:true}).waitFor({timeout:5000});
+            assert.match(await page.locator('.wft-confirm-body').textContent(),/Organization\s+8 → —/);
+            await page.getByRole('button',{name:'Keep previous report'}).click();
+            assert.deepEqual(await page.evaluate(()=>[calls,!!getPendingPortfolioSync(),
+                getPortfolioData()[selectedStudent].sessions[0].categoryScores.Organization]),[3,false,8]);
         });
         await check('changed settings, text or photo cannot reuse grading',async()=>{
             await fresh();

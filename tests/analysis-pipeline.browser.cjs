@@ -230,7 +230,7 @@ function assertScoringResult(result, scenario) {
         return;
     }
     if (['insufficient', 'limited', 'low-save-failure'].includes(scenario.mode)) { assert.equal(result.requests.length, 0); assert.equal(result.data.overall, null); assert.equal(Object.hasOwn(result.data, 'grammarAudit'), false); }
-    if (result.data.assessment && ['zero-detail','undefined-detail','absent-detail-score'].includes(scenario.mode)) {
+    if (result.data?.assessment && ['zero-detail','undefined-detail','absent-detail-score'].includes(scenario.mode)) {
         assert.equal(result.data.categoryScores.Flow,4);
         assert.equal(result.data.categoryScores['Word Choice'],8);
         return;
