@@ -3604,8 +3604,8 @@ function buildNotebookPrintHtmlFromPortfolioSession(studentName, session) {
 
 function getPortfolioSessionReassessText(session) {
     if (!session) return "";
-    var text = String(session.originalText || "").trim();
-    if (text) return text;
+    var text = String(session.originalText || "");
+    if (text.trim()) return text;
     text = String(session.correctedPlainText || "").trim();
     if (text) return text;
     return stripCorrectionMarkdown(session.correctedMarkup || "").trim();
@@ -3858,7 +3858,8 @@ async function reassessPortfolioSession(studentName, sessionId) {
         // Automatic photo restoration completes the same replacement; newer user work must keep its Undo guard.
         if (wftWritingDraft === reassessmentDraft && wftWritingDraft.undo === reassessmentUndo
             && JSON.stringify(wftDraftSnapshot()) === reassessmentSnapshot) wftFinishWritingReplacement();
-        var shouldUseNeatness = !!(result && result.restored > 0 && (session.neatnessAssessed || session.assessScriptQuality || session.sourceType === "typed+photo"));
+        var shouldUseNeatness = !!(result && result.restored > 0 && (session.assessmentPolicy?.neatnessActive ??
+            (session.neatnessAssessed || session.assessScriptQuality || session.sourceType === "typed+photo")));
         try { setNeatnessForPortfolioReassessment(shouldUseNeatness); }
         catch (e) {
             alert('Saved writing loaded, but its neatness preference could not be saved. The saved preference is still active. Check Settings before analyzing.');
@@ -4573,6 +4574,10 @@ function acceptExtractedWritingText(context, text) {
     return true;
 }
 
+function hasAssessmentMarks(report) {
+    return reportOverall(report) != null || Object.values(reportCategories(report) || {}).some(Number.isFinite);
+}
+
 // Match only this student's current report or the exact saved entry opened for review.
 function previousAssessment(input, pending) {
     const source = input.reassessmentSource;
@@ -4584,16 +4589,16 @@ function previousAssessment(input, pending) {
             (source.sourceVersion && stableStringify(session) !== source.sourceVersion)) {
             throw Error('Pending report changed');
         }
-        return reportOverall(session) != null ? session : null;
+        return hasAssessmentMarks(session) ? session : null;
     }
     if (pending && input.studentName) {
         const session = pending.sessionData;
         if (pending.studentName !== input.studentName || (session.studentId || pending.studentId) !== input.studentId ||
-            session.originalText !== input.writingText || reportOverall(session) == null) return null;
+            session.originalText !== input.writingText || !hasAssessmentMarks(session)) return null;
         return session;
     }
     if (latestAnalysisData && isCurrentWritingContext(latestAnalysisData.inputContext) &&
-        reportOverall(latestAnalysisData) != null) return latestAnalysisData;
+        hasAssessmentMarks(latestAnalysisData)) return latestAnalysisData;
     return null;
 }
 
@@ -4605,9 +4610,10 @@ function canRegenerate(previous, input, policy) {
         (previous.correctedMarkup || previous.correctedStory) &&
         (saved.writingText ?? saved.originalText) === input.writingText &&
         ['gradeProfileVersion','targetWords','grammarStrictness','neatnessActive','genreChoice'].every(k => old[k] === policy[k]) &&
-        old.gradeProfile.grade === policy.gradeProfile.grade &&
+        old.gradeProfile?.grade === policy.gradeProfile.grade &&
         photos.length === input.images.length && photos.every((photo,i) => {
             const current = input.images[i];
+            if (!photo || !current) return false;
             return photo.dataUrl ? photo.dataUrl === current.dataUrl :
                 !!photo.driveFileId && photo.driveFileId === current.driveFileId &&
                 !!photo.imageRevision && photo.imageRevision === current.imageRevision;
@@ -4628,7 +4634,8 @@ function confirmNewGrades(previous, assessment) {
     const lines = [...CATEGORY_KEYS,'Neatness'].filter(k => k in old || k in next)
         .map(k => k + '   ' + (old[k] ?? '—') + ' → ' + (next[k] ?? '—'));
     const total = assessment.overall == null ? 'Ungraded' : assessment.overall + '%';
-    return wftConfirm('Overall   ' + reportOverall(previous) + '% → ' + total + '\n\n' + lines.join('\n') +
+    const prior = reportOverall(previous) == null ? 'Ungraded' : reportOverall(previous) + '%';
+    return wftConfirm('Overall   ' + prior + ' → ' + total + '\n\n' + lines.join('\n') +
         '\n\nUse the new assessment or cancel to keep the previous report. Saved entries change only when you save.', {
         title:'Compare grades', confirmText:'Use new assessment', cancelText:'Keep previous report'
     });
@@ -4754,7 +4761,10 @@ async function analyzeWriting(guard, retry) {
 
         if (sampleStatus.status !== "scorable") {
             var lowSample = buildLowSampleAnalysis(text, sampleStatus);
+            if (context.previous && !await confirmNewGrades(context.previous, lowSample)) return;
+            assertCurrentAnalysisContext(context);
             checkReportDestination(context);
+            if (context.input.reassessmentSource && context.previous) previousAssessment(context.input, guard.pending);
             latestAnalysisData = buildAnalysisResult(context, text, actualWords, writingGenreInfo, sampleStatus, lowSample);
             presentAnalysisResult(latestAnalysisData, text);
             renderLowSampleAnalysisDebug(latestAnalysisData, lowSample);
@@ -4803,6 +4813,10 @@ async function analyzeWriting(guard, retry) {
         assertCurrentAnalysisContext(context);
         var detailed = parseWritingAnalysisDetail(step3, text, writingGenreInfo, pendingNeatnessDetail);
         if (!CATEGORY_KEYS.some(key => detailed.categories[key])) throw incompleteAssessment();
+        if (context.previous && !CATEGORY_KEYS.some(key => {
+            const item = detailed.categories[key];
+            return assessment.categoryScores[key] != null && (item?.teacherComment || item?.growthTip);
+        })) throw incompleteAssessment();
         for (const key of CATEGORY_KEYS) {
             const item = detailed.categories[key] ??= emptyAssessmentCategory(null);
             item.score = assessment.categoryScores[key];

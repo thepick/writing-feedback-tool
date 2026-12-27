@@ -269,7 +269,7 @@ async function check(name, run) {
             await fresh();
             await page.evaluate(async()=>{
                 window.prose=detail.replaceAll(' 8/10','').replaceAll('Evidence:','Teacher Comment:');
-                answers=[paper,quick,prose, 'No response', prose.replace('the red ball','your sister'),
+                answers=[paper,quick,prose, '**1. Clear Ideas & Details:**', prose.replace('the red ball','your sister'),
                     paper,quick.replace('Word Choice: 8','Word Choice: 4'),detail,
                     paper,quick.replace('Word Choice: 8','Word Choice: 4'),detail,prose];
                 await requestWritingAnalysis();
