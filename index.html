@@ -3402,6 +3402,12 @@
     #reportSettingsNotice { line-height:1.5; margin:10px 0; border-left:3px solid currentColor; padding-left:12px; }
     #practiceOriginal { white-space:pre-wrap; overflow-wrap:anywhere; }
     #reportWriter, #writerGrade { font-size:14px; line-height:1.5; margin:6px 0; overflow-wrap:anywhere; }
+    #assessmentActions { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0 16px; }
+    #assessmentActions > div { flex:1 1 222px; }
+    #assessmentActions button { width:100%; min-height:44px; padding:10px 8px; font-size:15px; white-space:normal; }
+    #assessmentActions span { display:block; margin-top:4px; font-size:13px; line-height:1.4; text-align:center; }
+    #regenerateFeedbackBtn { color:#1849aa; background:#eef4ff; border-color:#b2caff; }
+    #regenerateFeedbackBtn:hover:not(:disabled) { background:#dce9ff; }
     #reportTools { margin-bottom:18px; }
     #reportTools a, .chart-fallback a { color:#1849aa; text-decoration:underline; }
     #reportTools a { display:inline-flex; min-height:40px; align-items:center; }
@@ -3760,6 +3766,16 @@
                             <div id="previousReportActions" hidden>
                                 <button type="button" id="restorePreviousReport" class="secondary-btn" onclick="resolvePreviousReport(true)">Restore for the same student</button>
                                 <button type="button" id="discardPreviousReport" class="secondary-btn" onclick="resolvePreviousReport(false)">Discard previous report</button>
+                            </div>
+                        </div>
+                        <div id="assessmentActions" hidden>
+                            <div>
+                                <button type="button" class="secondary-btn" id="regenerateFeedbackBtn" aria-describedby="regenerateHint">Regenerate Feedback Only</button>
+                                <span id="regenerateHint"></span>
+                            </div>
+                            <div>
+                                <button type="button" class="secondary-btn" id="reassessWritingBtn" aria-describedby="reassessHint">Full Reassessment</button>
+                                <span id="reassessHint">Compare grades before accepting.</span>
                             </div>
                         </div>
                         <div id="reportContent" hidden>
@@ -4136,6 +4152,6 @@ window.addEventListener('error', function(event) {
 
 <script src="js/app/99-lightbox.js?v=d38fba47057e" integrity="sha256-04+6RwV+Co3FOLCTGkloboTvS0e0Sh/rh9xpQWvw2Oo="></script>
 
-<script src="js/app/10-main-app.js?v=3edc8411b973" integrity="sha256-PtyEEblzQp7A2sP9neFTfMc3Zy3JoecQ7Hsy7EG1Mp4="></script>
+<script src="js/app/10-main-app.js?v=747ba5f30cdd" integrity="sha256-dHul8wzd6Mdt1wY585o1DbQB0f+dYprOzgsfr1LOG/g="></script>
 
 </body></html>

@@ -290,8 +290,9 @@ async function check(name, run) {
                 await click(action);
             };
             const wait=async()=>page.waitForFunction(()=>!isAnalyzing,null,{timeout:7000});
-            await run('Regenerate Feedback');
-            await wait();
+            assert.ok(await page.locator('#assessmentActions').isVisible());
+            await page.locator('#regenerateFeedbackBtn').click();
+            await page.waitForFunction(()=>calls===4 && !isAnalyzing,null,{timeout:7000});
             assert.deepEqual(await snapshot(),{...first,calls:4});
             await page.locator('#analysisRetry').click({timeout:5000});
             // The retry acquires a browser lock asynchronously before isAnalyzing flips.
@@ -299,7 +300,7 @@ async function check(name, run) {
             const second=await snapshot();
             assert.notEqual(second.id,first.id);
             assert.deepEqual(second,{...first,calls:5,id:second.id,comment:'You describe your sister.'});
-            await run('Reassess Writing');
+            await page.locator('#reassessWritingBtn').click();
             await page.getByText('Compare grades',{exact:true}).waitFor({timeout:5000});
             assert.match(await page.locator('.wft-confirm-body').textContent(),/Word Choice\s+8 → 4/);
             await click('Keep previous report');
@@ -318,8 +319,8 @@ async function check(name, run) {
             });
             await click('Load for Reassessment');
             await page.evaluate(()=>loadingReview);
-            await run('Regenerate Feedback');
-            await wait();
+            await page.locator('#regenerateFeedbackBtn').click({timeout:5000});
+            await page.waitForFunction(()=>calls===12 && !isAnalyzing,null,{timeout:7000});
             const saved=await snapshot();
             assert.deepEqual(saved.marks,third.marks);
             assert.equal(saved.calls,12);
@@ -345,6 +346,34 @@ async function check(name, run) {
             await page.getByRole('button',{name:'Keep previous report'}).click();
             assert.deepEqual(await page.evaluate(()=>[calls,!!getPendingPortfolioSync(),
                 getPortfolioData()[selectedStudent].sessions[0].categoryScores.Organization]),[3,false,8]);
+        });
+        await check('pending report actions survive reload and cannot silently rescore',async()=>{
+            await fresh();
+            const marks=await page.evaluate(async()=>{
+                answers=[paper,quick,detail];
+                await requestWritingAnalysis();
+                return latestAnalysisData.categoryScores;
+            });
+            await page.reload();
+            await page.locator('#regenerateFeedbackBtn').waitFor({timeout:7000});
+            await page.evaluate(()=>{
+                window.attempts=[];
+                callOpenRouter=async()=>{attempts.push(activeAnalysisContext.phase);return '**2. Grammar:**\n- Teacher Comment: The verbs show when you played.'};
+                document.getElementById('grammarStrictness').value='5';
+                syncUiState();
+            });
+            assert.ok(await page.locator('#regenerateFeedbackBtn').isDisabled());
+            assert.ok(await page.locator('#reassessWritingBtn').isEnabled());
+            await page.evaluate(()=>requestWritingAnalysis('regenerate'));
+            assert.deepEqual(await page.evaluate(()=>attempts),[]);
+            await page.evaluate(()=>{
+                document.getElementById('grammarStrictness').value=String(getPendingPortfolioSync().sessionData.assessmentPolicy.grammarStrictness);
+                syncUiState();
+            });
+            await page.locator('#regenerateFeedbackBtn').click({timeout:5000});
+            await page.waitForFunction(()=>attempts.length && !isAnalyzing,null,{timeout:7000});
+            assert.deepEqual(await page.evaluate(()=>[attempts,latestAnalysisData?.categoryScores,document.activeElement.id]),
+                [['detailed feedback'],marks,'reviewHeading']);
         });
         await check('changed settings, text or photo cannot reuse grading',async()=>{
             await fresh();
