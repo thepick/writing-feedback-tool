@@ -25,26 +25,22 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
             const makeData = score => ({ categoryScores: Object.fromEntries(labels.map(k => [k, score])),
                 detailed: { categories: Object.fromEntries(labels.map(k => [k, { score, evidence: 'No assessment note available yet.', growthTip: '' }])) }, sampleStatus: { status: 'scorable' } });
             for (const [i, score] of missing.entries()) {
-                check('missing band ' + i, getScoreBandKey(score) === 'missing', getScoreBandKey(score));
+                check('missing numeric score ' + i, getNumericAssessmentScore(score) === null);
                 check('missing audit band ' + i, unknown(getAuditScoreBandLabel(score)), getAuditScoreBandLabel(score));
                 check('missing label ' + i, getEvidenceLabel(score) === 'Missing', getEvidenceLabel(score));
                 check('missing pill ' + i, getAssessmentScorePill(score).includes('score-missing'), getAssessmentScorePill(score));
-                check('missing teacher ' + i, unknown(buildEvidenceBasedTeacherComment('Grammar', { score }, [])) && !lowClaim(buildEvidenceBasedTeacherComment('Grammar', { score }, [])));
-                check('missing neatness criterion ' + i, unknown(getNeatnessComment('spacing', score)) && !lowClaim(getNeatnessComment('spacing', score)));
                 const data = makeData(score);
-                check('missing extrema ' + i, getLowestNotebookCategory(data.categoryScores) === null && getHighestNotebookCategory(data.categoryScores) === null);
-                check('missing goal ' + i, !/Add a few more details/.test(getGoalPlan(data).growGoal), getGoalPlan(data));
-                check('missing closing ' + i, !/solid start|strong writing|good ideas|nice job|clearly|engaging story/.test(buildEncouragingClosing(data)), buildEncouragingClosing(data));
-                check('missing global teacher ' + i, unknown(pickTeacherComment(data)) && !/strength in|strong start/.test(pickTeacherComment(data)), pickTeacherComment(data));
+                const goal = getGoalPlan(data);
+                check('missing goal ' + i, goal.growGoal === '' && goal.nextTime === '', goal);
+                for (const key of [...labels,'Neatness']) {
+                    const feedback = buildStudentFeedbackForCategory(key, {score,teacherComment:'Do not show.', growthTip:'Not scored.',noticeRows:[{area:'Area',comment:'Not scored.'}]});
+                    check('blank unscored '+key+' '+i, feedback.teacherComment==='' && feedback.growthTip==='' && !feedback.noticeRows.length,feedback);
+                }
                 const quick = { quickRubric: { Flow: { score, reason: 'No assessment available.' } } };
                 const detail = { categories: { Flow: { score, evidence: 'No assessment available.', growthTip: '' } } };
                 applyComputedFlowToFlow(quick, detail, null);
                 check('missing flow ' + i, quick.quickRubric.Flow.score === null && detail.categories.Flow.score === null, [quick.quickRubric.Flow.score, detail.categories.Flow.score]);
-                const q = Object.fromEntries(labels.map(k => [k, { score, reason: 'No assessment note available yet.' }]));
-                polishFeedback(q, data.detailed, 'A clear complete sentence.', 'A clear complete sentence.', null);
-                check('no issues unknown convention ' + i, !lowClaim(q['Spelling & Punctuation'].reason) && !lowClaim(data.detailed.categories['Spelling & Punctuation'].evidence), q['Spelling & Punctuation']);
-                const feedback = buildStudentFeedbackForCategory('Word Choice', { score, evidence: 'No assessment note available yet.' });
-                check('unknown rendered comment ' + i, unknown(feedback.teacherComment) && !lowClaim(feedback.teacherComment), feedback);
+                check('no invented notebook comments '+i, !/Teacher Comment:|Tip:/.test(renderNotebookDetailedAssessment(data.detailed)));
                 const saved = buildPortfolioDetailedFeedback(data);
                 check('unknown saved score ' + i, saved.categories.Flow.score === null, saved.categories.Flow);
                 check('unknown notebook score ' + i, renderNotebookDetailedAssessment(data.detailed).includes('Missing') && !renderNotebookDetailedAssessment(data.detailed).includes('Infinity'));
@@ -55,14 +51,12 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
                 const org = { categories: {} };
                 applyOrganizationFallback({ quickRubric: { Organization: { score, reason: 'No assessment note available yet.' } } }, org, { Organization: true });
                 check('unknown organization fallback ' + i, !/sequence the reader can follow|clear, logical order/.test(org.categories.Organization.evidence + org.categories.Organization.contentOrganization), org.categories.Organization);
-                check('unknown grammar clarity ' + i, unknown(buildGrammarPatternNotes(score, 'We went home.', 'We went home.')[4].comment), buildGrammarPatternNotes(score, 'We went home.', 'We went home.')[4]);
+                check('empty organization fields '+i, org.categories.Organization.teacherComment==='' && org.categories.Organization.growthTip==='');
                 const exported = buildStudentPortfolioHtml('Synthetic', { sessions: [{ id: 'unknown', categoryScores: { Flow: score } }] }, 'Synthetic');
                 check('unknown portfolio export chip ' + i, exported.includes('Flow:</strong> -</span>'));
             }
             for (const score of [0, '0', 4, '6', 8, '10']) {
-                const data = makeData(null); data.categoryScores.Grammar = score;
-                check('mixed extrema ' + score, getHighestNotebookCategory(data.categoryScores) === 'Grammar' && getLowestNotebookCategory(data.categoryScores) === 'Grammar');
-                check('valid band ' + score, getScoreBandKey(score) !== 'missing');
+                check('valid numeric score ' + score, getNumericAssessmentScore(score) === Number(score));
                 check('valid display ' + score, getEvidenceLabel(score) === score + '/10');
                 const q = { quickRubric: { Flow: { score, reason: 'Measured rhythm.' } } }, d = { categories: { Flow: { score } } };
                 applyComputedFlowToFlow(q, d, { flowRating: 'Good' });
@@ -74,42 +68,33 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
             const missingQuick = { quickRubric: {} }, scoredDetail = { categories: { Flow: { score: 10 } } };
             applyComputedFlowToFlow(missingQuick, scoredDetail, { flowRating: 'Good' });
             check('missing quick preserves scored detailed flow', missingQuick.quickRubric.Flow.score === null && scoredDetail.categories.Flow.score === 8);
-            for (const value of [false, true, [], {}]) check('unsupported score type ' + JSON.stringify(value), getScoreBandKey(value) === 'missing');
-            const evidence = { score: null, evidence: 'The sentence begins with lowercase i.', noticeRows: [{ area: 'Capitals', comment: 'Change lowercase i to I.' }] };
+            for (const value of [false, true, [], {}]) check('unsupported score type ' + JSON.stringify(value), getNumericAssessmentScore(value) === null);
+            const evidence = { score: 7, evidence: 'The sentence begins with lowercase i.', noticeRows: [{ area: 'Capitals', comment: 'Change lowercase i to I.' }] };
             const fb = buildStudentFeedbackForCategory('Spelling & Punctuation', evidence);
-            check('missing score retains real evidence', fb.noticeRows[0].comment === evidence.noticeRows[0].comment && fb.teacherComment.includes('Change lowercase i'), fb);
-            check('detected convention without score', /change "i" to "I"/.test(buildConventionReason(null, detectConventionIssues('i went home'))));
-            const retained = makeData(null), retainedQ = { 'Spelling & Punctuation': { score: null, reason: 'The word park is spelled correctly.' } };
-            retained.detailed.categories['Spelling & Punctuation'].evidence = 'The word park is spelled correctly.';
-            polishFeedback(retainedQ, retained.detailed, 'We went to the park.', 'We went to the park.', null);
-            check('unknown polishing retains supplied evidence', retained.detailed.categories['Spelling & Punctuation'].evidence === 'The word park is spelled correctly.');
-            check('known low teacher', /developing/.test(buildEvidenceBasedTeacherComment('Grammar', { score: 4 }, [])));
-            check('known high teacher', /strong/.test(buildEvidenceBasedTeacherComment('Grammar', { score: 10 }, [])));
-            check('known neatness low and high', /much more care/.test(getNeatnessComment('letterFormation', 1)) && /clear, complete/.test(getNeatnessComment('letterFormation', '5')));
-            for (const key of labels) {
-                const data = makeData(null); data.categoryScores[key] = 6;
-                data.detailed.categories[key] = { score: 6, evidence: 'A synthetic observed example.', growthTip: 'Reread the observed example and revise it.' };
-                check('known category goal ' + key, getGoalPlan(data).growGoal !== 'Review my writing with my teacher before choosing a grow goal.');
-                check('known category closing ' + key, buildEncouragingClosing(data).length > 50);
-                const closing = pickTeacherComment(data);
-                check('known category teacher ' + key, !closing.includes('synthetic observed example') && closing.toLowerCase().includes(categoryDisplayLabel(key).toLowerCase()), closing);
+            check('separate observations do not fill teacher comments', fb.noticeRows[0].comment===evidence.noticeRows[0].comment && !fb.teacherComment && !fb.growthTip,fb);
+            for (const key of [...labels,'Neatness']) {
                 for (const band of [null,4,7,10]) {
-                    const item = { score:band, evidence:'The order of your ideas is clear.' };
+                    const item = {score:band, evidence:'This is evidence only.'};
+                    const blank = getNotebookCategoryPrintData(key,item);
+                    check('no invented feedback '+key+' '+band,item.score===band && blank.tip==='' && blank.teacherComment==='',blank);
+                    item.teacherComment='Your first line is clear.';
+                    item.growthTip='Check the last line.';
                     const result = getNotebookCategoryPrintData(key,item);
-                    check('preserve '+key+' '+band, item.score===band && result.tip && result.teacherComment && !/\d+\/10/.test(result.teacherComment), result);
+                    check('preserve '+key+' '+band,item.score===band && result.tip===(band?item.growthTip:'') && result.teacherComment===(band?item.teacherComment:''),result);
                 }
             }
             for (const genre of ['Narrative / Story', 'Opinion / Argument', 'Informational / Explanatory', 'Procedural / How-To', 'Letter / Email', 'Poem / Creative Writing', 'Literary Analysis / Text Response', 'Journal / Reflection', 'Speech / Presentation']) {
                 const data = makeData(null); data.writingGenre = makeWritingGenreInfo(genre, genre, 'piece of writing', 'manual', 'manual');
-                check('unknown genre closing ' + genre, !/nice job|clearly|engaging story|strong writing/.test(buildEncouragingClosing(data)));
+                check('unknown genre closing ' + genre, buildPortfolioDetailedFeedback(data).growGoal.closing==='');
+                data.detailed.keepWriting='Share your next draft with me.';
+                check('supplied genre closing ' + genre, buildPortfolioDetailedFeedback(data).growGoal.closing===data.detailed.keepWriting);
             }
-            check('low sample asks for a detail', /one more detail/.test(pickTeacherComment({ ...makeData(null), sampleStatus: { status: 'insufficient' } })));
             const criteria = ['Letter Formation', 'Spacing', 'Staying on the Line', 'Size Consistency', 'Pen Control and Marks', 'Page Layout and Paragraphs'];
             callOpenRouterImage = async () => '**Source Type:** HANDWRITTEN\n' + criteria.map((k, i) => '- ' + k + ': ' + (i === 1 ? 'Missing' : 4) + '/5').join('\n') + '\n- Neatness: 8/10 - Some letters are clear.';
             const neatness = await assessNeatnessFromImage('synthetic-image', 'synthetic-model');
-            const neatFb = buildStudentFeedbackForCategory('Neatness', neatness.quickRubric);
+            const neatFb = buildStudentFeedbackForCategory('Neatness', buildPendingNeatnessDetail(neatness));
             check('valid overall handwriting fallback', neatness.quickRubric.score === 8 && neatness.quickRubric.subScores.spacing === null);
-            check('missing criterion neutral under fallback', unknown(neatFb.noticeRows.find(r => r.area === 'Spacing').comment) && !lowClaim(neatFb.noticeRows.find(r => r.area === 'Spacing').comment), neatFb);
+            check('no invented criterion or tip', !neatFb.noticeRows.length && !neatFb.growthTip && neatFb.teacherComment==='Some letters are clear.',neatFb);
             if (addStudent('Alice') !== 'Alice') throw Error('Could not create test student');
             document.getElementById('studentWriting').value = Array(10).fill('We visited the park and played a game together.').join(' ');
             document.getElementById('useWordCountTarget').checked = false;
@@ -131,7 +116,7 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
             check('actual pending record', getPendingPortfolioSync().sessionData.categoryScores.Flow === null);
             check('actual saved record', (await commitPendingPortfolioSync()) === true && getPortfolioData().Alice.sessions[0].categoryScores.Flow === null);
             const session = getPortfolioData().Alice.sessions[0];
-            check('actual saved feedback', unknown(session.detailedFeedback.categories['Word Choice'].teacherComment), session.detailedFeedback.categories['Word Choice']);
+            check('actual saved feedback', session.detailedFeedback.categories['Word Choice'].teacherComment==='' && session.detailedFeedback.categories['Word Choice'].growthTip==='', session.detailedFeedback.categories['Word Choice']);
             check('actual notebook snapshot', session.notebookPrintHtml.includes('Missing') && !/>0 \/ 10</.test(session.notebookPrintHtml), { length: session.notebookPrintHtml.length });
             check('actual portfolio export', buildStudentSummaryHtml('Alice', getPortfolioData().Alice, 'Synthetic').includes('Writing Portfolio'));
             check('feature flags preserved', WFT_SPLIT_STUDENT_FILES_V1 === true && WFT_STUDENT_ID_MAP_V1 === false && WFT_LAZY_PORTFOLIO_LOAD_V1 === false && WFT_INDEXEDDB_CACHE_V1 === false && WFT_TOMBSTONE_COMPACTION_V1 === false);

@@ -45,15 +45,15 @@ async function runPolicyScenario({ boundary, change }) {
         if (boundary === 'low-sample') el('studentWriting').value = 'Alice has a dog.';
         calls = 0; imageCalls = 0; requests.length = 0;
         holding = change !== 'none' || ['cancel', 'writing', 'student', 'reassessment-change', 'credentials'].includes(boundary);
-        const originalGoalPlan = getGoalPlan;
-        if (boundary === 'publish') getGoalPlan = data => { if (holding) { holding = false; mutate(); } return originalGoalPlan(data); };
+        const originalEligibility = applyEligibilityToDetailed;
+        if (boundary === 'publish') applyEligibilityToDetailed = (...args) => { if (holding) { holding = false; mutate(); } return originalEligibility(...args); };
         const running = analyzeWriting();
         if (holding && boundary !== 'publish') {
             await Promise.race([started, new Promise((resolve, reject) => setTimeout(() => reject(new Error('Native boundary was not reached')), 5000))]);
             mutate(); release();
         }
         await running;
-        getGoalPlan = originalGoalPlan;
+        applyEligibilityToDetailed = originalEligibility;
     }
     const nativeRequest = boundary.startsWith('request-');
     boundary = boundary.replace(/^request-/, '');

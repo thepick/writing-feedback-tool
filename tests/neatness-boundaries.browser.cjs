@@ -14,6 +14,7 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
         });
         await page.goto('http://127.0.0.1:8765', { waitUntil: 'load' });
         const inputs = [];
+        inputs.push({ name: 'comment-is-not-a-score', text: '**Source Type:** HANDWRITTEN\n**Teacher Comment:** Your 8/10 math answer was hard to read.', score: null });
         for (const malformed of ['18/10', '12/10', '7.8/10', '7,8/10', '-8/10', '+8/10', '8/100', '8/10.5', '8/10,5', '8/10oops']) {
             inputs.push({ name: 'labeled-' + malformed, text: '- Neatness: ' + malformed + ' - Synthetic observation.', score: null });
             inputs.push({ name: 'legacy-' + malformed, text: 'Neatness result: ' + malformed + '.', score: null });

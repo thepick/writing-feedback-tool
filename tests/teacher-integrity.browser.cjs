@@ -235,13 +235,13 @@ function pass(name) {
             const body = await card.innerText();
             assert.equal(body.split(original).length,2);
             assert.match(body,/Spelling and grammar were not checked/);
-            assert.match(body,/What detail would help your reader picture this/);
+            assert.doesNotMatch(body,/What detail would help|You put your idea|Your Writing Strength|Grow Goal|\?/i);
             assert.doesNotMatch(body,/Corrected Writing|Scores:|nice job with you/i);
             assert.equal(await card.locator('.session-chip,.chip').count(),0);
         }
         await shot(practice,'practice-export');
         await practice.close();
-        pass('Saved and downloaded practice writing has one original, an explanation and a single prompt');
+        pass('Saved and downloaded practice writing has one original and an explanation without coaching');
 
         await p.locator('.btn-reassess').first().click();
         await ok();

@@ -26,6 +26,35 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
                 check('Still review ' + change, compareCorrection(before, 'That is how '+change+' it.').review);
             }
             check('An unrelated deletion still matters', compareCorrection(before+' We tested it.',after).review);
+            for (const [draft, corrected] of [
+                [before, 'That is how my partner and I knew it.'],
+                ['Me and my sister goes home.', 'My sister and I went home.'],
+                ['Me and my brother walks home.', 'My brother and I walked home.'],
+                ['Ouch I shout.', 'I shouted, "Ouch!"'],
+                ['Our teacher asked where do the drops come from.', 'Our teacher asked where the drops come from.'],
+                ['Ouch I shout and ran.', 'I shouted, "Ouch!" and ran.'],
+                ['Wow she cry and smiled.', 'She cried, “Wow!” and smiled.'],
+                ['She asked where do the drops comes from.', 'She asked where the drops came from.'],
+                ['I wondered why did the birds fly away.', 'I wondered why the birds flew away.']
+            ]) {
+                const result = compareCorrection(draft, corrected);
+                check('Paired repair ' + draft, !result.review && result.groups.length === 1 &&
+                    stripCorrectionMarkdown(result.markup) === corrected && result.edits.length === 1 &&
+                    result.edits.every(e => draft.slice(e.from, e.to) === e.before && corrected.slice(e.start, e.end) === e.after));
+            }
+            for (const [draft, rewrite] of [
+                [before, 'That is how my partner and I forgot it.'],
+                ['Ouch I shout and run.', 'I shouted, "Help!" and run.'],
+                ['Ouch I shout and run.', 'I whispered, "Ouch!" and run.'],
+                ['Yesterday I say I hate ice.', 'I said, "Yesterday!" I hate ice.'],
+                ['Never I shout.', 'I shouted, "Never!"'],
+                ['I asked where do the drops comes from.', 'I asked where the drops fell from.'],
+                ['I asked where do the drops comes from.', 'I wondered where the drops came from.'],
+                ['I asked where do only the drops comes from.', 'I asked where the drops came from.'],
+                ['Where do the drops comes from?', 'Where the drops came from?'],
+                ['I asked where do the drops not come from.', 'I asked where the drops came from.'],
+                ['She asked where do the drops comes from. I saw ice.', 'She asked where the drops came from.']
+            ]) check('Keep review for ' + draft + ' to ' + rewrite, compareCorrection(draft, rewrite).review);
             // Exact matrix algorithm retained from 63cc721 as an independent parity oracle.
             function originalMatrix(a, b) {
                 var rows = a.length + 1;
@@ -71,9 +100,8 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             const observe = (a, b, matrix) => ({
                 ...(matrix ? {matrix:buildLcsMatrix(tokenizeForDiff(a), tokenizeForDiff(b))} : {}),
                 changed:correctionEdits(a, b), operations:getDiffOperations(a, b),
-                grammar:analyzeGrammarChanges(a, b), minimal:buildMinimalCorrectionMarkup(a, b),
-                parsed:parseStep1('# Corrected Story\n' + b, a, 100), html:renderCorrected(a, b),
-                reasons:[null, 5, 7, 9].map(score => [buildGrammarReasonFromData(score, a, b), buildGrammarEvidenceFromData(score, a, b), buildGrammarPatternNotes(score, a, b)])
+                grammar:compareCorrection(a, b), minimal:buildMinimalCorrectionMarkup(a, b),
+                parsed:parseStep1('# Corrected Story\n' + b, a, 100), html:renderCorrected(a, b)
             });
             for (const [i, [a, b]] of inputs.entries()) {
                 buildLcsMatrix = originalMatrix; const expected = observe(a, b, true);
@@ -81,9 +109,9 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             }
             for (const n of [500, 1000, 2000, 4000]) {
                 const a = Array(n).fill('word').join(' '), b = a + ' added';
-                buildLcsMatrix = originalMatrix; const expected = {changed:correctionEdits(a,b), operations:getDiffOperations(a,b), grammar:analyzeGrammarChanges(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)};
+                buildLcsMatrix = originalMatrix; const expected = {changed:correctionEdits(a,b), operations:getDiffOperations(a,b), grammar:compareCorrection(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)};
                 buildLcsMatrix = candidate;
-                check('long exact callers parity ' + n, JSON.stringify({changed:correctionEdits(a,b), operations:getDiffOperations(a,b), grammar:analyzeGrammarChanges(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)}) === JSON.stringify(expected));
+                check('long exact callers parity ' + n, JSON.stringify({changed:correctionEdits(a,b), operations:getDiffOperations(a,b), grammar:compareCorrection(a,b), minimal:buildMinimalCorrectionMarkup(a,b), html:renderCorrected(a,b)}) === JSON.stringify(expected));
             }
             let count = 0;
             normalizeDiffToken = token => { count++; return normalizer(token); };
@@ -100,86 +128,35 @@ const root = path.resolve(process.env.WFT_TEST_ROOT || path.join(__dirname, '..'
             check('actual corrected result rejects HTML injection', !document.querySelector('#correctedStory img, #correctedStory script') && !window.diffInjected && hostile.includes('&lt;') && hostile.includes('&amp;'));
             setWftSanitizedInnerHtml('correctedStory', renderCorrected('We was happy.', 'We were happy.'));
             check('actual result highlights only corrected word', document.querySelectorAll('#correctedStory .corrected-highlight').length === 1 && document.querySelector('#correctedStory .corrected-highlight').textContent === 'were');
-            const grammarGuardObservations = [], grammarAnalyzer = analyzeGrammarChanges, grammarLcs = buildLcsMatrix;
-            let analyzerCalls = 0, lcsCalls = 0;
-            analyzeGrammarChanges = function(...args) { analyzerCalls++; return grammarAnalyzer.apply(this, args); };
-            buildLcsMatrix = function(...args) { lcsCalls++; return grammarLcs.apply(this, args); };
-            const checkGrammarGuard = (name, expected, calls, run) => {
-                analyzerCalls = lcsCalls = 0;
-                const output = run();
-                grammarGuardObservations.push({name, output, analyzerCalls, lcsCalls});
-                check(name + ' expected wording', output === expected);
-                check(name + ' delegated analyzer count', analyzerCalls === calls);
-                check(name + ' delegated LCS count', lcsCalls === calls);
-            };
-            try {
-                const helperReason = 'Read one sentence aloud and check whether the verb matches the person or thing doing the action.';
-                const midVerbReason = 'Read the sentence with the new verb and listen for the difference.';
-                const smallEditReason = 'When you reread a sentence, can you tell who did what?';
-                const scores = [
-                    ['null', null, '', 0], ['undefined', undefined, '', 0], ['zero', 0, helperReason, 1], ['negative', -1, helperReason, 1],
-                    ['string-zero', '0', helperReason, 1], ['string-six', '6', helperReason, 1], ['string-seven', '7', midVerbReason, 1], ['string-eight', '8', midVerbReason, 1],
-                    ['string-eight-half', '8.5', '', 0], ['string-nine', '9', '', 0], ['string-ten', '10', '', 0],
-                    ['six', 6, helperReason, 1], ['seven', 7, midVerbReason, 1], ['eight', 8, midVerbReason, 1], ['eight-half', 8.5, '', 0], ['nine', 9, '', 0], ['ten', 10, '', 0],
-                    ['trimmed-high', ' 9 ', '', 0], ['empty', '', '', 0], ['blank', '   ', '', 0], ['invalid', 'not-a-score', '', 0],
-                    ['nan', NaN, '', 0], ['infinite', Infinity, '', 0], ['negative-infinite', -Infinity, '', 0], ['above-rubric', 11, '', 0], ['boolean', true, '', 0]
-                ];
-                for (const [label, score, expected, calls] of scores) checkGrammarGuard('grammar score/' + label, expected, calls, () => buildGrammarReasonFromData(score, 'We was happy.', 'We were happy.'));
-                const manyOriginal = 'A cat sleeps. The dog sits. A bird sings. The fish swims.';
-                const manyCorrected = 'A kitten sleeps. The puppy sits. A parrot sings. The shark swims.';
-                const branches = [
-                    ['helper', 6, 'We was happy.', 'We were happy.', helperReason],
-                    ['verb', 6, 'I go home.', 'I went home.', 'Check the verb tense where you tell me what happened.'],
-                    ['many-low', 6, manyOriginal, manyCorrected, 'Read one sentence aloud and listen for any words you need to add or change.'],
-                    ['small-low', 6, 'The cat sleeps.', 'The kitten sleeps.', smallEditReason],
-                    ['verb-mid', 7, 'I go home.', 'I went home.', midVerbReason],
-                    ['many-mid', 7, manyOriginal, manyCorrected, 'Read your work aloud once to catch any words you may have left out.'],
-                    ['small-mid', 7, 'The cat sleeps.', 'The kitten sleeps.', '']
-                ];
-                for (const [label, score, original, corrected, expected] of branches) checkGrammarGuard('grammar branch/' + label, expected, 1, () => buildGrammarReasonFromData(score, original, corrected));
-                const primitiveTexts = [['null', null, null], ['undefined', undefined, undefined], ['zero', 0, 0], ['number', 123, 456], ['boolean', true, false], ['empty', '', ''], ['unicode', 'ไทย café 😀', 'ไทย CAFÉ 😁']];
-                for (const [label, original, corrected] of primitiveTexts) for (const score of [6, 9]) checkGrammarGuard('grammar primitive/' + label + '/' + score, score === 6 ? smallEditReason : '', score === 6 ? 1 : 0, () => buildGrammarReasonFromData(score, original, corrected));
-                const polishedHighReason = 'Your sentences are mostly clear; next, proofread for complete sentences and verb tense.';
-                const callerScores = [[null, 'Existing grammar reason.', 0], [0, 'Read one sentence aloud and check whether the verb matches the person or thing doing the action.', 1], [6, 'Read one sentence aloud and check whether the verb matches the person or thing doing the action.', 1], [7, 'Read the sentence with the new verb and listen for the difference.', 1], [8, 'Read the sentence with the new verb and listen for the difference.', 1], [8.5, 'Existing grammar reason.', 0], [9, 'Existing grammar reason.', 0], [10, 'Existing grammar reason.', 0], ['9', 'Existing grammar reason.', 0], ['invalid', 'Existing grammar reason.', 0]];
-                for (const [index, [score, expected, calls]] of callerScores.entries()) checkGrammarGuard('grammar actual caller/' + index, expected, calls, () => {
-                    const quick = {Grammar:{score, reason:'Existing grammar reason.'}};
-                    polishFeedback(quick, {categories:{}}, 'We was happy.', 'We were happy.', null);
-                    return quick.Grammar.reason;
-                });
-                const helperEvidence = 'Look at the verb that changed and the words that go with it.';
-                const lowEvidence = 'Compare a corrected sentence with your original and see which is easier to follow.';
-                const midEvidence = 'Read one of the corrected sentences aloud and listen for what changed.';
-                for (const [label, score, , calls] of scores) checkGrammarGuard('evidence score/' + label, calls && Number(score) <= 6 ? helperEvidence : '', calls, () => buildGrammarEvidenceFromData(score, 'We was happy.', 'We were happy.'));
-                const evidenceBranches = [
-                    ['verb', 6, 'I go home.', 'I went home.', 'Look at how the verbs change to show when things happened.'],
-                    ['small-low', 6, 'The cat sleeps.', 'The kitten sleeps.', lowEvidence],
-                    ['many-seven', 7, manyOriginal, manyCorrected, midEvidence], ['many-eight', 8, manyOriginal, manyCorrected, midEvidence]
-                ];
-                for (const [label, score, original, corrected, expected] of evidenceBranches) checkGrammarGuard('evidence branch/' + label, expected, 1, () => buildGrammarEvidenceFromData(score, original, corrected));
-                for (const [label, original, corrected] of primitiveTexts) for (const score of [6, 9]) checkGrammarGuard('evidence primitive/' + label + '/' + score, score === 6 ? lowEvidence : '', score === 6 ? 1 : 0, () => buildGrammarEvidenceFromData(score, original, corrected));
-                const evidenceCallers = [
-                    ['null', null, polishedHighReason, 0], ['zero', 0, helperEvidence, 1], ['negative', -1, helperEvidence, 1], ['six', 6, helperEvidence, 1],
-                    ['seven', 7, polishedHighReason, 1], ['eight', 8, polishedHighReason, 1], ['eight-half', 8.5, polishedHighReason, 0], ['nine', 9, polishedHighReason, 0], ['string-nine', '9', polishedHighReason, 0], ['invalid', 'invalid', polishedHighReason, 0],
-                    ['many-mid', 7, midEvidence, 1, false, true],
-                    ['high-density', 9, 'a number of grammar edits remain before this draft is ready.', 0, true],
-                    ['mid-density', 7, 'Read one of the corrected sentences aloud and listen for what changed.', 1, true, true]
-                ];
-                for (const [label, score, expected, calls, dense, many] of evidenceCallers) {
-                    const quick = {UnrelatedFixture:{value:'quick-other'}}, detailed = {categories:{Grammar:{score, evidence:dense ? 'Only a few grammar edits remain before this draft is ready.' : polishedHighReason, teacherComment:dense ? 'Only a few grammar edits need a final careful reread.' : 'Keep this teacher comment exactly.', totalErrors:dense ? 40 : 2, errorDensity:dense ? 10 : 1, growthTip:'Reread each sentence carefully and check every subject and verb.', contentOrganization:'Specific details stay in their original order.', sentenceVariety:'The sentence pattern stays unchanged in this fixture.', metadata:{token:'keep-exact'}}, UnrelatedFixture:{value:'detail-other'}}, metadata:{token:'detail-root'}};
-                    const before = structuredClone({quick, detailed});
-                    checkGrammarGuard('evidence detailed caller/' + label, JSON.stringify([expected, dense ? 'a number of grammar edits need a final careful reread.' : 'Keep this teacher comment exactly.']), calls, () => {
-                        polishFeedback(quick, detailed, many ? manyOriginal : 'We was happy.', many ? manyCorrected : 'We were happy.', null);
-                        return JSON.stringify([detailed.categories.Grammar.evidence, detailed.categories.Grammar.teacherComment]);
-                    });
-                    const after = structuredClone({quick, detailed}), preserved = structuredClone(after);
-                    grammarGuardObservations.at(-1).callerState = {before, after};
-                    preserved.detailed.categories.Grammar.evidence = before.detailed.categories.Grammar.evidence;
-                    preserved.detailed.categories.Grammar.teacherComment = before.detailed.categories.Grammar.teacherComment;
-                    check('evidence detailed caller/' + label + ' retains score and all other data without quick Grammar', Object.is(detailed.categories.Grammar.score, score) && JSON.stringify(preserved) === JSON.stringify(before) && !Object.hasOwn(quick, 'Grammar'));
-                }
-                checkGrammarGuard('evidence separate pattern consumer', 'Minor issue|Minor to moderate issue|Mostly clear|Not a major issue|Mostly clear', 1, () => buildGrammarPatternNotes(9, 'We was happy.', 'We were happy.').map(note => note.level).join('|'));
-            } finally { analyzeGrammarChanges = grammarAnalyzer; buildLcsMatrix = grammarLcs; }
-            return {cases, normalizationCalls:count, grammarGuardObservations};
+            // Only the correction pass should compare the drafts. Scoring and display reuse its groups.
+            for (const [draft, corrected, groups, review] of [
+                ['We was happy.', 'We were happy.', 1, false],
+                ['I go home.', 'I went home.', 1, false],
+                ['The cat sleeps.', 'The cat sleeps.', 0, false],
+                ['A cat sleeps. The dog sits. A bird sings. The fish swims.',
+                    'A kitten sleeps. The puppy sits. A parrot sings. The shark swims.', 4, false],
+                ['The cup is not blue.', 'The cup is blue.', 0, true]
+            ]) {
+                const parsed = parseStep1(corrected, draft, 0);
+                const originalReason = 'Read the sentence again.';
+                parsed.quickRubric.Grammar = { reason:originalReason };
+                const item = { teacherComment:'Look at your first sentence.', growthTip:'Check your verbs.', evidence:'An observation.' };
+                const detail = { categories:{Grammar:item} };
+                let calls = 0;
+                buildLcsMatrix = (...args) => { calls++; return candidate(...args); };
+                try {
+                    const audit = applyComputedGrammarAssessment(parsed,detail,draft,{Grammar:true},GRADE_PROFILES[5],3);
+                    const feedback = buildStudentFeedbackForCategory('Grammar',item);
+                    check('grammar count '+draft, audit.totalErrors===groups && !!parsed.corrections.review===review);
+                    check('grammar review status '+draft, (item.score===null)===review && item.score===parsed.quickRubric.Grammar.score);
+                    check('original comments survive scoring '+draft, parsed.quickRubric.Grammar.reason===originalReason &&
+                        item.teacherComment==='Look at your first sentence.' && item.growthTip==='Check your verbs.' && item.evidence==='An observation.');
+                    check('no generated comments '+draft, feedback.teacherComment===(review?'':item.teacherComment) &&
+                        feedback.growthTip===(review?'':item.growthTip) && !feedback.noticeRows.length);
+                    check('score and feedback avoid repeated LCS '+draft, calls===0);
+                } finally { buildLcsMatrix = candidate; }
+            }
+            return {cases, normalizationCalls:count};
         });
         result.errors = errors; result.root = root;
         result.passed = result.cases.filter(c => c.passed).length; result.failed = result.cases.length - result.passed;

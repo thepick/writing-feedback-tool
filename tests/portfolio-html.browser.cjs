@@ -107,7 +107,12 @@ const exerciseLivePortfolio = async () => {
             }
             window.fetch = originalMediaFetch;
             const downloads = []; downloadBlob = (blob, fileName) => downloads.push(fileName);
-            exportSelectedStudentPortfolio(); await new Promise(resolve => setTimeout(resolve, 50));
+            exportSelectedStudentPortfolio();
+            const deadline = Date.now() + 10000;
+            while (exportSelectedStudentPortfolio.busy && Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            if (exportSelectedStudentPortfolio.busy) throw Error('Student export did not finish');
             let saved = 0, cleared = 0;
             wftTextInput = async () => 'Synthetic year'; saveArchiveZipToDrive = async () => { saved++; };
             clearCurrentClassAfterSuccessfulArchive = () => { cleared++; }; window.alert = () => {};

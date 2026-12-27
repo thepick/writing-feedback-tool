@@ -30,12 +30,12 @@ const artifactDir = path.resolve(process.env.WFT_PREVIEW_ARTIFACT_DIR || path.jo
                     selectedImages = scenario === 'current-photos' ? [photo] : []; syncSelectedImageState();
                     const scores = { 'Ideas & Details': 9, Grammar: 6, 'Word Choice': 5, Organization: 9, Flow: 4, 'Spelling & Punctuation': 9 };
                     const evidence = scenario === 'current-long' ? 'Your story includes a clear place and sequence with specific details about the friendly dog. '.repeat(3) : 'Your story includes clear details about the park.';
-                    const categories = Object.fromEntries(Object.keys(scores).map(key => [key, { score: scores[key], evidence, growthTip: 'Use past tense to explain what happened.' }]));
+                    const categories = Object.fromEntries(Object.keys(scores).map(key => [key, { score: scores[key], teacherComment: evidence, growthTip: 'Use past tense to explain what happened.' }]));
                     latestAnalysisData = { overall: 70, gradeLevel: 5, assessmentPolicy: { gradeProfile: { grade: 5 } }, categoryScores: scores,
                         detailed: { categories, titleSuggestion: 'Current park story', growGoal: 'Use past tense.' }, correctedStory: writing,
                         actualWords: countWords(writing), targetWords: 100, sampleStatus: { status: 'scorable' }, writingGenre: { mainGenre: 'Narrative / Story' }, inputContext: captureCurrentWritingContext() };
                     const session = { id: 'saved-preview', date: '15/10/2026', createdAt: '2026-10-15T06:00:00Z', title: 'Saved park story', gradeLevel: 6,
-                        originalText: 'Saved historical writing.', overall: 85, categoryScores: scores, detailedFeedback: { categories }, feedbackSummary: { strength: 'Historical strength.' }, images: [photo] };
+                        originalText: 'Saved historical writing.', overall: 85, categoryScores: scores, detailedFeedback: { categories }, feedbackSummary: { strength: 'Historical strength.', growGoal: 'I can describe the park.' }, images: [photo] };
                     if (scenario === 'saved-legacy') {
                         delete session.gradeLevel; delete session.date; delete session.createdAt;
                         session.originalText = 'We chose the steep trail through the park. Dark clouds covered the sky.';
@@ -43,20 +43,19 @@ const artifactDir = path.resolve(process.env.WFT_PREVIEW_ARTIFACT_DIR || path.jo
                     }
                     session.notebookPrintHtml = buildNotebookPrintHtmlFromPortfolioSession('Saved Student', session);
                     if (scenario === 'saved-legacy') {
-                        // A historical snapshot stored a second evidence block and Markdown examples.
+                        // A historical snapshot stored distinct observations separately from the comments.
                         const snapshot = document.createElement('template');
                         snapshot.innerHTML = session.notebookPrintHtml;
                         const first = snapshot.content.querySelector('.category');
-                        first.querySelector('.evidence-block').textContent = 'Teacher Comment: You describe the park.';
-                        const tip = first.querySelector('.tip-block');
-                        tip.textContent = 'Tip: Explain why you chose `the steep trail`.';
-                        tip.insertAdjacentHTML('beforebegin', '<div class="evidence-block">What I noticed: Setting: The dark clouds suggest a storm.</div>');
+                        first.insertAdjacentHTML('beforeend', '<div class="evidence-block">Teacher Comment: You describe the park.</div>' +
+                            '<div class="evidence-block">What I noticed: Setting: The dark clouds suggest a storm.</div>' +
+                            '<div class="tip-block">Tip: Explain why you chose “the steep trail.”</div>');
                         const grammar = [...snapshot.content.querySelectorAll('.category')].find(div => div.querySelector('.category-name').textContent === 'Grammar');
                         session.categoryScores = { ...scores, Grammar: null };
                         grammar.querySelector('.score-badge').textContent = 'Missing';
                         grammar.querySelector('.score-bar-fill').style.width = '0%';
-                        grammar.querySelector('.evidence-block').textContent = 'Teacher Comment: Check the correction with your teacher before grading.';
-                        grammar.querySelector('.tip-block').insertAdjacentHTML('beforebegin', '<div class="evidence-block">What I noticed: Review: No grammar score was assigned.</div>');
+                        grammar.insertAdjacentHTML('beforeend', '<div class="evidence-block">Teacher Comment: Check the correction with your teacher before grading.</div>' +
+                            '<div class="evidence-block">What I noticed: Review: No grammar score was assigned.</div>');
                         session.notebookPrintHtml = snapshot.innerHTML;
                     }
                     localStorage.setItem('wft_portfolio', JSON.stringify({ 'Saved Student': { sessions: [session] } }));
@@ -98,13 +97,17 @@ const artifactDir = path.resolve(process.env.WFT_PREVIEW_ARTIFACT_DIR || path.jo
                 assert.equal(await preview.locator('.screen-controls').isVisible(), false, 'Preview toolbar must not print');
                 if (scenario === 'saved-legacy') {
                     const first = preview.locator('.assessment-grid .category').first();
-                    assert.equal(await first.locator('.evidence-block').innerText(), 'Teacher Comment: You describe the park. The dark clouds suggest a storm.');
+                    assert.deepEqual(await first.locator('.evidence-block').allInnerTexts(), [
+                        'Teacher Comment: You describe the park.', 'What I noticed: Setting: The dark clouds suggest a storm.'
+                    ]);
                     const review = preview.locator('.assessment-grid .category').filter({ hasText: 'Check the correction' });
                     assert.match(await review.innerText(), /No grammar score was assigned\./);
                     assert.equal(await review.locator('.score-badge').innerText(), 'Missing');
-                    const tip = await first.locator('.tip-block').innerText();
-                    assert.match(tip, /Explain why you chose .*the steep trail/);
-                    assert.doesNotMatch(tip, /`/);
+                    assert.equal(await first.locator('.tip-block').innerText(), 'Tip: Explain why you chose “the steep trail.”');
+                } else if (fixture.saved) {
+                    assert.equal(await preview.locator('.assessment-grid .evidence-block, .assessment-grid .tip-block').count(), 0, 'No synthetic advice for older score-only entries');
+                } else {
+                    assert.match(await preview.locator('.assessment-grid .evidence-block').first().innerText(), /Your story includes/);
                 }
                 const layout = await preview.locator('.page').evaluateAll(pages => pages.map(p => ({ width: p.getBoundingClientRect().width, height: p.clientHeight, scroll: p.scrollHeight, warning: p.classList.contains('fit-warning') })));
                 assert.ok(layout.every(p => Math.abs(p.width - 794) <= 1 && Math.abs(p.height - 1123) <= 1 && p.scroll <= p.height + 1 && !p.warning), JSON.stringify(layout));

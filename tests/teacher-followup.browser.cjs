@@ -163,8 +163,9 @@ const story = 'Last week we visited the old forest. I saw three owls and a littl
             const body=await q.locator('body').innerText();
             assert.equal(await q.locator('.page').count(),1);
             assert.match(body,/A4 \(1 page\)/);
-            assert.match(body,/You put your idea into words/);
-            assert.match(body,expected);
+            assert.doesNotMatch(body,/You put your idea into words|My strength|Grow Goal|What detail would help|\?/i);
+            assert.deepEqual(await q.locator('.practice-page p').allTextContents(), [expected]);
+            assert.equal(await q.locator('.practice-page .writing-line').count(),10);
             assert.doesNotMatch(body,/Missing|examples|page 2/i);
             if (process.env.WFT_AUDIT_IMAGES) await q.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,label+'.png')});
             assert.equal(await q.evaluate(()=> {
@@ -178,19 +179,20 @@ const story = 'Last week we visited the old forest. I saw three owls and a littl
         await click('analyzeBtn');
         await done();
         await page.reload();
-        await preview(()=>page.getByRole('button',{name:'Review pending report'}).click(),/Where did you find the egg\?/,'pending');
+        await preview(()=>page.getByRole('button',{name:'Review pending report'}).click(),egg,'pending');
         await fresh();
         for (const [label,sample,expected] of [
-            ['egg',egg,/Where did you find the egg\?/],
-            ['fragment','Under the big oak',/Who or what is there/],
-            ['poem',Array(45).fill('cloud').join('\n'),/FROM MY WRITING/i],
-            ['yesterday','I found an egg yesterday.',/Where did you find it\?/],
-            ['moon','The moon is bright. It shines on our garden. I can see the path.',/What detail would help/]
+            ['egg',egg],
+            ['fragment','Under the big oak'],
+            ['poem',Array(45).fill('cloud').join('\n'),'cloud\ncloud\ncloud\ncloud…'],
+            ['yesterday','I found an egg yesterday.'],
+            ['moon','The moon is bright. It shines on our garden. I can see the path.']
         ]) {
             await write(sample);
             await click('analyzeBtn');
             await done();
-            await preview(()=>click('printNotebookBtnBottom'),expected,label);
+            assert.equal(await el('practiceOriginal').textContent(),sample);
+            await preview(()=>click('printNotebookBtnBottom'),expected ?? sample,label);
         }
         pass('Practice notebook preview and printed page for fragment, egg, moon and reloaded pending report');
         await click('setupStudentAction');

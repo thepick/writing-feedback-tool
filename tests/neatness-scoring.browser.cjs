@@ -62,7 +62,7 @@ const root = path.resolve(__dirname, '..');
                     if (!prompt.includes('Reread every comment') || !prompt.includes('stock praise') ||
                         !prompt.includes('American English')) throw Error('Missing teacher voice in a feedback request');
                 }
-                if (!prompts[3].includes('whyThisWorks') || !prompts[3].includes('one next step')) throw Error('Missing guide or teacher note');
+                if (!prompts[3].includes('whyThisWorks') || !prompts[3].includes('one step toward that exact goal')) throw Error('Missing guide or teacher note');
                 const pending = getPendingPortfolioSync();
                 const scores = { ...latestAnalysisData.categoryScores };
                 delete scores.Neatness;

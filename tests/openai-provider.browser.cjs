@@ -43,6 +43,7 @@ const local = require('./support/local-app-route');
         assert.equal(image.text, 'A blue bird landed on the fence.');
         assert.equal(image.request.body.messages[0].content[1].image_url.url, image.url);
         assert.equal(image.request.body.store, false);
+        assert.equal(image.request.body.reasoning_effort, 'low');
         const full = await page.evaluate(async () => {
             calls.length = 0;
             const writing = Array(12).fill('A blue bird landed on the fence beside the pond.').join(' ');
@@ -62,7 +63,7 @@ const local = require('./support/local-app-route');
         });
         assert.equal(full.calls.length, 4);
         assert.equal(full.scores.Neatness, 8);
-        assert.equal(full.policy.model, 'gpt-5.4-mini');
+        assert.equal(full.policy.model, 'gpt-6.1-terra');
         assert.equal(full.policy.ocrModel, null);
         assert(full.calls.every(c => c.url === 'https://api.openai.com/v1/chat/completions' && c.body.store === false));
         assert(await page.evaluate(async () => {
@@ -104,12 +105,13 @@ const local = require('./support/local-app-route');
         for (const call of [image.request, ...report.calls]) {
             const primary = call.url === ai;
             assert.equal(call.headers.Authorization, 'Bearer ' + (primary ? direct : backup));
-            assert.equal(call.body.model, primary ? 'gpt-5.4-mini' : '~google/gemini-flash-latest');
+            assert.equal(call.body.reasoning_effort, primary ? 'low' : undefined);
+            assert.equal(call.body.model, primary ? 'gpt-6.1-terra' : '~google/gemini-flash-latest');
             assert.equal(call.redirect,'error');
             assert.equal('HTTP-Referer' in call.headers, !primary);
             assert(!JSON.stringify(call).includes(primary ? backup : direct));
         }
-        assert.equal(report.policy?.model, 'gpt-5.4-mini + ~google/gemini-flash-latest');
+        assert.equal(report.policy?.model, 'gpt-6.1-terra + ~google/gemini-flash-latest');
         assert.match(report.status, /OpenAI credit balance.*OpenRouter/);
         assert(!report.saved.includes(direct) && !report.saved.includes('PRIVATE ERROR'));
         const pages = await page.evaluate(async url => {
@@ -125,7 +127,7 @@ const local = require('./support/local-app-route');
             return {urls:calls.map(c => c.url), policy:latestAnalysisData?.assessmentPolicy};
         }, image.url);
         assert.deepEqual(pages.urls, [ai,ai,or,or,or,or]);
-        assert.equal(pages.policy.ocrModel,'gpt-5.4-mini + ~google/gemini-flash-latest');
+        assert.equal(pages.policy.ocrModel,'gpt-6.1-terra + ~google/gemini-flash-latest');
         assert.equal(pages.policy.model,'~google/gemini-flash-latest');
         assert.equal(pages.policy.modelsByStep['page 2'],'~google/gemini-flash-latest');
         const scenarios = await page.evaluate(async () => {

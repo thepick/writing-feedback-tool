@@ -139,11 +139,12 @@ function pass(name) {
         assert.equal(await p.evaluate(()=>document.activeElement.id),'studentNameInput');
         await add(nora);await add(mia);
         await analyze(nora,'I found a red rock.');
-        assert.equal(await el('practicePrompt').innerText(),'Where did you find the rock?');
+        assert.equal(await el('practiceOriginal').innerText(),'I found a red rock.');
+        assert.doesNotMatch(await el('practiceWriting').innerText(),/Where did you find|You put your idea|\?/);
         assert.doesNotMatch(await el('reportContent').innerText(),/Your Writing Strength|Grow Goal|Overall score/i);
         assert.ok(await el('studentSelect').isVisible());
         if(process.env.WFT_AUDIT_IMAGES) await p.screenshot({path:path.join(process.env.WFT_AUDIT_IMAGES,'practice7.png')});
-        pass('First use offers one roster action and practice leads with the original and one revision question');
+        pass('First use offers one roster action and practice shows the original without a revision question');
         await login('A');
         await p.getByText('Connect this class to Google Drive?',{exact:true}).waitFor();
         await p.keyboard.press('Escape');
@@ -349,9 +350,12 @@ function pass(name) {
         assert.match(archive.csv,/Assessment Status/);
         assert.match(archive.csv,/Practice only/);
         assert.match(archive.summary,/Practice only/);
-        for (const text of Object.values(archive)) assert.match(text,/What detail would help your reader picture this/);
+        assert.match(archive.summary,/I saw a dark green kite\./);
+        assert.match(archive.summary,/Spelling and grammar were not checked/);
+        assert.match(archive.csv,/,6,,,,,\{\},Practice only,/);
+        for (const text of Object.values(archive)) assert.doesNotMatch(text,/What detail would help your reader picture this|You put your idea into words/);
         assert.doesNotMatch(archive.csv,/Add one detail about my idea/);
-        pass('Practice status and prompt agree in both school-year archive formats');
+        pass('Both school-year archive formats keep practice status without invented feedback');
         const mixed = await p.evaluate(n=>{
             const record = getPortfolioData()[n], session = record.sessions[0];
             session.overall=84;session.sampleStatus={status:'scored'};

@@ -186,12 +186,13 @@ function pass(name) {
         await el('practiceWriting').scrollIntoViewIfNeeded();
         await shot(p,'practice');
         const practice = await preview(el('printNotebookBtnBottom'),1,'practice-preview');
-        assert.ok(practice.includes(await el('practicePrompt').innerText()));
+        assert.ok(practice.includes(sample));
+        for (const text of [review,practice]) assert.doesNotMatch(text,/You put your idea|My strength|Grow Goal|What detail would help|\?/i);
         await click('revisePractice');
         assert.equal(await p.evaluate(() => document.activeElement.id),'studentWriting');
         await write('A different story.');
         assert.equal(await el('practiceOriginal').textContent(),'');
-        pass('Practice uses the original writing and a matching revision prompt on screen and on one A4 page');
+        pass('Practice keeps the original writing without invented feedback on screen and on one A4 page');
 
         await fresh();
         await click('setupStudentAction');

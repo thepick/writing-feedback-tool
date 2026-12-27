@@ -66,37 +66,33 @@ function exerciseMainAppHealth() {
             shouldAssessNeatness = () => false;
             check('inactive neatness has no weight', computeOverallScore({ Neatness: 10 }, {}, [], false) === null);
         } finally { shouldAssessNeatness = assess; getCategoryWeight = weight; getNeatnessWeight = neatWeight; }
-        const diff = getDiffOperations;
-        try {
-            for (const [tokens, verbs, helpers] of [[['constructor', 'toString'], 0, 0], [['go', 'was'], 1, 0], [['was', 'go'], 1, 1], [[], 0, 0]]) {
-                getDiffOperations = () => [{ removed: tokens, added: [] }];
-                const result = analyzeGrammarChanges('', '');
-                check('grammar stops at first own verb: ' + tokens.join(','), result.totalEdits === 1 && result.verbIssues === verbs && result.helperVerbIssues === helpers);
-            }
-        } finally { getDiffOperations = diff; }
+        for (const word of ['constructor', 'toString', 'go', 'was']) {
+            const source = 'We wrote ' + word + ' yesterday.';
+            const same = compareCorrection(source, source);
+            check('unchanged literal is not a grammar edit: ' + word, !same.groups.length && !same.review);
+            const changed = compareCorrection(source.replace('wrote','write'), source);
+            check('only the corrected verb counts: ' + word, changed.groups.length === 1 && !changed.review);
+        }
     }
 
     function checkGuide() {
-        for (const word of ['spelling', 'punctuation', 'capital', 'comma', 'plural', 'word form', 'commander']) {
-            check('conventions substring: ' + word, normalizeNotebookGuideQuickCheckKey('Read ' + word.toUpperCase() + ' out loud') === 'conventions');
-        }
-        for (const [text, expected] of [['Read out loud', 'read-aloud'], ['Sentence starts the same way', 'sentence-openings'], ['Check verbs', 'verb-tense'], ['Check tense', 'verb-tense'], ['Observe birds!', 'observe birds'], ['', '']]) {
-            check('quick check normalization: ' + text, normalizeNotebookGuideQuickCheckKey(text) === expected);
-        }
-        const source = 'We was happy. I go home.', genre = { mainGenre: 'Narrative / Story', safeReference: 'story' };
+        const source = 'We was happy. I go home.';
         const make = (category, quote, revision) => ({ area: category, skill: 'Use clearer wording', page1Connection: category, originalQuote: quote, nextTimeExample: revision, whyThisWorks: 'This makes the meaning clearer.' });
-        const flow = make('Flow', 'We was happy.', 'Yesterday, we was happy.');
-        const duplicate = make('Grammar', 'We was happy.', 'We were happy.');
+        const flow = make('Flow', 'We was happy.', 'Yesterday, we were happy.');
         const grammar = make('Grammar', 'I go home.', 'I went home.');
-        const priorities = [{ category: 'Flow' }, { category: 'Grammar' }];
-        const build = candidates => assembleNotebookGuideFromCandidates(candidates, source, genre, priorities, { correctedText: 'We were happy. I went home.' });
-        const selected = build([duplicate, grammar, flow]);
-        check('guide follows required category order', equal(selected.examples.map(ex => ex.page1Connection), ['Flow', 'Grammar']));
-        check('guide skips rejected duplicate and keeps searching', selected.examples[1]?.originalQuote === grammar.originalQuote);
-        const fallback = build([flow, duplicate]);
-        check('missing candidate uses grounded duplicate-quote fallback', fallback.examples[1]?.originalQuote === duplicate.originalQuote && fallback.examples[1]?.nextTimeExample === duplicate.nextTimeExample);
-        const missing = build([grammar]);
-        check('unsupported Flow fallback adds no invented example', missing.examples.length > 0 && missing.examples.every(ex => ex.page1Connection === 'Grammar' && originalTextContainsNotebookQuote(source, ex.originalQuote)));
+        const invalid = make('Flow', 'We went swimming.', 'Yesterday we went swimming.');
+        const build = candidates => ensureNotebookGuide({detailed:{
+            notebookGuideCandidates:parseNotebookGuideCandidatesFromStep3Text('## Notebook Guide Candidate JSON\n'+JSON.stringify({candidates}),source)
+        }});
+        const selected = build([invalid, grammar, flow]);
+        check('guide preserves model order and wording', equal(selected.examples, [grammar,flow]));
+        check('guide has no locally generated focus or checks', !selected.focusItems.length && !selected.quickChecks.length);
+        check('an invalid quote alone yields no guide', !renderNotebookPrintGuide(build([invalid])));
+        check('one example remains one', equal(build([grammar]).examples,[grammar]));
+        for (const goal of ['Check verbs', 'Read out loud', 'Watch the comma in “Try again,”', 'Choose words like constructor.']) {
+            const guide = ensureNotebookGuide({detailed:{growGoal:goal}});
+            check('guide retains exact model focus: '+goal,equal(guide.focusItems,[goal]) && !guide.examples.length);
+        }
     }
 
     function checkVisibility() {
@@ -149,46 +145,33 @@ function exerciseMainAppHealth() {
             [writing.value, target.value] = before; change(before[2]); writing.dispatchEvent(new Event('input', { bubbles: true }));
         }
     }
-    function checkEvidenceTokens() {
+    function checkFeedbackFields() {
         const unrelated = [{ area: 'Details', comment: 'Birds gather nearby.' }], literal = [{ area: 'Details', comment: 'Constructor' }];
         const candidate = 'The constructor belongs in this phrase.';
-        const own = (bag, key) => Object.prototype.hasOwnProperty.call(bag, key);
-        check('evidence tokens: unrelated constructor rejected', !commentOverlapsEvidence(candidate, unrelated));
-        check('evidence tokens: unrelated bag has no own constructor', !own(getEvidenceTokens(unrelated), 'constructor'));
-        check('evidence tokens: literal constructor is an own token', own(getEvidenceTokens(literal), 'constructor') && getEvidenceTokens(literal).constructor === true);
-        check('evidence tokens: literal constructor supported', commentOverlapsEvidence(candidate, literal));
-        check('evidence tokens: ordinary case-insensitive match', commentOverlapsEvidence('BIRDS gather.', unrelated));
-        check('evidence tokens: ordinary unrelated word rejected', !commentOverlapsEvidence('Lanterns glow.', unrelated));
-        const stopOnly = [{ area: 'Your writing', comment: 'The reader makes this clear.' }];
-        check('evidence tokens: stop-only rows supply no support', Object.keys(getEvidenceTokens(stopOnly)).length === 0 && !commentOverlapsEvidence('Your writing is clear.', stopOnly));
-        check('evidence tokens: short tokens ignored', !commentOverlapsEvidence('Cat', [{ comment: 'Cat' }]));
-        for (const rows of [null, undefined, []]) check('evidence tokens: absent rows neutral ' + String(rows), commentOverlapsEvidence(candidate, rows));
         const containers = ['detailedAssessment', 'growGoalBox', 'teacherAuditView'].map(id => document.getElementById(id));
         const html = containers.map(el => el.innerHTML), state = JSON.stringify([latestAnalysisData, pendingPortfolioSync]);
         try {
-            for (const [name, rows, comment, supported, expected] of [
-                ['unsupported', unrelated, candidate, false, 'Birds gather nearby.'],
-                ['literal', literal, candidate, true, candidate],
-                ['ordinary', unrelated, 'The birds gather nearby in this passage.', true, 'The birds gather nearby in this passage.']
+            for (const [name, rows, comment] of [
+                ['unrelated evidence', unrelated, candidate],
+                ['literal', literal, candidate],
+                ['ordinary', unrelated, 'The birds gather nearby in this passage.'],
+                ['empty', unrelated, '']
             ]) {
                 const parsed = parseDetailedAssessment('**2. Grammar:** 8/10\n- Teacher Comment: ' + comment + '\n- What I Noticed:\n  - Area: ' + rows[0].area + '\n    Comment: ' + rows[0].comment + '\n- Growth Tip: Reread each sentence and check the verb tense.', 'Birds gather nearby.');
                 const item = parsed.categories.Grammar, before = JSON.stringify(item), detailed = { categories: { Grammar: item } };
                 const feedback = buildStudentFeedbackForCategory('Grammar', item);
-                check('evidence tokens: parsed rows retained ' + name, equal(item.noticeRows, rows) && equal(feedback.noticeRows, rows));
-                check('evidence tokens: validator ' + name, isValidTeacherComment(comment, 'Grammar', item, rows) === supported);
-                check('evidence tokens: shared builder ' + name, buildTeacherComment('Grammar', item, rows) === expected);
-                const source = supported ? 'AI teacher comment passed validation.' : 'Fallback evidence-based comment used because the AI teacher comment did not pass validation.';
-                check('evidence tokens: audit source ' + name, getAuditTeacherCommentSource('Grammar', item, rows) === source && feedback.audit.teacherCommentSource === source);
-                const validation = buildAuditValidationRows('Grammar', item, rows, comment, feedback.growthTip, feedback);
-                check('evidence tokens: original candidate audit ' + name, validation.find(row => row.label === 'Teacher Comment matches evidence rows').passed === supported);
+                check('feedback: parsed rows retained ' + name, equal(item.noticeRows, rows) && equal(feedback.noticeRows, rows));
+                check('provider comment independent of evidence: ' + name, feedback.teacherComment === comment);
+                check('notebook uses provider comment: ' + name, getNotebookCategoryPrintData('Grammar',item).teacherComment === comment);
                 renderDetailedAssessment(detailed); renderTeacherAuditView({ detailed });
                 const auditComment = [...containers[2].querySelectorAll('.teacher-audit-label')].find(el => el.textContent === 'Displayed Teacher Comment').nextElementSibling.textContent;
-                const observed = { feedback: feedback.teacherComment, student: containers[0].querySelector('.assessment-sub').textContent, audit: auditComment, source: feedback.audit.teacherCommentSource };
-                checks.push({ name: 'evidence tokens: native feedback and rendering ' + name, passed: observed.feedback === expected && observed.student === 'Teacher Comment: ' + expected && observed.audit === expected && containers[2].textContent.includes(source), observed });
-                check('evidence tokens: saved feedback ' + name, buildPortfolioDetailedFeedback({ detailed, categoryScores: { Grammar: 8 } }).categories.Grammar.teacherComment === expected);
-                check('evidence tokens: source score and rows unchanged ' + name, JSON.stringify(item) === before && item.score === 8);
+                const student = [...containers[0].querySelectorAll('.assessment-sub')].find(el => el.textContent.startsWith('Teacher Comment:'));
+                check('native feedback and audit agree: ' + name, auditComment === comment && (comment ? student?.textContent === 'Teacher Comment: ' + comment : !student));
+                check('no obsolete fallback label: ' + name, !containers[2].textContent.includes('Fallback evidence-based comment'));
+                check('saved provider comment: ' + name, buildPortfolioDetailedFeedback({ detailed, categoryScores: { Grammar: 8 } }).categories.Grammar.teacherComment === comment);
+                check('feedback: source score and rows unchanged ' + name, JSON.stringify(item) === before && item.score === 8);
             }
-            check('evidence tokens: analysis and pending state unchanged', JSON.stringify([latestAnalysisData, pendingPortfolioSync]) === state);
+            check('feedback: analysis and pending state unchanged', JSON.stringify([latestAnalysisData, pendingPortfolioSync]) === state);
         } finally { containers.forEach((el, i) => { el.innerHTML = html[i]; }); }
     }
     function checkDiaryGenre() {
@@ -234,7 +217,7 @@ function exerciseMainAppHealth() {
             manualGenreOverrideValue = before[2]; currentWritingGenreInfo = before[3];
         }
     }
-    checkTabs(); checkMerge(); checkScoresAndGrammar(); checkGuide(); checkVisibility(); checkWordCountMeter(); checkEvidenceTokens(); checkDiaryGenre();
+    checkTabs(); checkMerge(); checkScoresAndGrammar(); checkGuide(); checkVisibility(); checkWordCountMeter(); checkFeedbackFields(); checkDiaryGenre();
     return checks;
 }
 

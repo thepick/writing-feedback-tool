@@ -13,7 +13,7 @@ function response(scores, overall = 'Missing', sourceType = 'HANDWRITTEN') {
         + '\n- Neatness: ' + overall + '/10 - Test observation.\n**Neatness Growth Tip:** Leave clearer spaces.';
 }
 async function assess(text) {
-    const app = vm.runInNewContext(source.slice(start, end) + '\n;globalThis', {
+    const app = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/app/21-diff-engine.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '../js/app/24-feedback-parsing.js'), 'utf8') + '\n' + source.slice(start, end) + '\n;globalThis', {
         callOpenRouterImage: async (model, prompt, image) => {
             assert.equal(model, 'test-model'); assert.equal(image, 'cropped-image');
             assert.match(prompt, /Missing rather than guessing/);

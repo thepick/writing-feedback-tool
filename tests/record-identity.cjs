@@ -18,11 +18,11 @@ function check(name, fn) {
     try { fn(); cases.push({ name, passed: true }); }
     catch (e) { cases.push({ name, passed: false, error: e.message }); }
 }
-const writingTitles = read('js/app/25-writing-titles.js'), textMetrics = read('js/app/20-text-metrics.js'), diffEngine = read('js/app/21-diff-engine.js'), feedbackWording = read('js/app/23-feedback-wording.js'), patch = read('js/app/00-storage-sync-patches.js');
+const writingTitles = read('js/app/25-writing-titles.js'), textMetrics = read('js/app/20-text-metrics.js'), diffEngine = read('js/app/21-diff-engine.js'), patch = read('js/app/00-storage-sync-patches.js');
 const ctx = vm.createContext({});
 load(ctx, textMetrics, ['writingWords', 'analyzeSentenceStarters', 'getShortSentenceRun', 'analyzeSentenceVariety', 'stripCorrectionMarkdown']);
 load(ctx, diffEngine, ['getDiffOperations', 'diffTokens', 'correctionEdits', 'normalizeDiffToken', 'tokenizeForDiff', 'buildLcsMatrix']);
-load(ctx, feedbackWording, ['analyzeGrammarChanges']);
+load(ctx, diffEngine, ['sameCorrectionVerb', 'pairedGrammarRepair', 'indirectQuestionLead']);
 load(ctx, writingTitles, ['titleCaseGeneratedWritingTitle']);
 for (const word of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'ordinary']) {
     check('starter-count-' + word, () => assert.deepEqual(plain(ctx.analyzeSentenceStarters([word + ' arrives.', word + ' leaves.'])), { mostCommonStarter: word.toLowerCase(), count: 2, ratio: 1 }));
@@ -38,8 +38,14 @@ check('repeated-inherited-starter-flow-penalty', () => {
 });
 check('normal-title-calibration', () => assert.equal(ctx.titleCaseGeneratedWritingTitle('a walk in the park'), 'A Walk in the Park'));
 check('inherited-title-word', () => assert.equal(ctx.titleCaseGeneratedWritingTitle('My constructor story'), 'My Constructor Story'));
-check('grammar-noun-not-verb-with-real-lcs', () => assert.equal(ctx.analyzeGrammarChanges('The constructor works.', 'The builder works.').verbIssues, 0));
-check('grammar-real-verb-helper-with-real-lcs', () => { const r = ctx.analyzeGrammarChanges('We was happy.', 'We were happy.'); assert.equal(r.verbIssues, 1); assert.equal(r.helperVerbIssues, 1); });
+check('inherited-noun-with-real-lcs', () => {
+    const [edit] = ctx.correctionEdits('The constructor works.', 'The builder works.');
+    assert.equal(edit.before, 'constructor'); assert.equal(edit.after, 'builder');
+});
+check('grammar-helper-with-real-lcs', () => {
+    const [edit] = ctx.correctionEdits('We was happy.', 'We were happy.');
+    assert.equal(edit.type, 'grammar'); assert.equal(edit.after, 'were');
+});
 const photos = vm.createContext({});
 load(photos, patch, ['cloneWftJson', 'stableStringify', 'mergeSessionImageRefs', 'getTimeMs', 'chooseNewerSession']);
 const mergePhoto = (a, b) => plain(photos.mergeSessionImageRefs({ images: [a] }, { images: [b] })).images[0];

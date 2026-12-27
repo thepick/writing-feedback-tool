@@ -13,40 +13,32 @@ function runDetailedParserCases() {
     function feedbackFor(key, draft, tip, genre) {
         const raw = '**'+headings[labels.indexOf(key)]+':** 7/10\n- Growth Tip: '+tip;
         const parsed = parseWritingAnalysisDetail(raw, draft, getManualGenreInfo(genre));
-        polishFeedback({}, parsed, draft, 'Corrected text.', null);
         const item = parsed.categories[key];
         check('raw retained '+tip,item.rawBody.includes(tip) && item.score===7,item);
-        return buildStudentFeedbackForCategory(key,item);
+        const feedback = buildStudentFeedbackForCategory(key,item);
+        check('unmodified provider tip '+tip,feedback.growthTip===tip && !feedback.teacherComment && !feedback.noticeRows.length,feedback);
+        const print = getNotebookCategoryPrintData(key,item);
+        check('print uses provider tip '+tip,print.tip===tip && !print.teacherComment,print);
     }
     for (const [line,word] of [['A wet tail stick out of a red basket, I put my hand inside and he scratch me.', 'basket'], ['My sister say this is not fair for the small kids they is hungry too.', 'kids']]) {
-        const f=feedbackFor('Flow',line,'Split "'+line+'" into two separate sentences after "'+word+'" so each action has enough room to breathe and the reader knows where to pause.', 'narrative');
-        check('keep split '+word, f.growthTip.includes('"'+word+'"') && countWordsInComment(f.growthTip)<=34 && /shorten/i.test(f.audit.growthTipSource),f);
+        feedbackFor('Flow',line,'Split "'+line+'" into two separate sentences after "'+word+'" so each action has enough room to breathe and the reader knows where to pause.', 'narrative');
     }
-    const naming=feedbackFor('Organization','We gave it a name at home. We found it first.','Move the sentence about naming your pet after the rescue.', 'narrative');
-    check('keep paraphrase',naming.growthTip.includes('naming your pet'),naming);
+    feedbackFor('Organization','We gave it a name at home. We found it first.','Move the sentence about naming your pet after the rescue.', 'narrative');
     const lunch='The football field needs grass. I like soup more than rice. We need more time for lunch.';
-    const remove=feedbackFor('Organization',lunch,'Remove unrelated playground and favorite-food sentences from your middle paragraph to support your opinion about lunch.', 'opinion');
-    check('opinion advice', /remove/i.test(remove.growthTip) && !/playground|events/.test(remove.growthTip) && /local/i.test(remove.audit.growthTipSource),remove);
-    const food=feedbackFor('Ideas & Details',lunch,'Cross out the sentences about the football field and soup rice, and replace them with a reason for more lunch time.', 'opinion');
-    check('keep supported advice',!/soup rice/.test(food.growthTip) && /lunch/.test(food.growthTip),food);
-    const wait=feedbackFor('Organization','First we wait. Before we wait we put water in two jars. We wipe both jars dry. One was wet.','Move the sentence about waiting to the end of your paragraph.', 'informational');
-    check('wait before observations',/jar.*wip.*wait.*(?:see|observ|notice)/i.test(wait.growthTip),wait);
-    const alternatives=feedbackFor('Word Choice',lunch,'Circle "time" and trade it for clearer words like "lunch break" or "extra minutes".','opinion');
-    check('labeled alternatives',alternatives.growthTip.includes('extra minutes'),alternatives);
-    const cut=feedbackFor('Organization',lunch,'Cut the first sentence.', 'opinion');
-    check('ordinal location',cut.growthTip==='Cut the first sentence.',cut);
-    const off=feedbackFor('Ideas & Details',lunch,'Check spelling and capitalization.', 'opinion');
-    check('off category',/wrong category/.test(off.audit.growthTipSource),off);
-    for (const claim of ['Your story begins with "dolphins."', 'To help your reader, split the sentence about "polar bears" after "football".']) {
-        const result=feedbackFor('Flow',lunch,claim,'opinion');
-        check('reject invented example '+claim,!/dolphins|bears/.test(result.growthTip),result);
+    feedbackFor('Organization',lunch,'Remove unrelated playground and favorite-food sentences from your middle paragraph to support your opinion about lunch.', 'opinion');
+    feedbackFor('Ideas & Details',lunch,'Cross out the sentences about the football field and soup rice, and replace them with a reason for more lunch time.', 'opinion');
+    feedbackFor('Organization','First we wait. Before we wait we put water in two jars. We wipe both jars dry. One was wet.','Move the sentence about waiting to the end of your paragraph.', 'informational');
+    feedbackFor('Word Choice',lunch,'Circle "time" and trade it for clearer words like "lunch break" or "extra minutes".','opinion');
+    feedbackFor('Organization',lunch,'Cut the first sentence.', 'opinion');
+    feedbackFor('Ideas & Details',lunch,'Check spelling and capitalization.', 'opinion');
+    feedbackFor('Flow',lunch,'Split after “swimming pool.”','opinion');
+    feedbackFor('Spelling & Punctuation','i went home.', 'Capitalize the word "i" at the start.', 'narrative');
+    feedbackFor('Spelling & Punctuation','i went home.', 'Check your work.', 'narrative');
+    for (const marker of ['', 'Missing','N/A','None','[tip]','**Not available**']) {
+        const parsed=parseDetailedAssessment('Grammar: 8/10\n- Teacher Comment: '+marker+'\n- Growth Tip: '+marker+'\n**Your Grow Goal:** '+marker+'\n**Keep Writing!** '+marker,original);
+        const item=parsed.categories.Grammar;
+        check('omitted feedback stays blank '+marker,item.teacherComment==='' && item.growthTip==='' && parsed.growGoal==='' && parsed.keepWriting==='',parsed);
     }
-    const quote=feedbackFor('Flow',lunch,'Split after “swimming pool.”','opinion');
-    check('unsupported quote',!quote.growthTip.includes('pool') && /quote/i.test(quote.audit.growthTipSource),quote);
-    const caps=feedbackFor('Spelling & Punctuation','i went home.', 'Capitalize the word "i" at the start.', 'narrative');
-    check('original capitals',caps.growthTip.includes('"i"') && /provider/i.test(caps.audit.growthTipSource),caps);
-    const fallback=feedbackFor('Spelling & Punctuation','i went home.', 'Check your work.', 'narrative');
-    check('local from original',fallback.growthTip.includes('"i"') && /generic/i.test(fallback.audit.growthTipSource),fallback);
     const sections = [
         '', '## Grow Goal Selection\n**Your Writing Strength:** Clear events.\n**Your Grow Goal:** Choose words.\n**Try This Next Time:** Use precise words.',
         '## What I Noticed\n- Area: 8 details\n  Comment: 7 examples.',
