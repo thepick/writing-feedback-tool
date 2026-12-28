@@ -108,11 +108,11 @@ assert.deepEqual(test.deletions, [['Alice', 'old']], 'Moving with the same ID st
 
 test = setup({ Alice: { sessions: [{ id: 'old' }] }, Bob: { sessions: Array.from({ length: 50 }, (_, index) => ({ id: 'b' + (49 - index), createdAt: new Date(Date.UTC(2026, 0, 50 - index)).toISOString(), originalText: 'Writing ' + (49 - index) })) } }, 'old', 'Bob');
 assert.equal(test.app.commitPendingPortfolioSync(), true);
-assert.equal(test.stored.Bob.sessions.length, 50);
+assert.equal(test.stored.Bob.sessions.length, 51);
 assert.equal(test.stored.Bob.sessions[0].id, 'b49');
 assert.equal(test.stored.Bob.sessions[0].originalText, 'Writing 49');
-assert.deepEqual(test.stored.Bob.sessions.slice(0, 49).map(session => session.id), Array.from({ length: 49 }, (_, i) => 'b' + (49 - i)));
-assert.equal(test.stored.Bob.sessions[49].id, 'new');
+assert.deepEqual(test.stored.Bob.sessions.slice(0, 50).map(session => session.id), Array.from({ length: 50 }, (_, i) => 'b' + (49 - i)));
+assert.equal(test.stored.Bob.sessions[50].id, 'new');
 
 test = setup({ Alice: { sessions: [{ id: 'old' }] } });
 test.app.savePortfolioData = () => { throw new Error('Storage full'); };
@@ -127,4 +127,4 @@ test.app.renderStudentPortfolio = () => { throw new Error('Render failed'); };
 assert.equal(test.app.commitPendingPortfolioSync(), true, 'A display failure must not undo a successful save');
 assert.equal(test.stored.Alice.sessions[0].id, 'new');
 assert.equal(test.app.commitPendingPortfolioReplacement(null), false);
-console.log('Portfolio replacement tests passed: exact matching, single moves, missing-source preservation, legacy references, retention limit, save failures and display failures.');
+console.log('Portfolio replacement tests passed: exact matching, single moves, missing-source preservation, legacy references, full session retention, save failures and display failures.');

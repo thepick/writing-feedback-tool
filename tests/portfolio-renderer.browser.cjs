@@ -228,7 +228,7 @@ async function exercise(page, scenario) {
                 }
                 let statIndex = 0;
                 if (expected[field] === '<div class="portfolio-empty">Select a student above to view their progress charts and session history.</div>') expected[field] = '<div class="portfolio-empty">Select a student above to view saved writing and progress.</div>';
-                expected[field] = expected[field].replace('then press Sync to Portfolio to save it here.', 'then press Save portfolio &amp; sync Drive to save it here.');
+                expected[field] = expected[field].replace('then press Sync to Portfolio to save it here.', 'then choose Save on this device. To sync across devices, choose Save portfolio &amp; sync Drive.');
                 expected[field] = expected[field].replace(/(<div class="stat-trend trend-(?:up|down|flat)">)([^<]*)(<\/div>)/g,
                     (whole, open, text, close) => {
                         if (text === 'Same as last') return open + 'No change from previous writing' + close;

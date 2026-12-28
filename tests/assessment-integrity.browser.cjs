@@ -65,6 +65,22 @@ async function check(name, run) {
                 assert.deepEqual(result,[expected,false,false,true,true,true]);
             });
         }
+        await check('score-only feedback never publishes a report and retries only the comments',async()=>{
+            await fresh();
+            assert.deepEqual(await page.evaluate(async()=>{
+                answers=[paper,quick,'**1. Grammar:** 8/10','**1. Grammar:**\n- Teacher Comment: 8/10\n- Growth Tip: **8/10**',detail];
+                await requestWritingAnalysis();
+                return [calls,!!latestAnalysisData,!!getPendingPortfolioSync(),el('analysisRetry').hidden,el('studentWriting').value===paper];
+            }),[3,false,false,false,true]);
+            await page.evaluate(()=>retryWritingStep());
+            assert.deepEqual(await page.evaluate(()=>[calls,!!latestAnalysisData,!!getPendingPortfolioSync()]),[4,false,false]);
+            await page.locator('#analysisRetry').click();
+            await page.waitForFunction(()=>!isAnalyzing && !!latestAnalysisData,null,{timeout:5000});
+            assert.deepEqual(await page.evaluate(()=>[calls,latestAnalysisData.overall,!!getPendingPortfolioSync()]),[5,71,true]);
+            assert.match(await page.locator('#growGoalBox').innerText(),/missing/i);
+            assert.doesNotMatch(await page.locator('#analysisAnnouncement').textContent(),/Waiting to save|Report ready/i);
+            assert.match(await page.locator('#analysisAnnouncement').textContent(),/incomplete/i);
+        });
         await check('only retry the failed detail step',async()=>{
             await fresh();
             const result=await page.evaluate(async()=>{
@@ -305,6 +321,7 @@ async function check(name, run) {
             assert.match(await page.locator('.wft-confirm-body').textContent(),/Word Choice\s+8 → 4/);
             await click('Keep previous report');
             await wait();
+            assert.equal(await page.locator('#analysisAnnouncement').textContent(),'');
             assert.deepEqual(await snapshot(),{...second,calls:8});
             await run('Reassess Writing');
             await click('Use new assessment');

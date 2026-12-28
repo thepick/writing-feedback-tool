@@ -338,6 +338,7 @@ async function drive(route){
     assert(await run());
     await p.evaluate(async()=>{
         const roster=bulk(20);
+        roster[names[0]].sessions=Array.from({length:76},(_,j)=>paper(0,j));
         for(const record of Object.values(roster)) for(const row of record.sessions)
             row.notebookPrintHtml='<p>'+('My writing. '.repeat(900))+'</p>';
         await wftReports.commit({students:roster},await wftReports.flush());
@@ -350,11 +351,16 @@ async function drive(route){
     assert.equal(files.get(book).data[edited.name].sessions.find(s=>s.id===edited.id).originalText,'Revised in a large class.');
     await p.context().close();
     await device();
-    assert.equal((await stored()).length,500);
+    assert.equal((await stored()).length,556);
     assert((await stored()).includes('Revised in a large class.'));
-    assert(await p.evaluate(async()=>Object.values((await wftReports.snapshot()).portfolio)
-        .every(s=>s.sessions.length===20 && s.sessions.every(row=>row.notebookPrintHtml.length>10000))));
-    pass('Large resumable upload round-trips 500 reports with notebook attachments to a new device');
+    assert(await p.evaluate(async()=>{
+        const records=(await wftReports.snapshot()).portfolio;
+        const ids=new Set(records['Writer 1'].sessions.map(row=>row.id));
+        return Array.from({length:76},(_,i)=>'record-0-'+i).every(id=>ids.has(id)) &&
+            Object.entries(records).every(([name,s])=>s.sessions.length===(name==='Writer 1'?76:20) &&
+                s.sessions.every(row=>row.notebookPrintHtml.length>10000));
+    }));
+    pass('Large resumable upload preserves all 76 reports for one writer and every notebook on a new device');
     finish(cases,{uploadedBytes});
  }catch(e){
     console.error(errors,e.message.slice(0,260),e.stack?.split('\n')[1]);

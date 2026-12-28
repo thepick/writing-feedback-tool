@@ -2367,6 +2367,17 @@ function buildStudentFeedbackForCategory(key, item) {
     };
 }
 
+function missingWritingFeedback(detailed = {}) {
+    const missing = [];
+    if (!detailed.strength) missing.push('writing strength');
+    if (!detailed.growGoal) missing.push('revision goal');
+    if (CATEGORY_KEYS.some(key => {
+        const item = detailed.categories?.[key];
+        return item?.score != null && !item.review && !item.teacherComment && !item.growthTip;
+    })) missing.push('category comments');
+    return missing;
+}
+
 function renderDetailedAssessment(detailed) {
     var baseOrder = [
         ["Ideas & Details", "1. Clear Ideas & Details"],
@@ -2396,6 +2407,11 @@ function renderDetailedAssessment(detailed) {
     setWftSanitizedInnerHtml("detailedAssessment", html, '<div class="assessment-item">No detailed assessment data.</div>');
 
     var goalHtml = "";
+    const missing = missingWritingFeedback(detailed);
+    if (missing.length) {
+        goalHtml += '<p><strong>Feedback incomplete.</strong> Missing ' + missing.join(', ') +
+            '. Review before printing or saving. If available, use Regenerate Feedback Only to keep the grades.</p>';
+    }
     if (detailed.strength) goalHtml += '<div style="margin-bottom: 10px;"><strong>Your Writing Strength:</strong> ' + renderMarkdownBold(detailed.strength) + '</div>';
     if (detailed.growGoal) goalHtml += '<div style="margin-bottom: 10px;"><strong>Your Grow Goal:</strong> ' + renderMarkdownBold(detailed.growGoal) + '</div>';
     if (detailed.nextTime) goalHtml += '<div style="margin-bottom: 10px;"><strong>Try This Next Time:</strong> ' + renderMarkdownBold(detailed.nextTime) + '</div>';
@@ -4209,9 +4225,11 @@ function refreshTeacherWorkflow(checkedRecovery) {
     emptyReport.hidden = !!latestAnalysisData || !!pending || !!activePortfolioReassessmentSource;
     if (emptyReport.dataset.owner !== (selectedStudent || '') || emptyReport.hidden) {
         emptyReport.dataset.owner = selectedStudent || '';
-        emptyReport.textContent = 'Your report appears here after analysis. Review a strength and one revision goal, then preview or save the writing.';
+        emptyReport.textContent = 'Your report appears here after analysis. Short samples get an ungraded practice sheet without written feedback.';
     }
     var recovery = typeof checkedRecovery === 'string' ? checkedRecovery : pendingRecoveryReason(pending, true);
+    const localSave = document.getElementById('portfolioLocalCommit');
+    localSave.disabled = !pending || !!recovery || isAnalyzing || manualSyncInProgress || localSave.getAttribute('aria-busy') === 'true';
     var sameReport = !!(pending && !recovery && latestAnalysisData && resultOwner === pending.studentName
         && pending.signature && pending.signature === getCurrentPortfolioSessionSignature());
     document.getElementById('pendingReview').hidden = !pending || sameReport;
@@ -4552,7 +4570,7 @@ function showWritingAnalysisFailure(context, e) {
 }
 
 var isFinishingAnalysis = false;
-function finishWritingAnalysisUi(btn) {
+function finishWritingAnalysisUi(btn, previousReport) {
     activeAnalysisContext = null;
     isAnalyzing = false;
     cancelAnalysis = false;
@@ -4567,8 +4585,11 @@ function finishWritingAnalysisUi(btn) {
     }
     isFinishingAnalysis = true;
     try { syncUiState(); } finally { isFinishingAnalysis = false; }
-    if (latestAnalysisData && document.getElementById('analysisIssue').hidden) {
-        document.getElementById('analysisAnnouncement').textContent = 'Report ready. ' + document.getElementById('reportWriter').textContent;
+    if (latestAnalysisData && latestAnalysisData !== previousReport && document.getElementById('analysisIssue').hidden) {
+        const owner = latestAnalysisData.inputContext?.studentName || 'Unassigned writing';
+        const readiness = isPracticeNotebook(latestAnalysisData) ? 'Practice sheet ready.'
+            : missingWritingFeedback(latestAnalysisData.detailed).length ? 'Feedback incomplete.' : 'Report ready.';
+        document.getElementById('analysisAnnouncement').textContent = readiness + ' ' + owner;
         if (document.getElementById('toolShell').classList.contains('active')) {
             var heading = document.getElementById('reviewHeading');
             heading.focus({ preventScroll: true });
@@ -4810,6 +4831,8 @@ async function analyzeWriting(guard, retry) {
     }
 
     var btn = document.getElementById("analyzeBtn"), stopBtn = document.getElementById("stopAnalysisBtn");
+    const previousReport = latestAnalysisData;
+    document.getElementById('analysisAnnouncement').textContent = '';
     var context = beginWritingAnalysis(btn, stopBtn, policy);
     context.trackRequest = trackAnalysisRequest;
     context.pendingGuard = guard;
@@ -4895,11 +4918,6 @@ async function analyzeWriting(guard, retry) {
         var step3 = await callOpenRouter(model, buildStep3Prompt(correctedText, buildQuickRubricText(parsed1.quickRubric, assessment), flowData, targetWords, actualWords, gradeProfile, writingGenreInfo, text));
         assertCurrentAnalysisContext(context);
         var detailed = parseWritingAnalysisDetail(step3, text, writingGenreInfo, pendingNeatnessDetail);
-        if (!CATEGORY_KEYS.some(key => detailed.categories[key])) throw incompleteAssessment();
-        if (context.previous && !CATEGORY_KEYS.some(key => {
-            const item = detailed.categories[key];
-            return assessment.categoryScores[key] != null && (item?.teacherComment || item?.growthTip);
-        })) throw incompleteAssessment();
         for (const key of CATEGORY_KEYS) {
             const item = detailed.categories[key] ??= emptyAssessmentCategory(null);
             item.score = assessment.categoryScores[key];
@@ -4908,6 +4926,11 @@ async function analyzeWriting(guard, retry) {
         Object.assign(detailed.categories.Grammar, {scoreBasis, totalErrors, wordCount, errorDensity});
         if (review) detailed.categories.Grammar.review = true;
         applyEligibilityToDetailed(detailed, eligibility);
+        // A recognized heading or score alone gives the student no usable feedback.
+        if (!CATEGORY_KEYS.some(key => {
+            const feedback = buildStudentFeedbackForCategory(key, detailed.categories[key]);
+            return feedback.teacherComment || feedback.growthTip;
+        })) throw incompleteAssessment();
         assessment.detailed = detailed;
         context.phase = '';
         if (context.previous && !context.regenerate &&
@@ -4930,7 +4953,7 @@ async function analyzeWriting(guard, retry) {
         showWritingAnalysisFailure(context, e);
     } finally {
         if (activeAnalysisContext !== context) return;
-        finishWritingAnalysisUi(btn);
+        finishWritingAnalysisUi(btn, previousReport);
     }
 }
 

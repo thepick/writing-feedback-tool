@@ -3537,7 +3537,7 @@
         <div class="control-actions">
             <button id="setupAiAction" type="button" class="secondary-btn" onclick="openAiSetup()">Set up AI access</button>
         </div>
-        <details data-dismiss><summary>Help and privacy</summary><p>Short samples receive practice feedback without a key. Full scoring and photo extraction require AI access. Drive is optional for analysis. Save on this device for a local copy. Connect Drive to sync between devices. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p><p>Type or paste writing, or upload a photo and check the extracted text. Analyze, review the strength and goal, then preview or save. Analysis and extraction send writing or photos to OpenAI or, if configured, OpenRouter and its model provider. Text drafts remain in this browser; reattach photos after reload.</p>
+        <details data-dismiss><summary>Help and privacy</summary><p>Short samples give you an ungraded practice sheet with the original writing and space to revise. No key is needed. Scores, written feedback and photo extraction require AI access. Drive is optional for analysis. Choose Save on this device for a local copy. Connect Drive to sync between devices. <a href="privacy.html" target="_blank" rel="noopener">Privacy details</a></p><p>Type or paste writing, or upload a photo and check the extracted text. Analyze, review the result, then preview or save. Analysis and extraction send writing or photos to OpenAI or, if configured, OpenRouter and its model provider. Text drafts remain in this browser. Reattach photos after reload.</p>
             <button type="button" class="secondary-btn close-panel" onclick="closeDisclosure(this.closest('details'))">Close help</button>
         </details>
     </aside>
@@ -3760,7 +3760,7 @@
                             <p class="step-help">After analysis, review, print, or make changes.</p>
                         </div>
 
-                        <p id="reportEmptyState" class="report-empty">Your report appears here after analysis. Review a strength and one revision goal, then preview or save the writing.</p>
+                        <p id="reportEmptyState" class="report-empty">Your report appears here after analysis. Short samples get an ungraded practice sheet without written feedback.</p>
                         <div id="pendingReview" hidden>
                             <p id="pendingOwner"></p>
                             <button type="button" id="reviewPendingButton" class="secondary-btn" onclick="previewPendingReport()">Review pending report</button>
@@ -3852,7 +3852,7 @@
                                 <button id="nextStudentBtn" type="button" class="secondary-btn" onclick="selectNextWritingStudent()" hidden>Next student</button>
                             </div>
                         </div>
-                        <p id="portfolioSaveStatus" class="small-note" role="status" aria-live="polite">Drive: Not connected. Connect Drive to save a portfolio.</p>
+                        <p id="portfolioSaveStatus" class="small-note" role="status" aria-live="polite" tabindex="-1">Drive: Not connected. You can save on this device.</p>
                         <button id="syncRecoveryAction" type="button" class="secondary-btn" onclick="openSyncRecoveryOptions()" hidden>Review recovery options</button>
                     </div><!-- /results-panel -->
 
@@ -4103,18 +4103,18 @@ window.addEventListener('error', function(event) {
 <script src="js/app/storage-recovery.js?v=b4d184009d4f" integrity="sha256-tNGEAJ1PKVjO2u5JzITkcLP6m8yzHuHKZ9+b35SQyak="></script>
 <script src="js/app/portfolio-store.js?v=543d631b4fc0" integrity="sha256-VD1jG0/AbVoix2OoAT129SRMBofxypMaz9IBw9CO6Dk="></script>
 <script src="js/app/10-neatness.js?v=2334261f82f4" integrity="sha256-IzQmH4L0K1SfBtfrq7lUiioQWL+Bd2FtrtvUzQuQsSE="></script>
-<script src="js/app/00-storage-sync-patches.js?v=93b98ccbb44f" integrity="sha256-k7mMy7RPtsrST5KGztDW+8p4TbBV9PgTZBjvFBfaCQ4="></script>
+<script src="js/app/00-storage-sync-patches.js?v=74bb4b30f248" integrity="sha256-dLtLMPJIbv4+nAmqznJWfuD74U9qs776UZXx/x+A69Q="></script>
 <script src="js/app/portfolio-export.js?v=be91a4687d6d" integrity="sha256-vpGkaH1t4oHRqjETPoMTeNVyxcQ1M139pWrfnDyqPSY="></script>
 <script src="js/app/20-text-metrics.js?v=408d3e385f8f" integrity="sha256-QI0+OF+PYiavudGsUmhCMIaN4CBqsiBp2+HgBPRlhNU="></script>
 <script src="js/app/21-diff-engine.js?v=889016b47b4d" integrity="sha256-iJAWtHtNLCSe5jrYyJa3+UWaEYN3uyWKCMPzrxPGb3Q="></script>
 <script src="js/app/22-openrouter-client.js?v=d514a19512ec" integrity="sha256-1RShlRLsWItyXk4mWuEdCtjf3P9bnYb+4wjPOiLDXcc="></script>
 <script src="js/app/23-feedback-wording.js?v=c2556d6aaf81" integrity="sha256-wlVtaq+BXMSgvsk9vhQNoneD/UTOaFp3xgKJNVZYTYo="></script>
-<script src="js/app/24-feedback-parsing.js?v=997ef3cc32a4" integrity="sha256-mX7zzDKkBzepN0S3m1xjIkN9faJa8YvuR/F1xjRjylo="></script>
+<script src="js/app/24-feedback-parsing.js?v=d3cdd9f290ee" integrity="sha256-083Z8pDufT/kib2nrYbBF5lwt2zY3JoC47aBXELJe4g="></script>
 <script src="js/app/25-writing-titles.js?v=566e74258dc0" integrity="sha256-Vm50JY3AMTGJsikMa8qVMsgllXZnWc3C90Z26O9Oy70="></script>
 <script src="js/app/student-identity.js?v=d954b48753d4" integrity="sha256-2VS0h1PU9RA0JxjiVFsKNgBVWLjmAVNOjOmSQPV9XDA="></script>
 <script src="js/app/writing-drafts.js?v=61aef547eca0" integrity="sha256-Ya71R+ygtc4XbsfxsUwZaFVAL/Hy5L/IyHis+8gCrrI="></script>
 <script src="js/app/assessment.js?v=7aa9ce939121" integrity="sha256-eqnOk5EhB+MdNGeDIuXm9uilDAlH1Pg+ipnhdt7jKug="></script>
-<script src="js/app/portfolio-workspace.js?v=0fdc94107316" integrity="sha256-D9yUEHMWKci969B3GnQ/iNkf1XsRQSHRhedrfXVVNGk="></script>
+<script src="js/app/portfolio-workspace.js?v=4a0b657f7077" integrity="sha256-Sgtlf3B38cdpxMCnAXI4K39VGoRl9Ol/MzDTMpqg+54="></script>
 <script src="js/app/portfolio-peer.js?v=1b9a44dd7e6f" integrity="sha256-G5pE3X5vzZGM1SXomLmV2OsOkU6dJEp3hW42EcH496Q="></script>
 <script src="js/app/portfolio-conversion.js?v=83b341d0e610" integrity="sha256-g7NB0OYQIT6xhJxUVtSVc5JvChgf/vShXPYeDgsLY3g="></script>
 <script src="js/app/photo-crop.js?v=0ef36abe420b" integrity="sha256-DvNqvkILsYC7U8F9SMDy3ar3mHMCsHk7YV8F69eDNgA="></script>
@@ -4154,6 +4154,6 @@ window.addEventListener('error', function(event) {
 
 <script src="js/app/99-lightbox.js?v=d38fba47057e" integrity="sha256-04+6RwV+Co3FOLCTGkloboTvS0e0Sh/rh9xpQWvw2Oo="></script>
 
-<script src="js/app/10-main-app.js?v=c8d635f516f0" integrity="sha256-yNY19RbwWoDk3V+9t+wRAzPqexVdRmx0f1w6zA8/Dkg="></script>
+<script src="js/app/10-main-app.js?v=cadfd76cbdd3" integrity="sha256-yt/XbL3TRJEFjQNhqGkL9Lwrvf7QzzJEtLDC6dcOJEI="></script>
 
 </body></html>

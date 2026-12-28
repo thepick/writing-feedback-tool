@@ -8,6 +8,10 @@ This edition starts with an empty class. It uses a separate browser namespace an
 
 **Save on this device** commits the report locally. **Save portfolio & sync Drive** also requests a Drive sync. Check for confirmation before changing devices. If the same paper was edited in two places, use **Review conflicting reports** to keep both copies. A duplicate folder or duplicate portfolio pauses sync until the duplicate is resolved.
 
+There is no per-student report limit. Saving a new paper keeps older reports. Available browser and Drive storage still matter, especially for photos. If a save fails, keep the tab open and download a recovery copy. Removing the limit cannot restore papers already removed by an earlier version.
+
+Short samples produce an ungraded practice sheet. If an AI response contains only marks, retry the feedback step to reuse the corrections and rubric. Review any missing feedback before saving or printing.
+
 The release-version, portfolio-capacity and fresh-drive suites exercise the default storage and sign-in paths. The previous-workspace fixture supplies the old namespace to tests of earlier storage and upgrade contracts. Those tests do not establish current-version Drive behavior.
 
 Dialogs, storage recovery/backup, portfolio exports/archives, and photo cropping each have one source file. The storage script retains settings, configuration, authentication, sync, portfolio persistence and display. Main retains roster, analysis, feedback, notebook printing, image input and page initialization. Public functions and state remain browser globals used by existing handlers. Tests under `tests/` exercise shipped code. See [current script locations](docs/script-locations.md) when following historical audit references, which retain their original source locations.

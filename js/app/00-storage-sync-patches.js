@@ -4033,7 +4033,7 @@ function setDriveSyncStatus(state, text) {
     if (txt) txt.textContent = text || "";
     if (txtHeader) txtHeader.textContent = text || "";
     var visibleStatus = document.getElementById('portfolioSaveStatus');
-    if (visibleStatus) visibleStatus.textContent = (/^Drive /i.test(text || '') ? '' : 'Drive: ') + (text || 'Not connected. Connect Drive to save a portfolio.')
+    if (visibleStatus) visibleStatus.textContent = (/^Drive /i.test(text || '') ? '' : 'Drive: ') + (text || 'Not connected. You can save on this device.')
         + (state === 'synced' && /^(Portfolio synced|Manual sync complete|Synced)(\s|$)/.test(text || '') ? ' · Confirmed at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     if (state === 'error' && typeof warnIfPortfolioUnsynced === 'function') warnIfPortfolioUnsynced();
     var recoveryAction = document.getElementById('syncRecoveryAction');
@@ -7837,8 +7837,7 @@ function buildPortfolioDetailedFeedback(analysisData) {
 }
 
 function retainWftStudentSessions(studentName, sessions, newSession) {
-    // Reserve a place for committed writing even when reassessment keeps an older date.
-    return normalizeWftStudentRecord(studentName, sessions).slice(0, 49).concat([newSession]);
+    return normalizeWftStudentRecord(studentName, sessions).concat([newSession]);
 }
 
 function saveStudentSession(studentName, sessionData) {
@@ -8981,7 +8980,7 @@ function renderStudentPortfolio() {
         updateExportSelectedStudentButton();
     }
     if (!studentData || !studentData.sessions || studentData.sessions.length === 0) {
-        contentEl.innerHTML = '<div class="portfolio-empty">No sessions recorded yet for ' + escapeHtml(name) + '. Analyze a piece of their writing, then press Save portfolio &amp; sync Drive to save it here.</div>';
+        contentEl.innerHTML = '<div class="portfolio-empty">No sessions recorded yet for ' + escapeHtml(name) + '. Analyze a piece of their writing, then choose Save on this device. To sync across devices, choose Save portfolio &amp; sync Drive.</div>';
         return;
     }
     var history = portfolioScoreHistory(studentData.sessions);

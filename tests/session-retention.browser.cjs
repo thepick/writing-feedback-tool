@@ -65,11 +65,11 @@ function exerciseSessionRetention() {
                 for (const count of [0, 3, 49, 50, 51, 75]) {
                     for (const older of [false, true]) run(`${mode}: ISO seed ${count}, new date ${older ? 'older' : 'newest'}`, () => {
                         const before = prepare(count, 'iso'), session = entry(older ? -100 : 101); session.id = 'committed-writing';
-                        const expected = byDate(before).slice(0, 49);
+                        const expected = byDate(before.concat(session));
                         check(commit(mode, 'Alice', session), 'commit succeeded');
                         const raw = JSON.parse(localStorage.getItem('wft_portfolio')), after = raw.Alice.sessions;
-                        equal(after.map(s => s.id), byDate(expected.concat(session)).map(s => s.id), 'exact retained ordered IDs');
-                        for (const previous of expected) equal(after.find(s => s.id === previous.id), previous, 'previous bytes preserved');
+                        equal(after.map(s => s.id), expected.map(s => s.id), 'exact retained ordered IDs');
+                        for (const previous of before) equal(after.find(s => s.id === previous.id), previous, 'previous bytes preserved');
                         const saved = after.find(s => s.id === session.id);
                         check(saved.originalText === session.originalText && saved.custom.keep === session.custom.keep, 'new writing bytes and metadata');
                         equal(saved.images, session.images.map(image => ({ ...image, dataUrlRemovedForStorage: true, pendingDriveUpload: false })), 'new photo references');
@@ -80,13 +80,13 @@ function exerciseSessionRetention() {
                         return { count: after.length, latest: after[0].id, dropped: before.filter(s => !after.some(a => a.id === s.id)).map(s => s.id) };
                     });
                 }
-                for (const style of ['legacy', 'tie', 'absent', 'invalid']) run(`${mode}: ${style} dates at cap`, () => {
+                for (const style of ['legacy', 'tie', 'absent', 'invalid']) run(`${mode}: retain all ${style}-dated sessions`, () => {
                     const before = prepare(55, style, 'Alice', style === 'absent' || style === 'invalid');
                     const session = entry(101); session.id = 'new';
                     check(commit(mode, 'Alice', session), 'commit');
                     const after = getLocalPortfolioSnapshot().Alice.sessions;
-                    const expectedIds = (style === 'legacy' ? Array.from({ length: 49 }, (_, i) => 'essay-' + (55 - i)) : before.slice(0, 49).map(s => s.id));
-                    equal(after.filter(s => s.id !== 'new').map(s => s.id), expectedIds, 'legacy chronology / stable undated or equal fallback');
+                    const expectedIds = byDate(before.concat(session)).map(s => s.id);
+                    equal(after.map(s => s.id), expectedIds, 'chronology / stable undated or equal fallback');
                     check(after.some(s => s.id === 'new'), 'new writing retained');
                     for (const kept of after.filter(s => s.id !== 'new')) { const old = before.find(s => s.id === kept.id); equal(kept.custom, old.custom, 'metadata'); for (const key of ['imageId', 'imageRevision', 'driveFileId']) equal(kept.images[0][key], old.images[0][key], 'photo ' + key); check(kept.originalText === old.originalText, 'writing'); }
                     check(byDate(after).every((s, i) => s.id === after[i].id), 'newest first');
@@ -103,7 +103,7 @@ function exerciseSessionRetention() {
                     check(commit(mode, student, session), 'commit');
                     const raw = JSON.parse(localStorage.getItem('wft_portfolio'));
                     check(Object.prototype.hasOwnProperty.call(raw, student), 'own student');
-                    equal(raw[student].sessions.map(s => s.id), [student, ...before.slice(0, 49).map(s => s.id)], 'own IDs');
+                    equal(raw[student].sessions.map(s => s.id), [student, ...before.map(s => s.id)], 'own IDs');
                     check(({}).sessions === undefined, 'prototype intact');
                 });
             }
@@ -147,7 +147,7 @@ function exerciseSessionRetention() {
                     if (failure === 'corrupt') localStorage.setItem('wft_portfolio', before);
                     check(commitPendingPortfolioSync(), 'retry succeeds');
                     const after = getLocalPortfolioSnapshot().Alice.sessions;
-                    equal(after.map(s => s.id), ['new', ...Array.from({ length: 49 }, (_, i) => 'essay-' + (50 - i))], 'retry keeps exact most recent IDs once');
+                    equal(after.map(s => s.id), ['new', ...Array.from({ length: 50 }, (_, i) => 'essay-' + (50 - i))], 'retry keeps every prior ID once');
                     check(!commitPendingPortfolioSync(), 'already committed retry is inert');
                     equal(getLocalPortfolioSnapshot().Alice.sessions, after, 'stable retry bytes');
                 });
@@ -173,7 +173,7 @@ function exerciseSessionRetention() {
                 Storage.prototype.setItem = set; normalizeWftPortfolioForSchemaV1 = schema;
                 if (failure === 'corrupt') localStorage.setItem('wft_portfolio', before);
                 saveStudentSession('Alice', entry(101));
-                equal(getLocalPortfolioSnapshot().Alice.sessions.map(s => s.id), ['essay-101', ...Array.from({ length: 49 }, (_, i) => 'essay-' + (50 - i))], 'ordinary retry IDs');
+                equal(getLocalPortfolioSnapshot().Alice.sessions.map(s => s.id), ['essay-101', ...Array.from({ length: 50 }, (_, i) => 'essay-' + (50 - i))], 'ordinary retry IDs');
             });
             }
             checkOrdinarySaveFailureRecovery();
@@ -188,7 +188,7 @@ function exerciseSessionRetention() {
                 Storage.prototype.setItem = set; check(commitPendingPortfolioSync(), 'retry');
                 const saved = getLocalPortfolioSnapshot().Alice.sessions.find(s => s.id === assignedId);
                 check(saved && saved.createdAt === createdAt && saved.originalText === session.originalText, 'assigned identity/date/writing survive retry');
-                check(getLocalPortfolioSnapshot().Alice.sessions.length === 50, 'cap');
+                check(getLocalPortfolioSnapshot().Alice.sessions.length === 51, 'all prior sessions and the new session remain saved');
             });
             run('same student and signature cannot replace a newer undated pending report', () => {
                 const staged = pending('Alice', { originalText: 'Earlier writing' });
@@ -253,7 +253,7 @@ function exerciseSessionRetention() {
                 Storage.prototype.setItem = function(key, value) { if (key === 'wft_portfolio' && ++attempts === 1) throw new DOMException('Synthetic quota failure', 'QuotaExceededError'); return set.call(this, key, value); };
                 check(commit(mode, 'Alice', session), 'quota retry committed');
                 const after = getLocalPortfolioSnapshot().Alice.sessions;
-                equal(after.map(s => s.id), ['essay-101', ...Array.from({ length: 49 }, (_, i) => 'essay-' + (50 - i))], 'quota retention');
+                equal(after.map(s => s.id), ['essay-101', ...Array.from({ length: 50 }, (_, i) => 'essay-' + (50 - i))], 'quota recovery retains all prior IDs');
                 check(attempts === 2 && after[0].originalText === session.originalText, 'actual alternate write used');
                 for (const key of ['imageId', 'imageRevision', 'driveFileId']) equal(after[0].images[0][key], session.images[0][key], 'photo ' + key);
                 check(after[0].images[0].dataUrl === undefined && after[0].images[0].dataUrlRemovedForStorage, 'existing heavy-field quota fallback');

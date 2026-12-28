@@ -15,6 +15,8 @@ const root = path.resolve(__dirname, '..');
             assert(await page.getByRole('button', { name: 'Add first student', exact: true }).isVisible());
             await page.locator('#setupReadiness summary').click();
             assert.match(await page.locator('#setupReadiness details').innerText(), /Drive is optional/i);
+            assert.match(await page.locator('#setupReadiness details').innerText(), /ungraded practice sheet/i);
+            assert.doesNotMatch(await page.locator('#setupReadiness details').innerText(), /practice feedback/i);
             assert(await page.locator('#setupReadiness details a[href="privacy.html"]').isVisible());
             const positions = await page.locator('.student-selector, .writing-box-wrap, #writingDraftStatus, #assessmentContext, .workflow-status').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
             assert.deepEqual(positions, positions.slice().sort((a, b) => a - b), 'Mobile reading order follows the workflow');
@@ -24,6 +26,7 @@ const root = path.resolve(__dirname, '..');
             assert(await page.locator('a[href="https://openrouter.ai/settings/keys"]').isVisible());
         },
         'finding11-quiet-empty-and-current-report': async page => {
+            assert.match(await page.locator('#reportEmptyState').innerText(),/practice sheet/i);
             assert(await page.locator('#reportEmptyState').isVisible());
             assert(await page.locator('#reportContent').isHidden());
             await page.locator('#studentWriting').fill('Synthetic writing.');
@@ -35,6 +38,8 @@ const root = path.resolve(__dirname, '..');
             assert(await page.locator('#reportContent').isHidden());
         },
         'finding12-drive-state-visible-while-signed-out': async page => {
+            await page.evaluate(() => setDriveSyncStatus('', ''));
+            assert.match(await page.locator('#portfolioSaveStatus').innerText(), /save on this device/i);
             for (const [state, text] of [['', 'Not connected'], ['error', 'Offline - will sync later'], ['error', 'Drive quota or rate limit reached.'], ['error', 'Session expired - please sign in again.'], ['synced', 'Portfolio synced']]) {
                 await page.evaluate(([state, text]) => setDriveSyncStatus(state, text), [state, text]);
                 assert(await page.locator('#portfolioSaveStatus').isVisible());

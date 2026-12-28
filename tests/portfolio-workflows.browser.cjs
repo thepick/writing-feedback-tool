@@ -19,9 +19,16 @@ const {chromium,open,setup,seed,finish,assert}=require('./support/portfolio-fixt
  await setup(p,fixture);
  const btn=p.locator('#portfolioLocalCommit');
  check('visible Save on this device control',await btn.isVisible());
- await btn.click();
+ await btn.press('Enter');
  await p.waitForFunction(()=>!pendingPortfolioSync && wftReports.portfolio.Pip);
+ await p.waitForFunction(()=>!document.getElementById('portfolioLocalCommit').hasAttribute('aria-busy'));
+ check('keyboard save moves focus to the receipt',await p.evaluate(()=>document.activeElement.id==='portfolioSaveStatus'));
+ check('saved receipt stays accurate on repeated save',await p.evaluate(async()=>{
+    await commitLocalReport();
+    return /Saved on this device/.test(document.getElementById('portfolioSaveStatus').textContent);
+ }));
  check('local save confirmed, upload not confirmed',await p.evaluate(()=>!!wftLocal.getItem(WFT_UPLOAD)&&!wftLocal.getItem(WFT_PENDING)));
+ check('local save is unavailable without a pending report',await btn.isDisabled());
  await p.reload();
  check('after commit crash, only one copy',await p.evaluate(async()=>await wftOpening && !getPendingPortfolioSync() && (await wftReports.history('Pip')).sessions.length===1));
  await setup(p,fixture);
@@ -56,12 +63,14 @@ const {chromium,open,setup,seed,finish,assert}=require('./support/portfolio-fixt
  }));
  check('51st paper, clock rollback, same dates and other owners',await p.evaluate(async()=>{
     const second=await wftReports.history('Writer 2');
+    const before=await wftReports.history('Writer 1');
+    const deletions=stableStringify(getDeletionsData().deletedSessions);
     const row={...paper(0,50),createdAt:'2000-01-01T00:00:00Z'};
     if(!await commitPendingPortfolioSync(hold(row)))return false;
     const next=await wftReports.history('Writer 1');
-    const removed=getDeletionsData().deletedSessions[getDeletedSessionKey('Writer 1','record-0-49')];
-    if (!removed) return false;
-    return next.sessions.length===50 && next.sessions.some(x=>x.id===row.id) &&
+    return next.sessions.length===51 && next.sessions.some(x=>x.id===row.id) &&
+        before.sessions.every(old=>next.sessions.some(s=>s.id===old.id && stableStringify(s)===stableStringify(old))) &&
+        stableStringify(getDeletionsData().deletedSessions)===deletions &&
         stableStringify(second)===stableStringify(await wftReports.history('Writer 2'));
  }));
  check('charts and individual exports',await p.evaluate(async()=>{
@@ -123,6 +132,13 @@ const {chromium,open,setup,seed,finish,assert}=require('./support/portfolio-fixt
     const now=wftStudentId('Writer 3');
     return !!now && now!==prior && (await wftReports.history('River')).sessions.length===2 &&
         !(await wftReports.history('Writer 3'))?.sessions.length;
+ }));
+ check('after reload the older-dated 51st report and the original 50 are exportable',await p.evaluate(async()=>{
+    const record=await wftReports.history('Writer 1');
+    const ids=new Set(record.sessions.map(s=>s.id));
+    const exported=new Set(buildStudentSessionsCsv('Writer 1',record).split('\r\n').slice(1).map(line=>line.split(',').at(-1)));
+    return record.sessions.length===51 && Array.from({length:51},(_,i)=>'record-0-'+i)
+        .every(id=>ids.has(id) && exported.has(id));
  }));
  check('verified revision allows synthetic archive reset',await p.evaluate(async()=>{
     await wftReports.flush();
