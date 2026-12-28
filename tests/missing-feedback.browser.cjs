@@ -108,7 +108,7 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
             calls = 0;
             callOpenRouter = async () => ++calls === 1 ? document.getElementById('studentWriting').value :
                 calls === 2 ? '**Quick Rubric:**\n- Ideas & Details: 8/10 - The story has a clear beginning.' :
-                'Ideas & Details: 8/10\nFlow: Missing\nWord Choice: Missing';
+                'Ideas & Details: 8/10\n- Teacher Comment: You tell us where you played.\nFlow: Missing\nWord Choice: Missing';
             await analyzeWriting();
             check('partial stays ungraded', latestAnalysisData?.overall === null && latestAnalysisData.sampleStatus.label === 'Partial feedback');
             check('actual analysis publication', calls === 3 && latestAnalysisData.categoryScores.Flow === null && latestAnalysisData.quickRubric.Flow.score === null, latestAnalysisData.categoryScores);
@@ -116,6 +116,7 @@ const root = process.env.WFT_TEST_ROOT || path.resolve(__dirname, '..');
             check('actual pending record', getPendingPortfolioSync().sessionData.categoryScores.Flow === null);
             check('actual saved record', (await commitPendingPortfolioSync()) === true && getPortfolioData().Alice.sessions[0].categoryScores.Flow === null);
             const session = getPortfolioData().Alice.sessions[0];
+            check('partial preserves supplied feedback', session.detailedFeedback.categories['Ideas & Details'].teacherComment === 'You tell us where you played.');
             check('actual saved feedback', session.detailedFeedback.categories['Word Choice'].teacherComment==='' && session.detailedFeedback.categories['Word Choice'].growthTip==='', session.detailedFeedback.categories['Word Choice']);
             check('actual notebook snapshot', session.notebookPrintHtml.includes('Missing') && !/>0 \/ 10</.test(session.notebookPrintHtml), { length: session.notebookPrintHtml.length });
             check('actual portfolio export', buildStudentSummaryHtml('Alice', getPortfolioData().Alice, 'Synthetic').includes('Writing Portfolio'));
