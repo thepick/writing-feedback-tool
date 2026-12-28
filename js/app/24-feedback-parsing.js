@@ -80,7 +80,12 @@ function readFeedbackLine(text, label, absent = "") {
     var line = new RegExp("^[ \\t]*(?:-[ \\t]*)?(?:\\*\\*)?" + label +
         "(?:\\*\\*:|:(?:\\*\\*)?|\\*\\*(?=[ \\t]|$))[ \\t]*(.*)$", "im");
     var match = text.match(line);
-    return match ? feedbackFieldValue(match[1]) : absent;
+    if (!match) return absent;
+    const value = feedbackFieldValue(match[1]);
+    // A label followed by a mark is still not a comment. Keep prose that uses numbers.
+    if (/^(?:Teacher Comment|Growth Tip|Your Writing Strength|Your Grow Goal)$/i.test(label) &&
+        /^(?:score\s*:?\s*)?\d+(?:\.\d+)?(?:\s*(?:\/|out of)\s*\d+|\s*%)?\.?$/i.test(value.replaceAll('**', '').trim())) return "";
+    return value;
 }
 
 function parseStep2QuickRubric(step2Text, originalText, targetWords) {

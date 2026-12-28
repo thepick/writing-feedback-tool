@@ -263,13 +263,7 @@ class PortfolioWorkspace {
                 }
             }
             if (from!==name) {
-                const sorted=target.sessions.slice().sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
-                if (sorted.length>=50) {
-                    const history=values[WFT_LOG] ? JSON.parse(values[WFT_LOG]) : getDeletionsData();
-                    for (const dropped of sorted.slice(49)) recordSessionDeletion(name,dropped.id,history,dropped,'retention');
-                    values[WFT_LOG]=JSON.stringify(history);
-                }
-                students[name]={...target,sessions:sorted.slice(0,49).concat(row)};
+                students[name]={...target,sessions:target.sessions.concat(row)};
             }
         }
         if (values[WFT_LOG]) values[WFT_UPLOAD]=JSON.stringify({...JSON.parse(values[WFT_UPLOAD]),deletions:true});
@@ -323,13 +317,25 @@ class PortfolioWorkspace {
 }
 
 async function commitLocalReport() {
+    const button=document.getElementById('portfolioLocalCommit');
+    if (button.getAttribute('aria-busy')==='true') return;
+    const focused=document.activeElement===button;
     try {
         const pending=getPendingPortfolioSync();
-        if (!pending) {document.getElementById('portfolioSaveStatus').textContent='There is no pending report to save.';return;}
+        if (!pending) return;
+        button.setAttribute('aria-busy','true');
+        button.disabled=true;
         if (await commitPendingPortfolioSync(pending)) {
             setDriveSyncStatus('pending','Saved on this device. Drive sync pending.');
         } else portfolioNotice('Check the report owner and any missing photos. The report is still pending.', 'recovery');
     } catch(e) {
         portfolioNotice('Local save failed. Keep this tab open and download a backup. '+e.message, 'recovery');
+    } finally {
+        button.removeAttribute('aria-busy');
+        updateSyncPortfolioButtonState();
+        if (focused && document.activeElement===document.body) {
+            const target=button.disabled ? document.getElementById('portfolioSaveStatus') : button;
+            target.focus({preventScroll:true});
+        }
     }
 }
